@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .runtime import Runtime
-from .settings import ModelSettings, Settings
+from .settings import ModelSettings, Settings, SubagentLimits
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
@@ -125,6 +125,8 @@ class UpdateModelConfigBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     providers: list[ProviderPayload] = Field(default_factory=list, max_length=50)
     slots: SlotsPayload = Field(default_factory=SlotsPayload)
+    # Older clients may omit this field; preserve the saved operational limits.
+    subagent_limits: SubagentLimits | None = None
 
 
 class FetchModelsBody(BaseModel):
@@ -178,6 +180,7 @@ class ModelConfigStore:
         return {
             "version": 1,
             "providers": providers,
+            "subagent_limits": self._settings.default_subagent_limits().model_dump(),
             "slots": {
                 "chat": chat_slot,
                 "vision": {"provider_id": None, "model": "", "image_size": "1024x1024"},
@@ -193,6 +196,15 @@ class ModelConfigStore:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             if isinstance(raw, dict) and isinstance(raw.get("providers"), list) and isinstance(raw.get("slots"), dict):
+                # Old v1 provider files remain valid without the new field.
+                if "subagent_limits" in raw:
+                    try:
+                        raw["subagent_limits"] = SubagentLimits.model_validate(
+                            {**base["subagent_limits"], **raw["subagent_limits"]}).model_dump()
+                    except (ValueError, TypeError):
+                        raw["subagent_limits"] = base["subagent_limits"]
+                else:
+                    raw["subagent_limits"] = base["subagent_limits"]
                 return raw
         except (OSError, ValueError):
             pass
@@ -247,8 +259,13 @@ class ModelConfigStore:
             "active_chat_model": active_chat_model,
             "providers": providers_out,
             "slots": self._state.get("slots", {}),
+            "subagent_limits": self.subagent_limits().model_dump(),
+            "subagent_limits_schema": SubagentLimits.model_json_schema(),
             "presets": PROVIDER_PRESETS,
         }
+
+    def subagent_limits(self) -> SubagentLimits:
+        return SubagentLimits.model_validate(self._state["subagent_limits"])
 
     def available_models(self) -> list[dict[str, Any]]:
         """Enabled server-configured models safe to expose in everyday task selection."""
@@ -323,6 +340,7 @@ class ModelConfigStore:
             base_url=base_url,
             api_key=api_key,
             name=clean_model,
+            provider_id=pid,
             request_timeout_seconds=float(provider.get("timeout_seconds", 300.0)),
             temperature=chat_slot.get("temperature"),
             max_tokens=chat_slot.get("max_tokens"),
@@ -348,6 +366,7 @@ class ModelConfigStore:
             base_url=base_url,
             api_key=api_key,
             name=model_name,
+            provider_id=pid,
             request_timeout_seconds=float(provider.get("timeout_seconds", 300.0)),
             temperature=chat.get("temperature"),
             max_tokens=chat.get("max_tokens"),
@@ -406,10 +425,14 @@ class ModelConfigStore:
                     "source": (prev or {}).get("source", "user"),
                 }
             )
+        limits = self.subagent_limits().model_dump()
+        if body.subagent_limits is not None:
+            limits.update(body.subagent_limits.model_dump(exclude_unset=True))
         next_state = {
             "version": 1,
             "providers": next_providers,
             "slots": body.slots.model_dump(),
+            "subagent_limits": SubagentLimits.model_validate(limits).model_dump(),
         }
         self._atomic_write(next_state)
         self._state = next_state

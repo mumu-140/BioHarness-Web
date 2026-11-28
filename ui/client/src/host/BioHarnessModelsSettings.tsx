@@ -24,6 +24,7 @@ import type {
   PresetItem,
   ProviderItem,
   SlotsState,
+  SubagentLimits,
 } from './bioharness';
 import {
   BioHarnessApiError,
@@ -48,6 +49,23 @@ const EMPTY_SLOTS: SlotsState = {
   embedding: { provider_id: null, model: '', dimensions: null },
 };
 
+// Labels only: defaults and numeric validation come from the existing server settings contract.
+const DELEGATION_FIELDS: [keyof SubagentLimits, string, string][] = [
+  ['max_concurrency', '每批并发子任务数', 'Concurrent children per batch'],
+  ['max_children', '单次运行子任务总数', 'Children per run'],
+  ['max_requests', '父子共享模型请求数', 'Shared model requests'],
+  ['token_budget', '父子共享 Token 预算', 'Shared token budget'],
+  ['timeout_seconds', '单个子任务超时（秒）', 'Child timeout (seconds)'],
+  ['max_child_turns', '单个子任务模型轮次', 'Child model turns'],
+  ['max_parent_turns', '父模型轮次（0 = 继承策略）', 'Parent turns (0 = inherit strategy)'],
+  ['child_output_tokens', '子模型单次输出 Token', 'Child output tokens per request'],
+  ['parent_output_tokens', '父模型单次输出 Token', 'Parent output tokens per request'],
+  ['child_context_chars', '子任务上下文字符数', 'Child context characters'],
+  ['max_child_tool_calls_per_turn', '子模型每轮工具调用数', 'Child tool calls per turn'],
+  ['parent_reserve_requests', '为父模型预留请求数', 'Requests reserved for parent'],
+  ['parent_reserve_percent', '为父模型预留 Token（%）', 'Tokens reserved for parent (%)'],
+];
+
 export default function BioHarnessModelsSettings() {
   const { tr } = useBhText();
   const queryClient = useQueryClient();
@@ -63,6 +81,7 @@ export default function BioHarnessModelsSettings() {
 
   const [providers, setProviders] = useState<EditableProvider[]>([]);
   const [slots, setSlots] = useState<SlotsState>(EMPTY_SLOTS);
+  const [limitDraft, setLimitDraft] = useState<Partial<Record<keyof SubagentLimits, string>>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [fetchingId, setFetchingId] = useState<string | null>(null);
@@ -87,6 +106,9 @@ export default function BioHarnessModelsSettings() {
       speech: { ...EMPTY_SLOTS.speech, ...(data.slots?.speech ?? {}) },
       embedding: { ...EMPTY_SLOTS.embedding, ...(data.slots?.embedding ?? {}) },
     });
+    setLimitDraft(Object.fromEntries(Object.entries(data.subagent_limits ?? {}).map(
+      ([key, value]) => [key, String(value)],
+    )));
     setSelectedId((prev) =>
       prev && data.providers.some((p) => p.id === prev) ? prev : (data.providers[0]?.id ?? null),
     );
@@ -184,6 +206,23 @@ export default function BioHarnessModelsSettings() {
     setSaving(true);
     setBanner(null);
     try {
+      let limits: SubagentLimits | undefined;
+      if (data?.subagent_limits) {
+        const values = { ...data.subagent_limits };
+        for (const [key, zh, en] of DELEGATION_FIELDS) {
+          const raw = limitDraft[key];
+          const value = Number(raw);
+          const constraint = data.subagent_limits_schema?.properties[key];
+          if (raw == null || !raw.trim() || !Number.isFinite(value)
+              || (constraint?.type === 'integer' && !Number.isInteger(value))
+              || (constraint?.minimum != null && value < constraint.minimum)
+              || (constraint?.maximum != null && value > constraint.maximum)) {
+            throw new Error(tr(`无效的运行设置：${zh}`, `Invalid run setting: ${en}`));
+          }
+          values[key] = value;
+        }
+        limits = values;
+      }
       const saved = await saveModelConfig({
         providers: providers.map((p) => ({
           id: p.id,
@@ -197,6 +236,7 @@ export default function BioHarnessModelsSettings() {
           timeout_seconds: p.timeout_seconds,
         })),
         slots,
+        subagent_limits: limits,
       });
       queryClient.setQueryData(bhKeys.models(serviceKey), saved);
       void queryClient.invalidateQueries({ queryKey: bhKeys.meta() });
@@ -318,6 +358,42 @@ export default function BioHarnessModelsSettings() {
           )}
           <span>{banner.text}</span>
         </div>
+      )}
+
+      {data.subagent_limits && (
+        <section className="border-border-light space-y-3 rounded-xl border p-3" data-testid="bh-subagent-limits">
+          <div className="text-text-primary text-xs font-semibold">
+            {tr('子 Agent 运行设置', 'Subagent execution settings')}
+          </div>
+          <p className="text-text-secondary text-xs">
+            {tr('保存后仅影响新的 ON / AUTO 运行；OFF 不受影响。并发按单次运行计算，任务可分批执行。Token 为宿主估算预算，不是供应商账单硬上限；输出仍受所选模型限制。',
+              'Saved settings apply only to new ON / AUTO runs. OFF is unchanged. Concurrency is per run, across successive batches. Token budget is a host estimate, not a provider billing cap; model limits still apply.')}
+          </p>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {DELEGATION_FIELDS.map(([key, zh, en]) => {
+              const constraint = data.subagent_limits_schema?.properties[key];
+              return (
+                <label key={key} className="grid gap-1 text-xs">
+                  <span className="text-text-secondary">{tr(zh, en)}</span>
+                  <Input
+                    type="number"
+                    aria-label={tr(zh, en)}
+                    data-testid={`bh-subagent-limit-${key}`}
+                    value={limitDraft[key] ?? ''}
+                    min={constraint?.minimum}
+                    max={constraint?.maximum}
+                    step={constraint?.type === 'integer' ? 1 : 'any'}
+                    disabled={!editable || saving}
+                    onChange={(e) => {
+                      setLimitDraft((old) => ({ ...old, [key]: e.target.value }));
+                      setBanner(null);
+                    }}
+                  />
+                </label>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Providers list + detail */}

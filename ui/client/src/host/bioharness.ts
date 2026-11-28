@@ -519,6 +519,22 @@ export interface PresetItem {
   hint: string;
 }
 
+export interface SubagentLimits {
+  max_concurrency: number;
+  max_children: number;
+  max_requests: number;
+  max_child_turns: number;
+  max_parent_turns: number;
+  token_budget: number;
+  timeout_seconds: number;
+  child_output_tokens: number;
+  parent_output_tokens: number;
+  child_context_chars: number;
+  max_child_tool_calls_per_turn: number;
+  parent_reserve_requests: number;
+  parent_reserve_percent: number;
+}
+
 export interface ModelConfigResponse {
   editable: boolean;
   runtime_enabled: boolean;
@@ -526,6 +542,14 @@ export interface ModelConfigResponse {
   applied_chat?: boolean;
   providers: ProviderItem[];
   slots: SlotsState;
+  subagent_limits?: SubagentLimits;
+  subagent_limits_schema?: {
+    properties: Partial<Record<keyof SubagentLimits, {
+      type?: 'integer' | 'number';
+      minimum?: number;
+      maximum?: number;
+    }>>;
+  };
   presets: PresetItem[];
 }
 
@@ -836,6 +860,7 @@ export async function saveModelConfig(payload: {
     timeout_seconds: number;
   }>;
   slots: SlotsState;
+  subagent_limits?: SubagentLimits;
 }): Promise<ModelConfigResponse> {
   const res = await hostFetch('/api/settings/models', {
     method: 'PUT',

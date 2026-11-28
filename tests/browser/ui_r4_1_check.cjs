@@ -93,6 +93,48 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
       await page.keyboard.press('Escape');
       console.log('PASS same-workspace distinct ' + key + ' route identities isolate and restore settings');
     }
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await page.getByTestId('bh-header-models-btn').click();
+    await page.getByTestId('bh-subagent-limits').waitFor();
+    const limit = key => page.getByTestId('bh-subagent-limit-' + key);
+    const configured = { max_concurrency: 12, token_budget: 50000000, timeout_seconds: 7200,
+      child_output_tokens: 32768, parent_reserve_percent: 0 };
+    const defaults = {};
+    for (const [key, value] of Object.entries(configured)) {
+      defaults[key] = await limit(key).inputValue();
+      await limit(key).fill(String(value));
+    }
+    const save = page.waitForResponse(res => res.request().method() === 'PUT' &&
+      res.url().endsWith('/api/settings/models'));
+    await page.getByTestId('bh-save-models-btn').click();
+    const saved = await save;
+    assert.equal(saved.status(), 200);
+    const savedBody = await saved.json();
+    for (const [key, value] of Object.entries(configured)) {
+      assert.equal(savedBody.subagent_limits[key], value);
+    }
+    await page.keyboard.press('Escape');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByTestId('bh-header-models-btn').click();
+    await page.getByTestId('bh-subagent-limits').waitFor();
+    for (const [key, value] of Object.entries(configured)) {
+      assert.equal(await limit(key).inputValue(), String(value));
+    }
+    console.log('PASS S2 Settings persist configurable concurrency, 50M tokens and two-hour timeout');
+    await limit('token_budget').fill('0');
+    await page.getByTestId('bh-save-models-btn').click();
+    await page.getByTestId('bh-models-banner').waitFor();
+    assert.match(await page.getByTestId('bh-models-banner').innerText(), /Invalid run setting/);
+    const reset = page.waitForResponse(res => res.request().method() === 'POST' &&
+      res.url().endsWith('/api/settings/models/reset'));
+    await page.getByTestId('bh-reset-models-btn').click();
+    assert.equal((await reset).status(), 200);
+    for (const [key, value] of Object.entries(defaults)) {
+      await page.waitForFunction(([field, expected]) =>
+        document.querySelector('[data-testid="bh-subagent-limit-' + field + '"]')?.value === expected,
+        [key, value]);
+    }
+    console.log('PASS S2 Settings reject invalid numeric limits and reset to server defaults');
   } finally {
     await browser.close();
   }
