@@ -89,6 +89,9 @@ First integration candidates:
 
 No module is assumed available merely because it appears in the repository index.
 
+For the P5 candidate, Web can consume a workspace-specific, operator-provisioned Modules Hub through the official stateful Streamable HTTP MCP client. A managed workspace selects only its Hub (no hidden stdio fallback); the native run pins one SDK session and the discovered tool contracts across its parent and delegates. Session loss or binding change remains a technical failure, not a scientific transition or an implicit replay. Unmanaged workspaces retain the existing stdio compatibility path. Capability inspection uses the actual selected transport, never treats remote discovery as proof of local installation, and does not guess between multiple matching Memory servers. The owning Manager remains responsible for installation, enabled bindings and release identity. The remaining Manager-status projection, controlled binding operations, separate CLI/Advisor reconciliation and actual container cutover are governed by the sole roadmap, not by a second Web registry.
+
+
 ## 5. Four distinct scientific views
 
 These views are related, but must not be collapsed into one graph.

@@ -84,9 +84,22 @@ The native runtime is off unless all of the following are set; the read side is 
 |---|---|
 | `BIOHARNESS_WEB_MODEL_BASE_URL`, `BIOHARNESS_WEB_MODEL_API_KEY`, `BIOHARNESS_WEB_MODEL_NAME` | An OpenAI-compatible chat-completions endpoint called directly by the backend. The model needs tool calling, streaming and a context of roughly 350 000 characters. |
 | `BIOHARNESS_WEB_LEDGER` | Absolute path of the technical SQLite ledger, in a directory only the service user can read. It holds conversation text and observed tool traffic; keep it out of the repository and out of the workspace. |
-| `BIOHARNESS_WEB_MCP_SERVERS` | Optional. JSON object `{"name": ["command", "arg", ...]}` of stdio MCP servers whose tools the model may call; `{workspace}` in an argument is replaced by the workspace directory. |
+| `BIOHARNESS_WEB_MCP_SERVERS` | Optional legacy route for workspaces without an explicit Hub. JSON object `{"name": ["command", "arg", ...]}` of stdio MCP servers whose tools the model may call; `{workspace}` in an argument is replaced by the workspace directory. |
+| `BIOHARNESS_WEB_MODULE_HUBS` | Optional operator-owned workspace id to fixed loopback HTTP Hub and owner-private external token-file map. For a configured workspace this replaces the legacy MCP route, including when the Hub is unavailable. |
 | `BIOHARNESS_WEB_CORE_CALL_TIMEOUT_SECONDS` | Default 3900. Must exceed the advisor timeout configured in the workspace (Core allows up to 3600 s); when it passes, the call's outcome is recorded as unknown. |
 | `BIOHARNESS_WEB_TOOL_ENV` | Optional. Comma-separated names of environment variables that Core and the MCP servers receive (for example a proxy an advisor needs). Nothing else of the service environment reaches them. |
+
+### Shared Modules Hub (P5 candidate; not yet a production deployment)
+
+Use the Manager/Hub installed outside both source repositories under the host's fixed installation root. Each configured Web workspace must be reconciled by the operator with its actual Manager binding and an independently bound stateful HTTP Hub. The Web process does not install packages, open the Manager catalog, launch Memory directly, or change workspace bindings. For example (placeholder values, no real credentials):
+
+~~~json
+{"pilot":{"url":"http://127.0.0.1:18781/mcp","token_file":"/run/secrets/pilot-hub-token"}}
+~~~
+
+Set this JSON as BIOHARNESS_WEB_MODULE_HUBS. The explicitly mounted token file must be owned by the Web process UID, readable only by its owner, regular, and outside all configured workspace/evidence roots. The endpoint must be the literal loopback /mcp URL, not browser-selected. Distinct workspaces use distinct endpoints; the operator must check the endpoint/token pair against the actual Manager binding. Do not mount the full module root, home directory, container socket or an additional Memory ledger. In a host-network container, mount only the required private client token file read-only and preserve the UID/path mapping. Credentials are loaded at service startup; rotate/restart at a deliberate session boundary. Current production container and legacy paths are unchanged.
+
+The stateful MCP SDK session is pinned for each native run and shared by its parent/delegates. A restarted/replaced Hub at the same endpoint does not become the old session. Tool contracts are checked before calls; delegate read-only annotations and reviewed fingerprints remain mandatory. New runs rediscover the selected binding. Interactive capability reads are independent fresh sessions; HTTP discovery proves neither physical installation nor scientific use. No implicit fallback from an unavailable managed Hub to old stdio workers. Existing explicit non-MCP CLI adapters and Core's public Host CLI/Advisor remain unchanged in this candidate; their binding/status and container reconciliation are still pending. This is an engineering transport candidate, not a permission to cut over production.
 
 With the runtime on, the service keeps the technical ledger and server-side model settings outside scientific records. Saved provider settings are stored in `model_config.json` alongside the ledger (mode 0600); keep both in the private writable state directory. The service changes the workspace only through Core's public commands, exactly as an Agent host does. A configured MCP tool writes whatever that module writes: configure only modules whose behaviour in the workspace you accept. Stopping the service interrupts runs in progress; their requests stay recoverable in Core.
 
