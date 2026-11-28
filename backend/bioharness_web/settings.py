@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
@@ -41,6 +43,27 @@ class ModelSettings:
 
 
 @dataclass(frozen=True)
+class HubEndpoint:
+    """An operator-provisioned HTTP Hub for exactly one Web workspace.
+
+    No module installation state, command selection, or domain policy.
+    """
+    url: str
+    token: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        u = urlsplit(self.url)
+        if (u.scheme != "http" or u.hostname != "127.0.0.1"
+                or u.username is not None or u.password is not None
+                or u.path != "/mcp" or u.query or u.fragment
+                or not u.port or self.url != f"http://127.0.0.1:{u.port}/mcp"):
+            raise ValueError("Module Hub requires a fixed loopback HTTP /mcp endpoint")
+        if (not MIN_TOKEN_LENGTH <= len(self.token) <= 4096
+                or not all(33 <= ord(c) <= 126 for c in self.token)):
+            raise ValueError("Module Hub requires a valid private bearer token")
+
+
+@dataclass(frozen=True)
 class Settings:
     service_id: str
     workspaces: Mapping[str, Workspace]
@@ -63,6 +86,9 @@ class Settings:
     ledger_path: Path | None = None
     # name -> argv of a stdio MCP server; "{workspace}" stands for the workspace directory
     mcp_servers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # Explicit workspace -> independently installed/operated Modules Hub.
+    # A configured Hub replaces (never silently falls back to) legacy stdio.
+    module_hubs: Mapping[str, HubEndpoint] = field(default_factory=dict)
     # A mutating Core call waits for the workspace's advisor, which Core allows up to 3600 s.
     # The bound must exceed that; when it passes, the outcome of the call is unknown.
     core_call_timeout_seconds: float = 3900.0
@@ -86,6 +112,13 @@ class Settings:
     def runtime_enabled(self) -> bool:
         return self.model is not None and self.ledger_path is not None
 
+    def module_servers(self, workspace: Workspace) -> Mapping[str, tuple[str, ...] | HubEndpoint]:
+        hub = self.module_hubs.get(workspace.id)
+        return {"bioharness-modules": hub} if hub is not None else self.mcp_servers
+
+    def module_server_names(self) -> set[str]:
+        return set(self.mcp_servers) | ({"bioharness-modules"} if self.module_hubs else set())
+
     def verified_subagent_efforts(self, model: ModelSettings) -> tuple[str, ...]:
         return self.efforts_for_model(model.base_url, model.name)
 
@@ -93,6 +126,10 @@ class Settings:
         return tuple(self.subagent_efforts.get(f"{base_url.rstrip('/')}|{name}", ()))
 
     def __post_init__(self) -> None:
+        if (set(self.module_hubs) - set(self.workspaces)
+                or any(not isinstance(v, HubEndpoint) for v in self.module_hubs.values())
+                or len({v.url for v in self.module_hubs.values()}) != len(self.module_hubs)):
+            raise ValueError("Module Hubs must identify distinct configured workspaces")
         for key, levels in self.subagent_efforts.items():
             if (not isinstance(key, str) or key.count("|") != 1
                     or not key.split("|")[0].startswith(("http://", "https://"))
@@ -107,7 +144,7 @@ class Settings:
             raise ValueError("subagent timeout must be between 1 and 600 seconds")
         for key, value in self.subagent_tools.items():
             if (not isinstance(key, str) or key.count("/") != 1
-                    or key.split("/")[0] not in self.mcp_servers
+                    or key.split("/")[0] not in self.module_server_names()
                     or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)):
                 raise ValueError("subagent tool allowlist must name a configured server/tool and reviewed SHA-256")
         # Also for settings built in code: an empty token would authenticate anyone.
@@ -163,6 +200,7 @@ class Settings:
         efforts = json.loads(get("SUBAGENT_EFFORTS", "{}"))
         if not isinstance(efforts, dict):
             raise ValueError("BIOHARNESS_WEB_SUBAGENT_EFFORTS must be a JSON object")
+        workspaces = parse_workspaces(get("WORKSPACES"))
         return cls(
             subagents_enabled=enabled == "1",
             subagent_tools=allowlist,
@@ -173,9 +211,10 @@ class Settings:
             model=model,
             ledger_path=Path(ledger) if model else None,
             mcp_servers=parse_mcp_servers(get("MCP_SERVERS")),
+            module_hubs=parse_module_hubs(get("MODULE_HUBS"), workspaces),
             tool_env_passthrough=tuple(name.strip() for name in get("TOOL_ENV").split(",") if name.strip()),
             service_id=service_id,
-            workspaces=parse_workspaces(get("WORKSPACES")),
+            workspaces=workspaces,
             access_token=get("ACCESS_TOKEN"),
             core_cli=get("CORE_CLI", "bioharness-host"),
             governance_cli=get("GOVERNANCE_CLI", "bioharness-governance"),
@@ -271,3 +310,41 @@ def parse_mcp_servers(raw: str) -> dict[str, tuple[str, ...]]:
             raise ValueError(f"MCP server '{name}' must be a non-empty list of strings")
         servers[name] = tuple(argv)
     return servers
+
+
+def parse_module_hubs(raw: str, workspaces: Mapping[str, Workspace]) -> dict[str, HubEndpoint]:
+    """BIOHARNESS_WEB_MODULE_HUBS: workspace id -> {url, token_file}.
+
+    Read only the explicitly mounted owner-private credential, never a secret
+    from the research workspace/evidence roots or the browser.
+    """
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict) or set(data) - set(workspaces):
+            raise ValueError()
+        result = {}
+        for key, entry in data.items():
+            if (not isinstance(entry, dict) or set(entry) != {"url", "token_file"}
+                    or not all(isinstance(v, str) for v in entry.values())):
+                raise ValueError()
+            p = Path(entry["token_file"])
+            if not p.is_absolute() or p.is_symlink():
+                raise ValueError()
+            p = p.resolve(strict=True)
+            if any(p.is_relative_to(root) for ws in workspaces.values()
+                   for root in (ws.path, *ws.evidence_roots)):
+                raise ValueError()
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as f:
+                info = os.fstat(f.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or info.st_mode & 0o077 or info.st_size > 4097):
+                    raise ValueError()
+                token = f.read(4098).decode("ascii").strip()
+            result[key] = HubEndpoint(entry["url"], token)
+        return result
+    except (OSError, UnicodeError, ValueError, TypeError):
+        raise ValueError("BIOHARNESS_WEB_MODULE_HUBS requires configured workspaces, "
+                         "fixed loopback URLs and owner-private external token files") from None

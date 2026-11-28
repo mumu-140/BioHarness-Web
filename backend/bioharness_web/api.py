@@ -461,7 +461,7 @@ def create_router(
             "runtime": {
                 "enabled": settings.runtime_enabled,
                 "model": active_model,
-                "module_tool_servers": sorted(settings.mcp_servers),
+                "module_tool_servers": sorted(settings.module_server_names()),
                 **(
                     {
                         "available_models": model_store.available_models() if model_store is not None else [],

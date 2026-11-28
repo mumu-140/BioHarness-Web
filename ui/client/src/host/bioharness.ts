@@ -1599,8 +1599,9 @@ export interface CapabilitySkillItem {
 export interface CapabilityMcpServerItem {
   server: string;
   command: string;
+  transport?: 'stdio' | 'streamable-http';
   declared: boolean;
-  installed: boolean;
+  installed: boolean | null;
   callable: boolean | null;
   tools: Array<{ name: string; description?: string }>;
   error: { code: string; message: string } | null;

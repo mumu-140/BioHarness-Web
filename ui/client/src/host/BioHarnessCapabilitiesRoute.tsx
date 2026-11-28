@@ -68,7 +68,7 @@ function FourStateBadges({
   zh,
 }: {
   declared: boolean;
-  installed: boolean;
+  installed: boolean | null;
   callable: boolean | null;
   callableNullLabel?: string;
   actuallyUsed: boolean;
@@ -99,7 +99,7 @@ function FourStateBadges({
   return (
     <div className="flex flex-wrap items-center gap-1">
       {pill(declared, zh ? '已声明' : 'Declared', zh ? '未声明' : 'Not declared')}
-      {pill(installed, zh ? '已安装' : 'Installed', zh ? '未安装' : 'Not installed')}
+      {pill(installed, zh ? '已安装' : 'Installed', zh ? '未安装' : 'Not installed', zh ? '安装未核实' : 'Installation unverified')}
       {pill(callable, zh ? '可调用' : 'Callable', zh ? '不可调用' : 'Uncallable', callableNullLabel ?? (zh ? '未探测' : 'Unprobed'))}
       {pill(
         actuallyUsed,
@@ -1467,7 +1467,7 @@ const BioHarnessCapabilitiesRoute = memo(function BioHarnessCapabilitiesRoute() 
                       </h2>
                       {capsData.mcp_servers.length === 0 ? (
                         <p className="text-text-tertiary text-xs">
-                          {tr('当前环境变量未配置 BIOHARNESS_WEB_MCP_SERVERS。', 'No MCP servers configured.')}
+                          {tr('当前工作区未配置 MCP 接入。', 'No MCP servers configured for this workspace.')}
                         </p>
                       ) : (
                         <div className="space-y-2">
@@ -1488,7 +1488,11 @@ const BioHarnessCapabilitiesRoute = memo(function BioHarnessCapabilitiesRoute() 
                                 />
                               </div>
                               <div className="text-text-tertiary text-[11px]">
-                                cmd: <code>{srv.command}</code> · {srv.tools.length} {tr('个工具', 'tools')}
+                                {srv.transport === 'streamable-http' ? (
+                                  <span>{tr('共享 Modules Hub（宿主管理）', 'Shared Modules Hub (host-managed)')}</span>
+                                ) : (
+                                  <span>cmd: <code>{srv.command}</code></span>
+                                )} · {srv.tools.length} {tr('个工具', 'tools')}
                               </div>
                               {srv.error && (
                                 <p className="text-text-destructive text-[11px]">

@@ -22,7 +22,7 @@ from .cli import ToolError
 from .core import MODEL_TOOLS, MUTATING, CoreHost
 from .ledger import Ledger, RunActive
 from .provider import ModelClient, ProviderError, ToolCall, ToolSpec
-from .settings import ModelSettings, Settings, Workspace
+from .settings import HubEndpoint, ModelSettings, Settings, Workspace
 
 
 def run_strategies(settings: Settings) -> list[dict[str, Any]]:
@@ -150,6 +150,7 @@ class Runtime:
         self._known_api_keys: set[str] = {model.settings.api_key} if model.settings.api_key else set()
         self._hold = max(len(settings.access_token), len(model.settings.api_key))
         self._module_tools: dict[str, dict[str, tuple[str, ToolSpec]]] = {}
+        self._module_routes: dict[str, dict[str, mcp_tools.Route]] = {}
 
     def _secrets(self, extra_key: str | None = None) -> tuple[str, ...]:
         current = self.model.settings.api_key
@@ -157,7 +158,8 @@ class Runtime:
             self._known_api_keys.add(current)
         if extra_key:
             self._known_api_keys.add(extra_key)
-        secrets = [s for s in (self.settings.access_token, *self._known_api_keys) if s]
+        secrets = [s for s in (self.settings.access_token, *self._known_api_keys,
+                               *(hub.token for hub in self.settings.module_hubs.values())) if s]
         self._hold = max((len(s) for s in secrets), default=0)
         return tuple(secrets)
 
@@ -232,7 +234,7 @@ class Runtime:
     def modules(self, workspace_id: str, conversation_id: str) -> dict:
         conversation = self._conversation(workspace_id, conversation_id)
         servers = []
-        for server in sorted(self.settings.mcp_servers):
+        for server in sorted(self.settings.module_servers(self._workspace(conversation))):
             observation = self.ledger.module_observation(conversation_id, server)
             servers.append({
                 "server": server, "configured": True,
@@ -378,7 +380,8 @@ class Runtime:
         )
         self._tasks[run_id] = task
         task.add_done_callback(lambda _task: (self._tasks.pop(run_id, None), self._cancels.pop(run_id, None),
-                                              self._module_tools.pop(run_id, None)))
+                                              self._module_tools.pop(run_id, None),
+                                              self._module_routes.pop(run_id, None)))
         return run_id
 
     def cancel(self, workspace_id: str, conversation_id: str, run_id: str) -> None:
@@ -441,8 +444,13 @@ class Runtime:
         except Exception:
             log.exception("run %s failed unexpectedly", run_id)
         finally:
-            self.ledger.end_run(run_id, state, reason)
-            self._emit(conversation_id, run_id, "run.finished", {"state": state, "reason": reason})
+            try:
+                for route in self._module_routes.pop(run_id, {}).values():
+                    if isinstance(route, mcp_tools.PinnedHub):
+                        await route.close()
+            finally:
+                self.ledger.end_run(run_id, state, reason)
+                self._emit(conversation_id, run_id, "run.finished", {"state": state, "reason": reason})
 
     def _check_cancel(self, run_id: str) -> None:
         if self._cancels[run_id].is_set():
@@ -708,12 +716,25 @@ class Runtime:
         """Tools of the configured module servers that answer now. A server that does not is
         named in the log and its tools are simply not offered in this run."""
         found: dict[str, tuple[str, ToolSpec]] = {}
-        for server, argv in self.settings.mcp_servers.items():
+        routes = self._module_routes[run_id] = {}
+        for server, configured in self.settings.module_servers(workspace).items():
+            # Pin the resolved route before discovery. A managed HTTP Hub
+            # uses the same stateful MCP session for parent and delegates.
+            route = (mcp_tools.PinnedHub(configured) if isinstance(configured, HubEndpoint)
+                     else tuple(self._argv(configured, workspace)))
+            routes[server] = route
             try:
+                if isinstance(route, mcp_tools.PinnedHub):
+                    await route.open()
                 listed = await mcp_tools.list_tools(
-                    self._argv(argv, workspace), env_passthrough=self.settings.tool_env_passthrough,
+                    route, env_passthrough=self.settings.tool_env_passthrough,
                     cwd=str(workspace.path))
-            except ToolError as error:
+            except (ToolError, asyncio.TimeoutError) as error:
+                if isinstance(route, mcp_tools.PinnedHub):
+                    await route.close()
+                routes.pop(server, None)
+                if isinstance(error, asyncio.TimeoutError):
+                    error = ToolError("TOOL_TIMEOUT", "Workspace Hub initialization timed out")
                 self._emit(conversation_id, run_id, "notice", {
                     "source": "host", "code": "MODULE_SERVER_UNAVAILABLE",
                     "text": f"Configured tool server '{server}' did not answer ({error.code}); "
@@ -1276,10 +1297,12 @@ class Runtime:
         result: Any
         try:
             result = await mcp_tools.call_tool(
-                self._argv(self.settings.mcp_servers[server], workspace), call.name, arguments,
+                self._module_routes[run_id][server], call.name, arguments,
                 timeout=self.settings.module_tool_timeout_seconds,
                 env_passthrough=self.settings.tool_env_passthrough, cwd=str(workspace.path),
-                **({"reviewed_spec": _spec} if parent_operation_id is not None else {}))
+                **({"reviewed_spec": _spec} if parent_operation_id is not None else
+                   {"expected_spec": _spec} if isinstance(self._module_routes[run_id][server], mcp_tools.PinnedHub)
+                   else {}))
             state = "FAILED" if result["is_error"] else "SUCCEEDED"
             detail = {"output": redact(result)}
         except ToolError as error:

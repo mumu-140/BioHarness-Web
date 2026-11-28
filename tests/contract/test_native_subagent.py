@@ -271,6 +271,34 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
                     "configured": effort, "effective": None, "provider_reported": None,
                 }
 
+def test_native_delegate_uses_shared_http_hub_without_legacy_fallback(tmp_path):
+    from support.hub_fixture import http_hub
+    trace = tmp_path / "http-hub.jsonl"
+    reviewed = ToolSpec("structured", "Structured fixture result.",
+                        {"type": "object", "properties": {}}, read_only_hint=True)
+    with http_hub(trace) as endpoint:
+        script = DelegateScript()
+        with Harness(tmp_path, script, subagents_enabled=True,
+                     mcp_servers={"legacy": ("unavailable-legacy-command",)},
+                     module_hubs={"pilot": endpoint},
+                     subagent_tools={"bioharness-modules/structured": subagents.fingerprint(reviewed)}) as h:
+            response = h.post(text=QUESTION, subagents={"mode": "on"})
+            assert response.status_code == 201
+            cid = response.json()["conversation"]["id"]
+            state = h.wait(cid)
+            events = h.events(cid)
+            assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+            assert finished(events)[-1]["state"] == "FINISHED"
+            assert operations(events, "tool") == [("structured", "SUCCEEDED")]
+            assert all(offered == ["structured"] for _, _, offered in script.children)
+            discovered = [e["data"]["server"] for e in events if e["type"] == "module.discovery"]
+            assert discovered == ["bioharness-modules"]
+            assert not h.client.app.state.runtime._module_routes
+        rows = [json.loads(x) for x in trace.read_text().splitlines()]
+        assert len({r["session"] for r in rows if r.get("session")}) == 1
+        assert [r["tool"] for r in rows if "tool" in r] == ["structured"]
+
+
 def test_parent_must_observe_delegate_result_before_submitting_to_core(tmp_path):
     """A model may propose delegation + science_submit simultaneously, but the latter is stale."""
     class CandidateThenSubmit:

@@ -16,7 +16,7 @@ from typing import Any
 from . import domain_modules, mcp_tools
 from .cli import CliRunner, ToolError
 from .ledger import Ledger
-from .settings import Settings, Workspace
+from .settings import HubEndpoint, Settings, Workspace
 from .sources import CORE_STATE_DIRECTORIES, Sources, path_redactor
 
 _MAX_SKILL_BYTES = 32 * 1024
@@ -52,7 +52,9 @@ def _core_state_present(workspace: Workspace) -> bool:
     return all((state / name).is_dir() for name in CORE_STATE_DIRECTORIES)
 
 
-def _mcp_argv(raw_argv: tuple[str, ...], workspace: Workspace) -> list[str]:
+def _mcp_argv(raw_argv: tuple[str, ...] | HubEndpoint, workspace: Workspace) -> list[str] | HubEndpoint:
+    if isinstance(raw_argv, HubEndpoint):
+        return raw_argv
     return [arg.replace("{workspace}", str(workspace.path)) for arg in raw_argv]
 
 
@@ -80,13 +82,16 @@ async def discover_mcp_servers(
 ) -> dict[str, dict[str, Any]]:
     """Inspect configured MCP servers cleanly without fabricating callable status."""
     out: dict[str, dict[str, Any]] = {}
-    for server_name, raw_argv in sorted(settings.mcp_servers.items()):
+    for server_name, raw_argv in sorted(settings.module_servers(workspace).items()):
         argv = _mcp_argv(raw_argv, workspace)
-        cmd = argv[0] if argv else ""
-        cmd_found = bool(cmd) and (Path(cmd).is_file() or shutil.which(cmd) is not None)
+        http = isinstance(argv, HubEndpoint)
+        cmd = "" if http else argv[0] if argv else ""
+        # HTTP tool discovery is not proof of a module's physical installation.
+        cmd_found = None if http else bool(cmd) and (Path(cmd).is_file() or shutil.which(cmd) is not None)
         entry: dict[str, Any] = {
             "server": server_name,
             "command": Path(cmd).name if cmd else "",
+            "transport": "streamable-http" if http else "stdio",
             "declared": True,
             "installed": cmd_found,
             "callable": None,
@@ -101,8 +106,9 @@ async def discover_mcp_servers(
                     env_passthrough=settings.tool_env_passthrough,
                     cwd=str(workspace.path),
                 )
-                entry["installed"] = True
-                entry["callable"] = True
+                if not http:
+                    entry["installed"] = True
+                entry["callable"] = bool(specs) if http else True
                 entry["tools"] = [{"name": s.name, "description": s.description} for s in specs]
             except ToolError as exc:
                 entry["callable"] = False
@@ -115,12 +121,10 @@ async def resolve_memory_server(
     settings: Settings,
     workspace: Workspace,
     server: str | None = None,
-) -> tuple[str, list[str], set[str]] | None:
-    """Find a configured Memory MCP service, retaining an explicitly selected identity."""
-    candidates = sorted(
-        settings.mcp_servers.items(),
-        key=lambda item: (0 if "memory" in item[0].lower() else 1, item[0]),
-    )
+) -> tuple[str, list[str] | HubEndpoint, set[str]] | None:
+    """Select the actual Memory tool surface, never guess between instances."""
+    candidates = sorted(settings.module_servers(workspace).items())
+    matches = []
     for server_name, raw_argv in candidates:
         if server is not None and server_name != server:
             continue
@@ -136,8 +140,9 @@ async def resolve_memory_server(
             continue
         tool_names = {s.name for s in specs}
         if "memory_recall" in tool_names and "memory_status" in tool_names:
-            return server_name, argv, tool_names
-    return None
+            matches.append((server_name, argv, tool_names))
+    # The caller can name a specific legacy server if more than one answers.
+    return matches[0] if len(matches) == 1 else None
 
 
 async def call_memory_tool(
@@ -152,7 +157,7 @@ async def call_memory_tool(
     if resolved is None:
         raise CapabilityError(
             "MEMORY_MCP_UNAVAILABLE",
-            "当前运行环境未配置或无法连接 Memory MCP 服务（需在 BIOHARNESS_WEB_MCP_SERVERS 中配置 bioharness-memory-mcp）。",
+            "当前工作区没有唯一可用的 Memory MCP 接入；检查已配置的 Modules Hub 或明确选择旧版服务。",
             503,
         )
     server_name, argv, tool_names = resolved
@@ -188,7 +193,8 @@ async def fetch_memory_overview(settings: Settings, workspace: Workspace) -> dic
     checked_at = _now_iso()
     if resolved is None:
         return {
-            "configured": any("memory" in name.lower() for name in settings.mcp_servers),
+            "configured": any("memory" in name.lower() for name in settings.module_servers(workspace))
+                          or workspace.id in settings.module_hubs,
             "callable": False,
             "server": None,
             "checked_at": checked_at,
@@ -203,7 +209,7 @@ async def fetch_memory_overview(settings: Settings, workspace: Workspace) -> dic
             },
             "error": {
                 "code": "MEMORY_MCP_UNAVAILABLE",
-                "message": "当前运行环境未配置或无法调用 Memory MCP 服务；请检查服务端 BIOHARNESS_WEB_MCP_SERVERS 配置。",
+                "message": "当前工作区未发现唯一可用的 Memory 服务；请核对 Modules Hub 绑定及实际工具。",
             },
         }
     server_name, argv, tool_names = resolved
