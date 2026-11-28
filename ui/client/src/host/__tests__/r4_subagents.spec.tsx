@@ -38,7 +38,10 @@ function Composer({ enabled, activeRunId = null, activeSubagentMode }: {
       activeSubagentMode={activeSubagentMode}
       cancelRequested={false}
       activeModel="fixture-main"
-      availableModels={[{ provider_id: 'child', provider_name: 'Fixture provider', model: 'fixture-child' }]}
+      availableModels={[
+        { provider_id: 'child', provider_name: 'Fixture provider', model: 'fixture-child', reasoning_efforts: ['low', 'high'] },
+        { provider_id: 'other', provider_name: 'Other provider', model: 'unverified-child' },
+      ]}
       subagentCapability={enabled ? capability : {
         available: false, unavailable_reason: 'SERVICE_DISABLED', default_mode: 'off',
         modes: ['off'], reasoning_efforts: [],
@@ -78,4 +81,21 @@ it('displays only the recorded mode while running and locks the selector', () =>
   expect(screen.getByRole('button', { name: 'Subagents · Settings unconfirmed' })).toBeDisabled();
   rerender(<Composer enabled activeRunId="fixture-run" activeSubagentMode="on" />);
   expect(screen.getByRole('button', { name: 'Subagents · On' })).toBeDisabled();
+});
+
+it('scopes effort options to the selected child model and discloses an invalid saved choice', () => {
+  render(<Composer enabled />);
+  fireEvent.click(screen.getByRole('button', { name: 'Subagents · Off' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Delegation mode' }), { target: { value: 'on' } });
+  expect(screen.queryByRole('option', { name: 'High' })).not.toBeInTheDocument();
+  const child = screen.getByRole('combobox', { name: 'Subagent model' });
+  fireEvent.change(child, { target: { value: '0' } });
+  const effort = screen.getByRole('combobox', { name: 'Reasoning effort' });
+  fireEvent.change(effort, { target: { value: 'high' } });
+  expect(effort).toHaveValue('high');
+  fireEvent.change(child, { target: { value: '1' } });
+  expect(screen.queryByRole('option', { name: 'High' })).not.toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'Selected effort unavailable (high)' })).toBeDisabled();
+  fireEvent.change(effort, { target: { value: 'default' } });
+  expect(effort).toHaveValue('default');
 });

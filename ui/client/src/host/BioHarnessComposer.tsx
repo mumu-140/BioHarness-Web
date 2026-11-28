@@ -137,6 +137,13 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
   const childModelIndex = availableModels.findIndex(
     ({ provider_id, model }) => provider_id === childModel?.provider_id && model === childModel?.model,
   );
+  const effortModel = childModel ?? selectedModelOverride;
+  const effortLevels: NonNullable<SubagentOptions['reasoning_effort']>[] = effortModel
+    ? ['inherit', 'default', ...(availableModels.find(
+        ({ provider_id, model }) => provider_id === effortModel.provider_id && model === effortModel.model,
+      )?.reasoning_efforts ?? [])]
+    : (subagentCapability?.reasoning_efforts ?? ['inherit', 'default']);
+  const selectedEffort = subagentOptions?.reasoning_effort ?? 'inherit';
   const modeLabels = {
     off: tr('关', 'Off'),
     on: tr('开', 'On'),
@@ -535,18 +542,27 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                             onChange={(e) => onSelectSubagents({
                               ...subagentOptions,
                               mode: subagentMode,
-                              reasoning_effort: e.target.value === 'default' ? 'default' : 'inherit',
+                              reasoning_effort: e.target.value as NonNullable<SubagentOptions['reasoning_effort']>,
                             })}
                           >
-                            {subagentCapability.reasoning_efforts.map((effort) => (
+                            {!effortLevels.includes(selectedEffort) && (
+                              <option value={selectedEffort} disabled>
+                                {tr('所选强度已不可用', 'Selected effort unavailable')} ({selectedEffort})
+                              </option>
+                            )}
+                            {effortLevels.map((effort) => (
                               <option key={effort} value={effort}>
-                                {effort === 'inherit' ? tr('继承', 'Inherit') : tr('模型默认', 'Model default')}
+                                {effort === 'inherit' ? tr('继承', 'Inherit') : effort === 'default'
+                                  ? tr('模型默认', 'Model default') : effort === 'low' ? tr('低', 'Low') : tr('高', 'High')}
                               </option>
                             ))}
                           </select>
                         </label>
                         <p className="text-text-secondary">
-                          {tr('当前主模型无显式强度配置，“继承”与“模型默认”实际均使用 Provider 默认值；尚未验证可调强度。', 'The parent has no explicit effort setting, so Inherit and Model default both use the provider default. Adjustable levels are not verified.')}
+                          {effortLevels.length > 2
+                            ? tr('仅提供此端点与模型已验证的强度；实际生效值以 Provider 报告为准。', 'Only reviewed levels for this endpoint and model are offered; actual effort depends on provider reporting.')
+                            : tr('此模型尚无已验证的可调强度；使用 Provider 默认值。', 'No adjustable levels have been verified for this model; use the provider default.')}
+                          {!effortLevels.includes(selectedEffort) && tr(' 请重新选择强度。', ' Select an available effort before sending.')}
                         </p>
                       </>
                     )}

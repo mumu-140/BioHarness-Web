@@ -22,7 +22,7 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.tools import ToolDefinition
 
-from .settings import ModelSettings
+from .settings import ModelSettings, SUBAGENT_EFFORT_LEVELS
 
 HOST_NOTICE = "[Notice from the BioHarness host, not from the user]\n"
 
@@ -44,6 +44,7 @@ class ToolSpec:
     # MCP readOnlyHint is advisory, not proof; delegation ALSO requires a pinned
     # admin-reviewed server/name/contract fingerprint. Missing annotations fail closed.
     read_only_hint: bool = False
+    destructive_hint: bool = False
 
 
 @dataclass
@@ -62,6 +63,7 @@ class Turn:
     finish_reason: str | None
     usage: dict[str, int] = field(default_factory=dict)
     seconds: float = 0.0
+    provider_reported_effort: str | None = None
 
 
 def _messages(history: Sequence[dict[str, Any]], instructions: str) -> list[ModelMessage]:
@@ -119,6 +121,10 @@ class ModelClient:
         cap = min(limit, settings.max_tokens) if settings.max_tokens is not None else limit
         return ModelClient(replace(settings, max_tokens=cap), _model=model)
 
+    def with_reasoning_effort(self, effort: str | None) -> ModelClient:
+        settings, model = self._binding
+        return ModelClient(replace(settings, reasoning_effort=effort), _model=model)
+
     def reconfigure(self, settings: ModelSettings) -> None:
         """Hot-swap the settings and provider together for subsequent snapshots."""
         self._binding = (settings, self._build_model(settings))
@@ -143,6 +149,8 @@ class ModelClient:
             req_settings["temperature"] = settings.temperature
         if settings.max_tokens is not None:
             req_settings["max_tokens"] = settings.max_tokens
+        if settings.reasoning_effort is not None:
+            req_settings["openai_reasoning_effort"] = settings.reasoning_effort
         try:
             async with model_request_stream(
                 model, _messages(history, instructions),
@@ -192,9 +200,13 @@ class ModelClient:
                 arguments = None
             calls.append(ToolCall(id=part.tool_call_id, name=part.tool_name, raw_arguments=raw[:2000],
                                   arguments=arguments if isinstance(arguments, dict) else None))
+        reported_effort = (response.provider_details or {}).get("reasoning_effort")
+        if reported_effort not in SUBAGENT_EFFORT_LEVELS:
+            reported_effort = (response.provider_details or {}).get("effective_reasoning_effort")
         return Turn(
             text=text, tool_calls=calls, model=response.model_name or settings.name,
             finish_reason=finish_reason,
             usage={"input_tokens": usage.input_tokens or 0, "output_tokens": usage.output_tokens or 0},
             seconds=round(time.monotonic() - started, 3),
+            provider_reported_effort=reported_effort if reported_effort in SUBAGENT_EFFORT_LEVELS else None,
         )

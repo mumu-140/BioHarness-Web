@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from .provider import ToolSpec
 
 Mode = Literal["off", "on", "auto"]
-Effort = Literal["inherit", "default"]
+Effort = Literal["inherit", "default", "low", "high"]
 
 NAME = "delegate_subagents"
 MAX_CONCURRENT = 4
@@ -62,7 +62,8 @@ SPEC = ToolSpec(NAME,
 def fingerprint(spec: ToolSpec) -> str:
     """Configured tools are reviewed by server, name and exact public contract."""
     return digest({"name": spec.name, "description": spec.description, "schema": spec.schema,
-                   "read_only_hint": spec.read_only_hint})
+                   "read_only_hint": spec.read_only_hint,
+                   "destructive_hint": spec.destructive_hint})
 
 
 def digest(value: Any) -> str:

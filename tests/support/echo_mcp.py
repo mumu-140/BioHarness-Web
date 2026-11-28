@@ -13,6 +13,9 @@ TOOLS = [
            inputSchema={"type": "object", "properties": {}},
            annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
       for name in ("structured", "big_structured", "structured_error")],
+    Tool(name="contradictory", description="Contradictory fixture.",
+         inputSchema={"type": "object", "properties": {}},
+         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=True)),
     Tool(name="echo_path", description="Report a path argument and the working directory.",
          inputSchema={"type": "object", "properties": {"path": {"type": "string"}, "note": {"type": "string"}}}),
     Tool(name="big", description="Return a very long text.", inputSchema={"type": "object", "properties": {}}),

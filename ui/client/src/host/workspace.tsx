@@ -132,7 +132,9 @@ function readStoredContinuation(storageKey: string): ConversationContinuationDra
         : {
             mode: rawSubagents.mode,
             ...(childModel ? { model_override: childModel } : {}),
-            reasoning_effort: rawSubagents.reasoning_effort === 'default' ? 'default' : 'inherit',
+            reasoning_effort: rawSubagents.reasoning_effort === 'default' ||
+              rawSubagents.reasoning_effort === 'low' || rawSubagents.reasoning_effort === 'high'
+              ? rawSubagents.reasoning_effort : 'inherit',
           }
       : null;
     return { modelOverride, strategy, attachedInputs, subagents };

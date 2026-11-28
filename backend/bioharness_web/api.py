@@ -16,7 +16,7 @@ from . import capabilities, domain_modules, evidence, inputs, subagents
 from .cli import ToolError
 from .model_config import ModelConfigStore
 from .runtime import Runtime, RuntimeRefusal, run_strategies
-from .settings import Settings
+from .settings import ModelSettings, Settings
 from .sources import (GOVERNANCE, SelectorError, Sources, UnknownWorkspace, source_error,
                       normalize_selector, path_redactor)
 from .stream import conversation_stream, version_stream
@@ -215,7 +215,7 @@ def create_runtime_router(
             raise HTTPException(404, {"origin": "web", "code": "WORKSPACE_UNKNOWN",
                                       "message": "unknown workspace"})
 
-    def resolve_subagents(options: RunSubagents | None) -> dict[str, Any]:
+    def resolve_subagents(options: RunSubagents | None, parent_override: ModelSettings | None) -> dict[str, Any]:
         if options is None:
             return {}
         try:
@@ -228,11 +228,6 @@ def create_runtime_router(
                                           "message": "Select on or auto before setting a subagent model or effort."})
             return {}
         effort = options.reasoning_effort
-        if effort not in ("inherit", "default"):
-            # The compatible endpoint, not an SDK profile or a name, must verify
-            # an explicit effort before the service can offer or accept it.
-            raise HTTPException(422, {"origin": "web", "code": "SUBAGENT_EFFORT_UNVERIFIED",
-                                      "message": "Explicit effort is not verified for this service; use inherit or default."})
         resolved: dict[str, Any] = {"subagent_mode": options.mode, "subagent_effort": effort}
         if options.model_override is not None:
             if model_store is None:
@@ -241,6 +236,11 @@ def create_runtime_router(
             override = options.model_override
             resolved["subagent_model_override"] = model_store.resolve_model_override(override.provider_id, override.model)
             resolved["subagent_provider_id"] = override.provider_id.strip()
+        child_settings = resolved.get("subagent_model_override") or parent_override or runtime.model.settings
+        try:
+            runtime.check_subagent_effort(effort, child_settings)
+        except RuntimeRefusal as error:
+            raise _refusal(error) from None
         return resolved
 
     @router.get("")
@@ -257,7 +257,6 @@ def create_runtime_router(
         if not body.request_id and not (body.text or "").strip():
             raise HTTPException(422, {"origin": "web", "code": "QUESTION_REQUIRED",
                                       "message": "give the question, or the request to continue"})
-        delegate_options = resolve_subagents(body.subagents)
         resolved_override = None
         override_pid = None
         if body.model_override is not None:
@@ -271,6 +270,7 @@ def create_runtime_router(
                 body.model_override.provider_id, body.model_override.model
             )
             override_pid = body.model_override.provider_id
+        delegate_options = resolve_subagents(body.subagents, resolved_override)
         validated_attachments: list[dict[str, object]] | None = None
         if body.attachments:
             try:
@@ -355,7 +355,6 @@ def create_runtime_router(
     @router.post("/{conversation_id}/runs", status_code=202)
     async def new_run(workspace_id: str, conversation_id: str, body: NewRun):
         workspace_exists(workspace_id)
-        delegate_options = resolve_subagents(body.subagents)
         resolved_override = None
         override_pid = None
         if body.model_override is not None:
@@ -369,6 +368,7 @@ def create_runtime_router(
                 body.model_override.provider_id, body.model_override.model
             )
             override_pid = body.model_override.provider_id
+        delegate_options = resolve_subagents(body.subagents, resolved_override)
         validated_attachments: list[dict[str, object]] | None = None
         if body.attachments:
             try:
@@ -445,6 +445,8 @@ def create_router(
             if runtime is not None
             else (settings.model.name if settings.model else None)
         )
+        active_settings = runtime.model.settings if runtime is not None else settings.model
+        active_efforts = settings.verified_subagent_efforts(active_settings) if active_settings is not None else ()
         return {
             "service": settings.service_id,
             "workspaces": sorted(settings.workspaces),
@@ -469,7 +471,7 @@ def create_router(
                             "unavailable_reason": None if settings.subagents_enabled else "SERVICE_DISABLED",
                             "default_mode": "off",
                             "modes": ["off", "on", "auto"] if settings.subagents_enabled else ["off"],
-                            "reasoning_efforts": ["inherit", "default"] if settings.subagents_enabled else [],
+                            "reasoning_efforts": ["inherit", "default", *active_efforts] if settings.subagents_enabled else [],
                         },
                     }
                     if settings.runtime_enabled

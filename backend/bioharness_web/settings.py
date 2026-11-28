@@ -10,6 +10,8 @@ from typing import Mapping
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MIN_TOKEN_LENGTH = 16
+# Only explicitly verified levels are selectable in this release.
+SUBAGENT_EFFORT_LEVELS = ("low", "high")
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,7 @@ class ModelSettings:
     request_timeout_seconds: float = 300.0
     temperature: float | None = None
     max_tokens: int | None = None
+    reasoning_effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,8 @@ class Settings:
     tool_env_passthrough: tuple[str, ...] = ()
     subagents_enabled: bool = False
     subagent_tools: Mapping[str, str] = field(default_factory=dict)
+    # Reviewed endpoint|model contracts; an empty mapping enables no explicit effort.
+    subagent_efforts: Mapping[str, tuple[str, ...] | list[str]] = field(default_factory=dict)
     subagent_token_budget: int = 1_000_000
     subagent_timeout_seconds: float = 120.0
 
@@ -81,7 +86,21 @@ class Settings:
     def runtime_enabled(self) -> bool:
         return self.model is not None and self.ledger_path is not None
 
+    def verified_subagent_efforts(self, model: ModelSettings) -> tuple[str, ...]:
+        return self.efforts_for_model(model.base_url, model.name)
+
+    def efforts_for_model(self, base_url: str, name: str) -> tuple[str, ...]:
+        return tuple(self.subagent_efforts.get(f"{base_url.rstrip('/')}|{name}", ()))
+
     def __post_init__(self) -> None:
+        for key, levels in self.subagent_efforts.items():
+            if (not isinstance(key, str) or key.count("|") != 1
+                    or not key.split("|")[0].startswith(("http://", "https://"))
+                    or key.split("|")[0].endswith("/") or not key.split("|")[1].strip()
+                    or not isinstance(levels, (tuple, list)) or not levels
+                    or any(not isinstance(level, str) or level not in SUBAGENT_EFFORT_LEVELS for level in levels)
+                    or len(set(levels)) != len(levels)):
+                raise ValueError("subagent effort contracts require a reviewed endpoint|model and verified levels")
         if not 10000 <= self.subagent_token_budget <= 10_000_000:
             raise ValueError("subagent token budget must be between 10000 and 10000000")
         if not 1 <= self.subagent_timeout_seconds <= 600:
@@ -141,9 +160,13 @@ class Settings:
         allowlist = json.loads(get("SUBAGENT_TOOLS", "{}"))
         if not isinstance(allowlist, dict):
             raise ValueError("BIOHARNESS_WEB_SUBAGENT_TOOLS must be a JSON object")
+        efforts = json.loads(get("SUBAGENT_EFFORTS", "{}"))
+        if not isinstance(efforts, dict):
+            raise ValueError("BIOHARNESS_WEB_SUBAGENT_EFFORTS must be a JSON object")
         return cls(
             subagents_enabled=enabled == "1",
             subagent_tools=allowlist,
+            subagent_efforts=efforts,
             subagent_token_budget=int(get("SUBAGENT_TOKEN_BUDGET", "1000000")),
             subagent_timeout_seconds=float(get("SUBAGENT_TIMEOUT_SECONDS", "120")),
             core_call_timeout_seconds=call_timeout,

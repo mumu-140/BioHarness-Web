@@ -118,6 +118,12 @@ class RunDelegation:
     provider_id: str | None
     effort: subagents.Effort
 
+    def effort_snapshot(self) -> dict[str, Any]:
+        result = {"requested": self.effort, "effective": None, "provider_reported": None}
+        if self.child_model.settings.reasoning_effort is not None:
+            result["configured"] = self.child_model.settings.reasoning_effort
+        return result
+
 
 class _Stop(Exception):
     """Ends the run with a state and a reason."""
@@ -311,6 +317,11 @@ class Runtime:
         if mode != "off" and not self.settings.subagents_enabled:
             raise RuntimeRefusal("SUBAGENTS_DISABLED", "Subagent delegation is disabled for this service.", 422)
 
+    def check_subagent_effort(self, effort: str, model: ModelSettings) -> None:
+        if effort not in ("inherit", "default") and effort not in self.settings.verified_subagent_efforts(model):
+            raise RuntimeRefusal("SUBAGENT_EFFORT_UNVERIFIED",
+                                 "Explicit effort is not verified for this endpoint and model; select a verified level or use inherit/default.", 422)
+
     def start_run(self, workspace_id: str, conversation_id: str, text: str | None,
                   scope: dict | None = None, *,
                   model_override: ModelSettings | None = None,
@@ -350,6 +361,11 @@ class Runtime:
         delegation = None
         if subagent_mode != "off":
             child_model = ModelClient(subagent_model_override) if subagent_model_override else run_model
+            self.check_subagent_effort(subagent_effort, child_model.settings)
+            if subagent_effort not in ("inherit", "default"):
+                child_model = child_model.with_reasoning_effort(subagent_effort)
+            elif subagent_effort == "default" and child_model.settings.reasoning_effort is not None:
+                child_model = child_model.with_reasoning_effort(None)
             delegation = RunDelegation(subagent_mode, child_model, subagent_provider_id or provider_id, subagent_effort)
         try:
             run_id = self.ledger.start_run(conversation_id)
@@ -410,7 +426,7 @@ class Runtime:
             "mode": delegation.mode,
             "model": delegation.child_model.settings.name,
             "provider_id": delegation.provider_id,
-            "reasoning_effort": {"requested": delegation.effort, "effective": None, "provider_reported": None},
+            "reasoning_effort": delegation.effort_snapshot(),
         }
         self._emit(conversation_id, run_id, "run.started", started_payload)
         try:
@@ -848,7 +864,7 @@ class Runtime:
         available = self._module_tools.get(run_id, {})
         allowed = frozenset(name for name, (server, spec) in available.items()
                             if name not in MODEL_TOOLS and name not in ("science_begin", subagents.NAME)
-                            and spec.read_only_hint
+                            and spec.read_only_hint and not spec.destructive_hint
                             and self.settings.subagent_tools.get(f"{server}/{name}") == subagents.fingerprint(spec))
         specs = [spec for name, (_, spec) in available.items() if name in allowed]
         conversation_id = conversation["id"]
@@ -876,7 +892,7 @@ class Runtime:
                     "task_sha256": subagents.digest({"context": context, "task": task_data}),
                     "input": task_data, "allowed_tools": sorted(allowed),
                     "model": child_model.settings.name, "provider_id": delegation.provider_id,
-                    "reasoning_effort": {"requested": delegation.effort, "effective": None, "provider_reported": None}})
+                    "reasoning_effort": delegation.effort_snapshot()})
             for child_id, task_data in tasks:
                 workers.append(asyncio.create_task(self._run_delegate_child(
                     conversation, workspace, run_id, child_id, batch_id, task_data,
@@ -1050,7 +1066,10 @@ class Runtime:
         operation_id = self.ledger.start_operation(run_id, "model", model_name, parent_operation_id)
         self._emit(conversation_id, run_id, "operation.started", {
             "operation_id": operation_id, "kind": "model", "name": model_name,
-            "initiator": "host", "turn": turn_number, "parent_operation_id": parent_operation_id})
+            "initiator": "host", "turn": turn_number, "parent_operation_id": parent_operation_id,
+            **({"reasoning_effort": {"configured": run_model.settings.reasoning_effort,
+                                     "effective": None, "provider_reported": None}}
+               if parent_operation_id and run_model.settings.reasoning_effort is not None else {})})
 
         written, sent = "", 0
 
@@ -1090,6 +1109,10 @@ class Runtime:
             state = "SUCCEEDED"
             detail = {"usage": turn.usage, "seconds": turn.seconds, "finish_reason": turn.finish_reason,
                       "reported_model": turn.model, "tool_calls": len(turn.tool_calls)}
+            if parent_operation_id and run_model.settings.reasoning_effort is not None:
+                detail["reasoning_effort"] = {"configured": run_model.settings.reasoning_effort,
+                                              "effective": None,
+                                              "provider_reported": turn.provider_reported_effort}
         finally:
             cancelled.cancel()
             if not request.done():
@@ -1184,7 +1207,7 @@ class Runtime:
             entry = self._module_tools.get(run_id, {}).get(call.name)
             if (call.name in MODEL_TOOLS or call.name in ("science_begin", subagents.NAME)
                     or call.name not in allowed_tools or entry is None
-                    or not entry[1].read_only_hint
+                    or not entry[1].read_only_hint or entry[1].destructive_hint
                     or self.settings.subagent_tools.get(f"{entry[0]}/{call.name}") != subagents.fingerprint(entry[1])):
                 return {"host_error": "Tool is not authorized for this delegate."}, None, False
         if call.arguments is None:
@@ -1255,12 +1278,17 @@ class Runtime:
             result = await mcp_tools.call_tool(
                 self._argv(self.settings.mcp_servers[server], workspace), call.name, arguments,
                 timeout=self.settings.module_tool_timeout_seconds,
-                env_passthrough=self.settings.tool_env_passthrough, cwd=str(workspace.path))
+                env_passthrough=self.settings.tool_env_passthrough, cwd=str(workspace.path),
+                **({"reviewed_spec": _spec} if parent_operation_id is not None else {}))
             state = "FAILED" if result["is_error"] else "SUCCEEDED"
             detail = {"output": redact(result)}
         except ToolError as error:
             detail = {"error": {"code": error.code, "message": error.message}}
-            result = {"host_error": f"{call.name} did not answer ({error.code}). Whether it ran is not known."}
+            if error.code == "TOOL_CONTRACT_CHANGED":
+                state = "REFUSED"
+                result = {"host_error": error.message}
+            else:
+                result = {"host_error": f"{call.name} did not answer ({error.code}). Whether it ran is not known."}
         finally:
             self.ledger.end_operation(operation_id, state)
             self._emit(conversation_id, run_id, "operation.finished", {

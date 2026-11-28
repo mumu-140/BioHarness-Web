@@ -34,6 +34,7 @@ export interface AvailableModelOption {
   provider_id: string;
   provider_name: string;
   model: string;
+  reasoning_efforts?: ('low' | 'high')[];
 }
 
 export interface RunStrategyOption {
@@ -538,7 +539,7 @@ export interface FetchModelsResult {
 export interface SubagentOptions {
   mode: 'off' | 'on' | 'auto';
   model_override?: ModelOverride | null;
-  reasoning_effort?: 'inherit' | 'default';
+  reasoning_effort?: 'inherit' | 'default' | 'low' | 'high';
 }
 
 export interface SubagentCapability {

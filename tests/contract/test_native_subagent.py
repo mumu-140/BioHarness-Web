@@ -78,10 +78,14 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
     reviewed = ToolSpec("structured", "Structured fixture result.", {"type": "object", "properties": {}},
                         read_only_hint=True)
     unannotated = ToolSpec("big", "Return a very long text.", {"type": "object", "properties": {}})
+    contradictory = ToolSpec("contradictory", "Contradictory fixture.",
+                             {"type": "object", "properties": {}},
+                             read_only_hint=True, destructive_hint=True)
     with Harness(tmp_path, script, subagents_enabled=True,
                  mcp_servers={"echo": ECHO},
                  subagent_tools={"echo/structured": subagents.fingerprint(reviewed),
-                                 "echo/big": subagents.fingerprint(unannotated)}) as h:
+                                 "echo/big": subagents.fingerprint(unannotated),
+                                 "echo/contradictory": subagents.fingerprint(contradictory)}) as h:
         response = h.post(text=QUESTION, subagents={"mode": "on"})
         assert response.status_code == 201
         conversation_id = response.json()["conversation"]["id"]
@@ -184,7 +188,8 @@ def test_unavailable_mode_refused_before_intake_and_on_resume(tmp_path):
         assert sum(e["type"] == "run.started" for e in h.events(conversation_id)) == 1
 
 
-def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provider(tmp_path):
+@pytest.mark.parametrize("effort", ["default", "low", "high"])
+def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provider(tmp_path, effort):
     child_key = "fixture-child-key-not-real"
     entered, proceed = threading.Event(), threading.Event()
     script = Script(tool("science_plan", {"plan": PLAN}), tool(subagents.NAME, batch("check")),
@@ -197,7 +202,8 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
         return script(messages, tools)
 
     with FakeOpenAI(lambda *_: {"text": report(f"candidate {child_key}")}) as child:
-        with Harness(tmp_path, parent, subagents_enabled=True) as h:
+        with Harness(tmp_path, parent, subagents_enabled=True,
+                     subagent_efforts={f"{child.base_url.rstrip('/')}|fixture-child-model": ("low", "high")}) as h:
             providers = [
                 {"id": "env-default", "name": "Parent", "base_url": h.provider.base_url, "models": ["fake-model"]},
                 {"id": "child-fixture", "name": "Child", "base_url": child.base_url,
@@ -211,14 +217,21 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
 
             assert update_model_config().status_code == 200
             override = {"provider_id": "child-fixture", "model": "fixture-child-model"}
+            models = h.client.get("/api/meta", headers=AUTH).json()["runtime"]["available_models"]
+            assert next(m for m in models if m["provider_id"] == "child-fixture")["reasoning_efforts"] == ["low", "high"]
+            assert "reasoning_efforts" not in next(m for m in models if m["provider_id"] == "env-default")
             bad_model = h.post(text=QUESTION, subagents={
                 "mode": "auto", "model_override": {**override, "model": "not-configured"},
             })
             assert bad_model.status_code == 422 and bad_model.json()["detail"]["code"] == "MODEL_NOT_CONFIGURED"
             unverified = h.post(text=QUESTION, subagents={"mode": "auto", "reasoning_effort": "high"})
             assert unverified.status_code == 422 and unverified.json()["detail"]["code"] == "SUBAGENT_EFFORT_UNVERIFIED"
+            unsupported = h.post(text=QUESTION, subagents={
+                "mode": "auto", "model_override": override, "reasoning_effort": "medium",
+            })
+            assert unsupported.status_code == 422 and unsupported.json()["detail"]["code"] == "SUBAGENT_EFFORT_UNVERIFIED"
             created = h.post(text=QUESTION, subagents={
-                "mode": "auto", "model_override": override, "reasoning_effort": "default",
+                "mode": "auto", "model_override": override, "reasoning_effort": effort,
             })
             assert created.status_code == 201
             conversation_id = created.json()["conversation"]["id"]
@@ -233,15 +246,28 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
             assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
             assert [request["model"] for request in child.requests] == ["fixture-child-model"]
             assert child.authorization == [f"Bearer {child_key}"]
-            assert "reasoning_effort" not in child.requests[0]
+            if effort == "default":
+                assert "reasoning_effort" not in child.requests[0]
+            else:
+                assert child.requests[0]["reasoning_effort"] == effort
             assert "Delegation is optional" in h.provider.requests[1]["messages"][0]["content"]
             assert all(request["model"] == "fake-model" for request in h.provider.requests)
+            assert all("reasoning_effort" not in request for request in h.provider.requests)
             assert child_key not in json.dumps(h.provider.requests)
             events = h.events(conversation_id)
             assert child_key not in json.dumps(events)
             start = next(e["data"]["subagents"] for e in events if e["type"] == "run.started")
             assert start["provider_id"] == "child-fixture" and start["model"] == "fixture-child-model"
-            assert start["reasoning_effort"] == {"requested": "default", "effective": None, "provider_reported": None}
+            expected = {"requested": effort, "effective": None, "provider_reported": None}
+            if effort != "default":
+                expected["configured"] = effort
+            assert start["reasoning_effort"] == expected
+            if effort != "default":
+                child_finished = next(e["data"] for e in events if e["type"] == "operation.finished"
+                                      and e["data"].get("kind") == "model" and e["data"].get("parent_operation_id"))
+                assert child_finished["reasoning_effort"] == {
+                    "configured": effort, "effective": None, "provider_reported": None,
+                }
 
 def test_parent_must_observe_delegate_result_before_submitting_to_core(tmp_path):
     """A model may propose delegation + science_submit simultaneously, but the latter is stale."""

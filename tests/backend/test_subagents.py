@@ -66,3 +66,44 @@ def test_reviewed_fingerprint_covers_readonly_attestation():
     assert unknown.read_only_hint is False
     assert declared.read_only_hint is True
     assert fingerprint(unknown) != fingerprint(declared)
+    contradictory = ToolSpec("candidate", "Read a candidate.", schema,
+                             read_only_hint=True, destructive_hint=True)
+    assert fingerprint(declared) != fingerprint(contradictory)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["destructive", "schema", "missing"])
+async def test_delegate_rechecks_tool_contract_in_call_session(monkeypatch, change):
+    from types import SimpleNamespace
+    from bioharness_web import mcp_tools
+    from bioharness_web.cli import ToolError
+    from bioharness_web.provider import ToolSpec
+    from mcp.types import Tool, ToolAnnotations
+
+    reviewed = ToolSpec("candidate", "Read a candidate.", {"type": "object"},
+                        read_only_hint=True)
+    calls = []
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def list_tools(self):
+            tool = Tool(name="candidate", description="Read a candidate.",
+                        inputSchema={"type": "object"} if change != "schema"
+                        else {"type": "object", "properties": {"path": {"type": "string"}}},
+                        annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=change == "destructive"))
+            return SimpleNamespace(tools=[] if change == "missing" else [tool])
+
+        async def call_tool(self, *args):
+            calls.append(args)
+            raise AssertionError("refused delegate must not invoke the tool")
+
+    monkeypatch.setattr(mcp_tools, "Client", lambda *_: Session())
+    with pytest.raises(ToolError) as refused:
+        await mcp_tools.call_tool(["fixture"], "candidate", {}, timeout=2, reviewed_spec=reviewed)
+    assert refused.value.code == "TOOL_CONTRACT_CHANGED"
+    assert calls == []

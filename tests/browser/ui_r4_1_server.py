@@ -15,7 +15,9 @@ with FakeOpenAI(Script(tool("science_plan", {"plan": PLAN}), tool("science_submi
                         workspaces={"pilot": Workspace("pilot", ws, (ws,)),
                                     "secondary": Workspace("secondary", secondary, (secondary,))},
                         model=ModelSettings(provider.base_url, "not-a-live-key", "fake-model"),
-                        ledger_path=root / "ledger.sqlite3", subagents_enabled=True, max_model_turns_per_run=1)
+                        ledger_path=root / "ledger.sqlite3", subagents_enabled=True,
+                        subagent_efforts={f"{provider.base_url.rstrip('/')}|fake-model": ("low", "high")},
+                        max_model_turns_per_run=1)
     app = create_app(settings, static_dir=Path.cwd() / "ui/client/dist")
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))

@@ -250,9 +250,9 @@ class ModelConfigStore:
             "presets": PROVIDER_PRESETS,
         }
 
-    def available_models(self) -> list[dict[str, str]]:
+    def available_models(self) -> list[dict[str, Any]]:
         """Enabled server-configured models safe to expose in everyday task selection."""
-        items: list[dict[str, str]] = []
+        items: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
         chat_slot = (self._state.get("slots") or {}).get("chat") or {}
         chat_pid = str(chat_slot.get("provider_id") or "")
@@ -274,7 +274,11 @@ class ModelConfigStore:
                 if not clean or (pid, clean) in seen:
                     continue
                 seen.add((pid, clean))
-                items.append({"provider_id": pid, "provider_name": pname, "model": clean})
+                item = {"provider_id": pid, "provider_name": pname, "model": clean}
+                efforts = self._settings.efforts_for_model(base_url, clean)
+                if self._settings.subagents_enabled and efforts:
+                    item["reasoning_efforts"] = list(efforts)
+                items.append(item)
         return items
 
     def resolve_model_override(self, provider_id: str, model_name: str) -> ModelSettings:
