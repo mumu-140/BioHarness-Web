@@ -88,7 +88,12 @@ class Ledger:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
-        self._db.executescript("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;" + _SCHEMA)
+        self._db.executescript("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;" + _SCHEMA)
+        # Backwards-compatible technical migration; scientific state remains in Core.
+        columns = {row["name"] for row in self._db.execute("PRAGMA table_info(operations)")}
+        if "parent_operation_id" not in columns:
+            self._db.execute("ALTER TABLE operations ADD COLUMN parent_operation_id TEXT REFERENCES operations(id)")
+        self._db.execute("CREATE INDEX IF NOT EXISTS operations_by_parent ON operations(parent_operation_id)")
 
     def close(self) -> None:
         self._db.close()
@@ -230,12 +235,18 @@ class Ledger:
             return done.rowcount == 1
 
     # ---- operations ------------------------------------------------------
-    def start_operation(self, run_id: str, kind: str, name: str) -> str:
+    def start_operation(self, run_id: str, kind: str, name: str,
+                        parent_operation_id: str | None = None) -> str:
         operation_id = new_id("op")
         with self._lock:
+            if parent_operation_id is not None and not self._db.execute(
+                    "SELECT 1 FROM operations WHERE id = ? AND run_id = ? AND state = 'STARTED'",
+                    (parent_operation_id, run_id)).fetchone():
+                raise ValueError("operation parent must be active in the same run")
             self._db.execute(
-                "INSERT INTO operations (id, run_id, kind, name, state, started_at) "
-                "VALUES (?, ?, ?, ?, 'STARTED', ?)", (operation_id, run_id, kind, name, _now()))
+                "INSERT INTO operations (id, run_id, kind, name, state, started_at, parent_operation_id) "
+                "VALUES (?, ?, ?, ?, 'STARTED', ?, ?)",
+                (operation_id, run_id, kind, name, _now(), parent_operation_id))
         return operation_id
 
     def end_operation(self, operation_id: str, state: str) -> None:

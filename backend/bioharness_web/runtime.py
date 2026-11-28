@@ -16,7 +16,7 @@ import logging
 from collections import defaultdict
 from typing import Any
 
-from . import mcp_tools
+from . import mcp_tools, subagents
 from .cli import ToolError
 from .core import MODEL_TOOLS, MUTATING, CoreHost
 from .ledger import Ledger, RunActive
@@ -475,6 +475,11 @@ class Runtime:
         except ToolError as error:
             raise _Stop("FAILED", f"Core's rules or tool definitions could not be read ({error.code})") from None
         specs += await self._module_specs(conversation_id, run_id, workspace)
+        pool = None
+        if self.settings.subagents_enabled:
+            run_model = run_model.with_output_limit(subagents.MAX_PARENT_OUTPUT_TOKENS)
+            pool = subagents.BudgetPool(max_turns, self.settings.subagent_token_budget,
+                                        run_model.settings.max_tokens)
         history = self._history(conversation_id) + notes
         run_start = len(history)
         for turn_number in range(1, max_turns + 1):
@@ -483,9 +488,14 @@ class Runtime:
             instructions = (PREAMBLE + "\n# Research rules of BioHarness Core\n" + rules
                             + "\n# Current state of this request, as returned by BioHarness Core\n"
                             + json.dumps(redact(last), ensure_ascii=False))
+            turn_state = last
+            offered = pool is not None and pool.can_delegate() and self._delegation_step(last)
+            turn_specs = specs + [subagents.SPEC] if offered else specs
+            if offered:
+                instructions += "\nDelegate only independent work in the current step; prefer direct execution for simple or dependent work."
             turn = await self._model_op(conversation_id, run_id, turn_number,
                                         self._scrub(instructions, run_model.settings.api_key),
-                                        history, specs, run_model)
+                                        history, turn_specs, run_model, budget_pool=pool)
             history.append({"role": "assistant", "text": turn.text, "tool_calls": [
                 {"id": call.id, "name": call.name, "arguments": call.arguments if call.arguments is not None else {}}
                 for call in turn.tool_calls]})
@@ -518,7 +528,14 @@ class Runtime:
                         "host_error": "Not called: an earlier call of this turn was refused or has an "
                                       "unknown outcome. Decide again from Core's current state."}})
                     continue
-                result, core_answer, settled = await self._dispatch(conversation, workspace, run_id, call)
+                if call.name == subagents.NAME:
+                    if not offered or last is not turn_state or not pool.can_delegate():
+                        result, core_answer, settled = {"host_error": "Delegation is not available for this action or budget."}, None, False
+                    else:
+                        result, core_answer, settled = await self._delegate(
+                            conversation, workspace, run_id, call, last, run_model, pool)
+                else:
+                    result, core_answer, settled = await self._dispatch(conversation, workspace, run_id, call)
                 if core_answer is not None:
                     last = core_answer
                 history.append({"role": "tool", "id": call.id, "name": call.name, "result": redact(result)})
@@ -569,7 +586,7 @@ class Runtime:
                 continue
             offered = []
             for spec in listed:
-                if spec.name in MODEL_TOOLS or spec.name == "science_begin" or spec.name in found:
+                if spec.name in MODEL_TOOLS or spec.name in ("science_begin", subagents.NAME) or spec.name in found:
                     self._emit(conversation_id, run_id, "notice", {
                         "source": "host", "code": "TOOL_NAME_CONFLICT",
                         "text": f"Tool '{spec.name}' of server '{server}' has a name already in use "
@@ -646,15 +663,252 @@ class Runtime:
     def _argv(argv: tuple[str, ...], workspace: Workspace) -> list[str]:
         return [part.replace("{workspace}", str(workspace.path)) for part in argv]
 
+    @staticmethod
+    def _delegation_step(answer: dict) -> bool:
+        step = answer.get("step")
+        return (answer.get("ok") is True and answer.get("phase") == "WORK"
+                and answer.get("action") == "DO_STEP" and not answer.get("waiting_for_user")
+                and isinstance(step, dict) and isinstance(step.get("id"), str)
+                and bool(step["id"]))
+
+    async def _delegate(self, conversation: dict, workspace: Workspace, run_id: str,
+                        call: ToolCall, last: dict, run_model: ModelClient,
+                        pool: subagents.BudgetPool) -> tuple[Any, dict | None, bool]:
+        """Host-owned fan-out/fan-in within the currently authorized Core step."""
+        from pydantic import ValidationError
+
+        try:
+            if call.arguments is None:
+                raise ValueError("missing arguments")
+            if len(json.dumps(call.arguments, ensure_ascii=False)) > subagents.MAX_CONTEXT_CHARS:
+                raise ValueError("arguments too large")
+            batch = subagents.Delegation.model_validate(call.arguments)
+        except (ValueError, ValidationError):
+            return {"host_error": "Invalid delegation task list. Supply independent tasks, deliverables and checks."}, None, False
+        if not self.settings.subagents_enabled or not pool.can_delegate() or (
+                pool.children + len(batch.tasks) > subagents.MAX_CHILDREN):
+            return {"host_error": "Delegation is disabled or the shared run budget cannot admit this batch."}, None, False
+
+        # An observed Core response, not the model, supplies the current request
+        # and step. Refresh before starting; never launch against a stale action.
+        self._check_cancel(run_id)
+        fresh = await self._core_op(conversation, workspace, run_id, "science_now",
+                                   {"request_id": conversation["request_id"]}, "host")
+        self._check_cancel(run_id)
+        if (not fresh or not self._delegation_step(fresh)
+                or fresh.get("request_id") != conversation["request_id"]
+                or fresh.get("step") != last.get("step")):
+            return {"host_error": "Core's current step is unavailable or changed; reconsider before delegating."}, fresh, False
+        if last.get("mainline") is not None and fresh.get("mainline") != last.get("mainline"):
+            return {"host_error": "The Core mainline changed; reconsider before delegating."}, fresh, False
+
+        redact = self._cleaner(workspace)
+        context = {k: fresh[k] for k in ("request_id", "question", "original_task_text",
+                   "mainline", "phase", "action", "step", "instruction", "plan_version")
+                   if k in fresh}
+        plan = fresh.get("plan")
+        if isinstance(plan, dict):
+            context["plan_context"] = {k: plan[k] for k in ("objective", "limits", "question_type", "requirements")
+                                       if k in plan}
+        context = self._scrub(redact(context), run_model.settings.api_key)
+        context_json = json.dumps(context, ensure_ascii=False)
+        if len(context_json) > subagents.MAX_CONTEXT_CHARS:
+            return {"host_error": "Current Core context exceeds the bounded delegation size; work directly."}, fresh, False
+
+        # No recursive delegation, no Core calls, no arbitrary shell. A tool is
+        # offered only when its exact configured contract was reviewed by the host.
+        available = self._module_tools.get(run_id, {})
+        allowed = frozenset(name for name, (server, spec) in available.items()
+                            if name not in MODEL_TOOLS and name not in ("science_begin", subagents.NAME)
+                            and self.settings.subagent_tools.get(f"{server}/{name}") == subagents.fingerprint(spec))
+        specs = [spec for name, (_, spec) in available.items() if name in allowed]
+        conversation_id = conversation["id"]
+        batch_id = self.ledger.start_operation(run_id, "delegation", subagents.NAME)
+        tasks = []
+        results = []
+        workers = []
+        state = "UNKNOWN"
+        # Reserve accepted task count before any await; request/token reservations
+        # are atomic at the common model-call entry point.
+        pool.children += len(batch.tasks)
+        self._emit(conversation_id, run_id, "operation.started", {
+            "operation_id": batch_id, "kind": "delegation", "name": subagents.NAME,
+            "initiator": "model", "request_id": conversation["request_id"],
+            "context_sha256": subagents.digest(context), "task_count": len(batch.tasks)})
+        cancelled = None
+        try:
+            for task in batch.tasks:
+                task_data = self._scrub(redact(task.model_dump()), run_model.settings.api_key)
+                child_id = self.ledger.start_operation(run_id, "subagent", "research_delegate", batch_id)
+                tasks.append((child_id, task_data))
+                self._emit(conversation_id, run_id, "operation.started", {
+                    "operation_id": child_id, "parent_operation_id": batch_id,
+                    "kind": "subagent", "name": "research_delegate", "initiator": "host",
+                    "task_sha256": subagents.digest({"context": context, "task": task_data}),
+                    "input": task_data, "allowed_tools": sorted(allowed)})
+            for child_id, task_data in tasks:
+                workers.append(asyncio.create_task(self._run_delegate_child(
+                    conversation, workspace, run_id, child_id, batch_id, task_data,
+                    context, specs, allowed, run_model, pool)))
+            cancelled = asyncio.create_task(self._cancels[run_id].wait())
+            pending = set(workers)
+            while pending:
+                done, pending_wait = await asyncio.wait(pending | {cancelled},
+                                                        return_when=asyncio.FIRST_COMPLETED)
+                self._check_cancel(run_id)
+                pending = pending_wait - {cancelled}
+                # Propagate any unexpected host defect rather than silently
+                # treating it as a successful result.
+                for worker in done - {cancelled}:
+                    worker.result()
+            results = [worker.result() for worker in workers]
+            self._check_cancel(run_id)
+            # The batch itself settled even when individual delegates failed.
+            state = "SUCCEEDED"
+        except _Stop as stop:
+            state = "CANCELLED" if stop.state == "CANCELLED" else "FAILED"
+            raise
+        except asyncio.CancelledError:
+            state = "CANCELLED"
+            raise
+        except Exception:
+            state = "FAILED"
+            raise
+        finally:
+            if cancelled is not None:
+                cancelled.cancel()
+            for worker in workers:
+                if not worker.done():
+                    worker.cancel()
+            await asyncio.gather(*workers, *([cancelled] if cancelled is not None else []),
+                                 return_exceptions=True)
+            # A task can be cancelled before its coroutine first runs.
+            for child_id, _ in tasks:
+                if any(o["id"] == child_id and o["state"] == "STARTED" for o in self.ledger.operations(run_id)):
+                    self.ledger.end_operation(child_id, "UNKNOWN")
+                    self._emit(conversation_id, run_id, "operation.finished", {
+                        "operation_id": child_id, "parent_operation_id": batch_id,
+                        "kind": "subagent", "name": "research_delegate", "state": "UNKNOWN",
+                        "note": "Delegate ended without a confirmed local result."})
+            self.ledger.end_operation(batch_id, state)
+            self._emit(conversation_id, run_id, "operation.finished", {
+                "operation_id": batch_id, "kind": "delegation", "name": subagents.NAME,
+                "state": state, "output": results, "shared_budget": pool.observed()})
+
+        # The parent remains the only Agent allowed to submit to Core. Read the
+        # actual current state again, because another host may have advanced it.
+        current = await self._core_op(conversation, workspace, run_id, "science_now",
+                                      {"request_id": conversation["request_id"]}, "host")
+        self._check_cancel(run_id)
+        if not current or current.get("ok") is not True:
+            raise _Stop("INTERRUPTED", "delegate results recorded; current Core state could not be refreshed")
+        same = bool(current and self._delegation_step(current)
+                    and current.get("request_id") == fresh.get("request_id")
+                    and current.get("step") == fresh.get("step")
+                    and current.get("mainline") == fresh.get("mainline")
+                    and current.get("plan") == fresh.get("plan"))
+        return {"batch_id": batch_id, "results": results,
+                "context_sha256": subagents.digest(context),
+                "context_current": same, "shared_budget": pool.observed(),
+                "note": "Delegates' reports are candidate findings, not Core submissions or scientific validation. "
+                        "Review source evidence yourself. If Core changed, reconsider applicability."}, current or fresh, same
+
+    async def _run_delegate_child(self, conversation: dict, workspace: Workspace, run_id: str,
+                                  child_id: str, batch_id: str, task: dict, context: dict,
+                                  specs: list[ToolSpec], allowed: frozenset[str],
+                                  run_model: ModelClient, pool: subagents.BudgetPool) -> dict:
+        """Independent bounded history over the same native model and tool dispatch."""
+        from pydantic import ValidationError
+
+        conversation_id = conversation["id"]
+        redact = self._cleaner(workspace)
+        state = "UNKNOWN"
+        report: dict[str, Any] = {}
+        reason = "No completed report."
+        last_text = ""
+        history = [{"role": "user", "text": json.dumps({
+            "core_context": context, "assigned_task": task}, ensure_ascii=False)}]
+        instructions = subagents.CHILD_INSTRUCTIONS
+        child_model = run_model.with_output_limit(subagents.MAX_OUTPUT_TOKENS)
+        try:
+            async with asyncio.timeout(self.settings.subagent_timeout_seconds):
+                for turn_number in range(1, subagents.MAX_CHILD_TURNS + 1):
+                    self._check_cancel(run_id)
+                    self._fit(history, 1, subagents.MAX_CONTEXT_CHARS)
+                    if len(json.dumps(history, ensure_ascii=False, default=str)) > 2 * subagents.MAX_CONTEXT_CHARS:
+                        reason = "Delegate context limit reached."
+                        state = "FAILED"
+                        break
+                    turn = await self._model_op(conversation_id, run_id, turn_number, instructions,
+                                                history, specs, child_model,
+                                                parent_operation_id=child_id, budget_pool=pool)
+                    last_text = self._scrub(redact(turn.text), run_model.settings.api_key)
+                    if not turn.tool_calls:
+                        try:
+                            if len(last_text) > subagents.MAX_CHILD_RESULT_CHARS:
+                                raise ValueError("report too long")
+                            report = subagents.ChildReport.model_validate_json(last_text).model_dump()
+                            state, reason = "SUCCEEDED", "Structured candidate report received."
+                        except (ValueError, ValidationError):
+                            state, reason = "FAILED", "Delegate did not return a valid bounded report."
+                        break
+                    if len(turn.tool_calls) > 8:
+                        state, reason = "FAILED", "Delegate proposed too many calls in a single turn."
+                        break
+                    history.append({"role": "assistant", "text": turn.text,
+                                    "tool_calls": [{"id": c.id, "name": c.name,
+                                                    "arguments": c.arguments if c.arguments is not None else {}}
+                                                   for c in turn.tool_calls]})
+                    for call in turn.tool_calls:
+                        self._check_cancel(run_id)
+                        result, _, _ = await self._dispatch(
+                            conversation, workspace, run_id, call, parent_operation_id=child_id,
+                            allowed_tools=allowed)
+                        history.append({"role": "tool", "id": call.id, "name": call.name,
+                                        "result": self._scrub(redact(result), run_model.settings.api_key)})
+                else:
+                    state, reason = "FAILED", "Delegate turn limit reached."
+        except TimeoutError:
+            state, reason = "FAILED", "Delegate wall-clock limit reached; upstream cancellation is not independently verified."
+        except _Stop as stop:
+            state = "CANCELLED" if stop.state == "CANCELLED" else "FAILED"
+            reason = str(stop.reason)
+        except asyncio.CancelledError:
+            state, reason = "CANCELLED", "Local delegate cancelled; upstream outcomes may be unknown."
+            raise
+        except Exception:
+            log.exception("delegate %s failed unexpectedly", child_id)
+            state, reason = "FAILED", "Delegate host error."
+        finally:
+            observed = {"operation_id": child_id, "status": state, "reason": reason,
+                        "report": report or None}
+            if not report and last_text:
+                observed["unstructured_output"] = last_text[:subagents.MAX_CHILD_RESULT_CHARS]
+                observed["output_truncated"] = len(last_text) > subagents.MAX_CHILD_RESULT_CHARS
+            observed["report_sha256"] = subagents.digest(observed)
+            self.ledger.end_operation(child_id, state)
+            self._emit(conversation_id, run_id, "operation.finished", {
+                "operation_id": child_id, "parent_operation_id": batch_id,
+                "kind": "subagent", "name": "research_delegate", "state": state,
+                "output": observed})
+        return observed
+
     # ---- operations --------------------------------------------------------
     async def _model_op(self, conversation_id: str, run_id: str, turn_number: int, instructions: str,
-                        history: list[dict], specs: list[ToolSpec], run_model: ModelClient):
+                        history: list[dict], specs: list[ToolSpec], run_model: ModelClient,
+                        *, parent_operation_id: str | None = None,
+                        budget_pool: subagents.BudgetPool | None = None):
+        reservation = None
+        if budget_pool is not None:
+            reservation = budget_pool.reserve(instructions, history, specs, parent_operation_id is not None, run_model.settings.max_tokens)
+            if reservation is None:
+                raise _Stop("INTERRUPTED", "shared model request or estimated token budget exhausted")
         model_name = run_model.settings.name
         model_key = run_model.settings.api_key
-        operation_id = self.ledger.start_operation(run_id, "model", model_name)
+        operation_id = self.ledger.start_operation(run_id, "model", model_name, parent_operation_id)
         self._emit(conversation_id, run_id, "operation.started", {
             "operation_id": operation_id, "kind": "model", "name": model_name,
-            "initiator": "host", "turn": turn_number})
+            "initiator": "host", "turn": turn_number, "parent_operation_id": parent_operation_id})
 
         written, sent = "", 0
 
@@ -668,8 +922,9 @@ class Runtime:
             if ready > sent:
                 self._publish(conversation_id, {
                     "seq": None, "conversation_id": conversation_id, "run_id": run_id,
-                    "type": "assistant.delta",
-                    "data": {"operation_id": operation_id, "text": clean[sent:ready]}})
+                    "type": "subagent.delta" if parent_operation_id else "assistant.delta",
+                    "data": {"operation_id": operation_id, "parent_operation_id": parent_operation_id,
+                             "text": clean[sent:ready]}})
                 sent = ready
 
         request = asyncio.ensure_future(run_model.turn(
@@ -697,14 +952,18 @@ class Runtime:
             cancelled.cancel()
             if not request.done():
                 request.cancel()
-                await asyncio.gather(request, return_exceptions=True)
+            await asyncio.gather(request, cancelled, return_exceptions=True)
+            if budget_pool is not None and reservation is not None:
+                budget_pool.settle(reservation, detail.get("usage"))
+                detail["shared_budget"] = budget_pool.observed()
             self.ledger.end_operation(operation_id, state)
             self._emit(conversation_id, run_id, "operation.finished", {
                 "operation_id": operation_id, "kind": "model", "name": model_name,
-                "state": state, **detail})
+                "parent_operation_id": parent_operation_id, "state": state, **detail})
         if turn.text:
-            self._emit(conversation_id, run_id, "assistant.text", {
-                "operation_id": operation_id, "model": turn.model or model_name, "text": turn.text})
+            self._emit(conversation_id, run_id, "subagent.text" if parent_operation_id else "assistant.text", {
+                "operation_id": operation_id, "parent_operation_id": parent_operation_id,
+                "model": turn.model or model_name, "text": turn.text})
         return turn
 
     async def _core_op(self, conversation: dict, workspace: Workspace, run_id: str, tool: str,
@@ -773,11 +1032,18 @@ class Runtime:
         return answer
 
     async def _dispatch(self, conversation: dict, workspace: Workspace, run_id: str,
-                        call: ToolCall) -> tuple[Any, dict | None, bool]:
+                        call: ToolCall, *, parent_operation_id: str | None = None,
+                        allowed_tools: frozenset[str] = frozenset()) -> tuple[Any, dict | None, bool]:
         """(what the model is told, Core's answer about this request if there is a new one,
         whether the call was carried out and answered so that later calls of the turn stand)."""
         conversation_id = conversation["id"]
         own = conversation["request_id"]
+        if parent_operation_id is not None:
+            entry = self._module_tools.get(run_id, {}).get(call.name)
+            if (call.name in MODEL_TOOLS or call.name in ("science_begin", subagents.NAME)
+                    or call.name not in allowed_tools or entry is None
+                    or self.settings.subagent_tools.get(f"{entry[0]}/{call.name}") != subagents.fingerprint(entry[1])):
+                return {"host_error": "Tool is not authorized for this delegate."}, None, False
         if call.arguments is None:
             self._emit(conversation_id, run_id, "notice", {
                 "source": "host", "text": f"The model proposed {call.name} with arguments that are not a JSON "
@@ -836,10 +1102,10 @@ class Runtime:
             return {"host_error": f"'{call.name}' is not an available tool."}, None, False
         server, _spec = module
         redact = self._cleaner(workspace)
-        operation_id = self.ledger.start_operation(run_id, "tool", call.name)
+        operation_id = self.ledger.start_operation(run_id, "tool", call.name, parent_operation_id)
         self._emit(conversation_id, run_id, "operation.started", {
             "operation_id": operation_id, "kind": "tool", "name": call.name, "server": server,
-            "initiator": "model", "input": redact(arguments)})
+            "parent_operation_id": parent_operation_id, "initiator": "model", "input": redact(arguments)})
         state, detail = "UNKNOWN", {}
         result: Any
         try:
@@ -856,5 +1122,5 @@ class Runtime:
             self.ledger.end_operation(operation_id, state)
             self._emit(conversation_id, run_id, "operation.finished", {
                 "operation_id": operation_id, "kind": "tool", "name": call.name, "server": server,
-                "state": state, **detail})
+                "parent_operation_id": parent_operation_id, "state": state, **detail})
         return result, None, state == "SUCCEEDED"
