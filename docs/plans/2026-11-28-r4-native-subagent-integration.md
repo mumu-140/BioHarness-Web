@@ -6,7 +6,7 @@
 
 | 来源 | 已核实状态 |
 | --- | --- |
-| 活动 Web 分支 feat/v3-r3-product-integration | `b5b3ed4b17998735e94967ea62bc636d29020f0b`，本次只读检查时工作树干净；使用者报告正在修复 Bug，后续实际修复提交尚未核实。 |
+| 活动 Web 分支 feat/v3-r3-product-integration | `b5b3ed4b17998735e94967ea62bc636d29020f0b`，初次检查时工作树干净；本次源码复用复查已观察到 R3 audit fixes 未提交修改，HEAD 仍为该提交；不接触其工作树，最终修复 SHA 待确认。 |
 | R3.5 记录 | `docs/plans/2026-11-28-r3-product-integration.md` 的 R3.5：260 Python tests、43 Jest tests、TypeScript/Vite 与 20/20 联合 Chromium 检查；另有既有浏览器回归。以上为该阶段历史记录，未在本轮重跑；外部付费 live LLM、生产切换与外部模块缺口仍未关闭。 |
 | Native Subagent 分支 feat/native-subagent-20261128 | `7cb8f0d9ee6640e0d05965f1fac4d19b59d361bc`（R3.4 基线 `f8dcae5`）；功能提交 `b8c6f69`、修复 `f23a410`。初轮 40 passed/2 failed，修正不同 Core 主线响应形状的比较后，6/6 定向测试通过。脚本化本地 HTTP Provider + 公共 Core CLI，非真实模型科研验收。 |
 | Core / Modules / Eval | Core 五接口、Module 归属和独立 Eval 不变。未来群体 Module 与商店暂缓。 |
@@ -29,11 +29,63 @@
 
 参考为公开产品文档/接口与交互原则，非复制闭源视觉源码或已获真实产品账号验收的声明。BH 视觉保持已固定的 LibreChat + dsh-context 设计系统。
 
+### 2.1 固定源码、复用裁定与组件级拆解（2026-11-28）
+
+参考源统一归档在现有 `BioHarness-ref/06research-workspace/`，以该目录 `_INDEX.tsv` 为源码身份索引；不把 donor 仓库 vendoring 进 Web，不创建第二份实施计划。以下为实际源码阅读与静态比对，不代表安装、构建、浏览器或 live provider 验收。根许可证已经核对；若提取源码，仍须检查具体文件、包及传递依赖许可，保留版权声明。
+
+| 固定源码（完整 SHA 可在 ref 索引核查） | 许可 / 获取状态 | 采用方式 |
+| --- | --- | --- |
+| [LibreChat v0.8.9](https://github.com/LibreChat-AI/LibreChat/tree/d4e85d2205c78413ee27d631d7e3b7313556f21d) | MIT 根许可证 / ISC 包声明；已有固定归档与逐文件核验 | **直接复用已引入的 Web UI 包**，不重新拉取或另装前端 |
+| [dsh-context](https://github.com/bowenliang123/dsh-context/tree/dafccf280bedba25bec4923d259411e143051613) | Apache-2.0；已有固定归档 | 延续现有视觉系统，借鉴 Agent 图谱、时间线、下钻；只适配呈现 |
+| [xyflow](https://github.com/xyflow/xyflow/tree/9635a064f9d44cc10c460e3a0c9ca20ad0852450)、[Dagre](https://github.com/dagrejs/dagre/tree/9f8ee8b4ea7f0d2e4f8a3d34653f23eda05fad8d) | MIT；已有固定版本 @xyflow/react 13.0.3、@dagrejs/dagre 2.0.0 | 直接复用既有画布和布局 API；不引入新的图引擎 |
+| [assistant-ui](https://github.com/assistant-ui/assistant-ui/tree/4797ce5da22845dfa0c0d2cbd115f8e6fe42d2a2) | MIT；已有 checkout | 仅补充嵌套子任务呈现参考；不是另一套 UI/runtime |
+| [Muse Code SDK](https://github.com/meta-models/muse-code-sdk/tree/e6ef4a64473d9865d3dfb385688ec2caab09e5dc) | MIT；新增 shallow-full | 官方协议、事件归属与重放测试参考；无完整 Muse runtime/UI 源码 |
+| [Grok Build](https://github.com/xai-org/grok-build/tree/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8) | Apache-2.0；新增 shallow-full | 官方 Rust TUI/Agent 源码；状态、恢复与 effort 测试参考，不是 Grok Bot 网页端 |
+| [OpenAI Agents Python](https://github.com/openai/openai-agents-python/tree/6afdd47b4fab14d61e0e6f7c002e6ec9b36fcd71) | MIT；新增 shallow-full | Agents as tools / stream / usage 参考，不增加另一 SDK loop |
+| [Pydantic AI v2.75.0](https://github.com/pydantic/pydantic-ai/tree/ffbcf3ec5fbf4cf2044ebb7366e3554c82e27a5f) | MIT；新增 shallow-sparse-partial（docs、pydantic_ai_slim）；匹配已有原生后端 CI 安装版本 | 直接复用现有 Direct API；核实 effort/usage 映射，不重写 SDK |
+| Muse Code 完整产品、Grok Bot 网页端 | 未找到获许可的完整产品实现 | 官方公开设计参考，不复制闭源 UI；部分 Muse 官方交互页面复查需要登录，Grok Bot 设计页复查未取得全文，不能把宣传资料当作源码验证 |
+
+四个新增 checkout 已核实 SHA、clean worktree、LICENSE 与 `git fsck --connectivity-only`。Pydantic 完整下载超时后，按固定 release 改用精简获取，成功；原有 Pydantic 参考 `a30f0264` 保留。没有运行 donor 安装脚本、构建、CLI 或模型调用。
+
+#### 2.1.1 Web UI：优先直接复用 LibreChat 已采用组件
+
+最重要发现：在当前 Web `ui/` 中，以下四个文件已存在且与固定 LibreChat 上游逐字节相同：`packages/chat/src/components/parts/SubagentCall.tsx`、`packages/chat/src/components/composer/bar/Thinking.tsx`、`Reasoning.tsx`、`Effort.tsx`（后三者同一 composer/bar 目录）。其公共导出已见 `packages/chat/src/components.ts`；无需新增聊天组件库或重新 vendoring。以下路径以 donor 根为相对位置；已引入源码对应 Web `ui/` 下同路径。
+
+| 所需功能 | 真实上游文件 / 组件 | BH 实施定位与边界 |
+| --- | --- | --- |
+| 三态入口及轻量弹层 | `packages/chat/src/components/composer/bar/Chip.tsx`（ComposerChip）；已有 `Thinking.tsx` 的 Ariakit 弹层和 `Reasoning.tsx` 的 @librechat/client Popover | 在 `ui/client/src/host/BioHarnessComposer.tsx` 组合 ComposerChip 与现有 popover/可访问选择控件，复用已固定包；仅补 off/on/auto 业务枚举、文案及 API 绑定。先用已有控件，不增加 ToggleGroup 依赖或手写弹层、焦点管理。 |
+| 子模型选择 | BH 已有 `BioHarnessComposer.tsx`、`BioHarnessModelsSettings.tsx` 与 ModelConfigStore 授权模型数据 | 复用现有模型选择器/数据类型，增加 inherit 与子模型字段；不复制 provider 配置页面、凭据存储。 |
+| 思考强度 | `packages/chat/src/components/composer/bar/Thinking.tsx`（ThinkingControl）、`Effort.tsx`（ComposerEffort）、`Reasoning.tsx`（ReasoningControl）；`packages/data-provider/src/reasoning.ts` | 以服务端已验证能力映射成现有 SettingDefinition 和 onChange 适配；可枚举 effort 优先 ThinkingControl/ComposerEffort，数值/其它受支持类型才使用 ReasoningControl；继承与模型默认、未知/不支持应明确区分。不调用 donor endpoint。 |
+| 实时子 Agent 卡片与展开 | `packages/chat/src/components/parts/SubagentCall.tsx`（SubagentCall、SubagentCallProps、SubagentCallContext）；`client/src/components/Chat/Messages/Content/Parts/SubagentCall.tsx` 是应用层适配示例 | 优先直接从 @librechat/chat/components 引入共享卡片，使用 BH Operation/Event 适配 task id、终态、摘要和真实用量；复用成熟折叠、键盘与展示。批次卡片以现有折叠/分组组合实现。不得用推测性百分比、顺序或文本冒充终态；对 donor progress 字段只做能保留真实语义的映射。 |
+| 子任务读取/回放与详情 | `client/src/Providers/SubagentsHostContext.tsx`、`client/src/components/Chat/Messages/Content/SubagentProgress.tsx`、`packages/chat/src/core/stream/subagent.ts` | 借鉴 host seam 和身份关联，以 BH 自身已认证的 ledger/invocations/SSE 提供受限 host adapter；复用现有 Workflow/Executions 详情路由。禁止调用 LibreChat dataService、agent backend、subagent 控制/独立会话/审批/分叉接口。只开放 BH 支持的真实只读详情。若共享卡片依赖 donor 独立线程/状态或无法诚实映射，记录具体源码和失败条件，再从其已有低层 UI 做最小适配；不伪造 donor 状态或复制完整宿主。 |
+| UI 回归 | `packages/chat/src/components/parts/__tests__/SubagentCall.spec.tsx`、`packages/chat/src/components/composer/bar/__tests__/Thinking.spec.tsx`、`Reasoning.spec.tsx` | 复用测试思想/适用 fixture（取消不误判、实时折叠/恢复、staged vs stored、键盘与弹层行为）；新增 BH host contract 测试，保留已接入 UI 原有回归。 |
+
+#### 2.1.2 执行图、轨迹和详情：保留现有 React Flow/Dagre
+
+- dsh-context：`src/client/components/agentGraph.tsx`（makeAgentGraph、选择处理与节点/父子关系呈现）、`agentInspector.tsx`（AgentInspector）、`pulseTimeline.tsx`（PulseTimeline）、`pulseEvents.tsx`（PulseEvents 与 PulseDelegationDetail），以及 `tests/client/components/agentGraph.spec.ts`。借鉴任务选择、节点层次、状态与用量呈现、详情下钻；其 fleet model、ViewKit、服务导航和自有布局实现不进入 BH runtime，不替换既有布局引擎。
+- xyflow：`examples/react/src/examples/Subflow/index.tsx` 实际演示 parentId、Node/Edge、Controls、ReactFlowProvider；`packages/system/src/utils/subflows.ts` 提供上游分组处理。优先通过现有 `BioHarnessPlanGraph.tsx` / `BioHarnessWorkflowRoute.tsx` 的固定 React Flow+Dagre 构建执行分组和技术边；保持科学 DAG 不变，不直接复制示例中的拖拽、编辑、静态假节点。详情用现有 `BioHarnessExecutionsRoute.tsx`。没有 owner-confirmed 计划版本时仍留 Request 层。
+- assistant-ui：`packages/ui/src/components/react/assistant-ui/elements/subagent-list.tsx`、`apps/docs/content/docs/tools/multi-agent.mdx`。前者是独立样式列表，但使用 completedCount 与数组顺序/百分比；不能直接把该状态模型映射 BH 并发完成顺序。后者的嵌套只读消息设计可参考；不引入其独立 transcript/runtime，不编造进度。优先既有 LibreChat 卡片，只有明确不可复用的业务显示缺口才借鉴小型呈现。
+
+#### 2.1.3 原生 Runtime：源码机制与测试参考，不替换 BH 执行循环
+
+| 上游源文件（均在固定 checkout 内） | 已拆解机制 | BH 处理 |
+| --- | --- | --- |
+| Muse Code SDK：`clients/sdk-ts/src/facade/session.ts`、`clients/sdk-ts/src/fold/session-fold.ts`、`clients/sdk-ts/test/facade-session-subagents.test.ts` | 子事件携带 durable subagent id、parent item/child session 身份；按 wire order 合并，订阅/退订与恢复测试，审批留父端 | 借鉴已记录父子 operation id、SSE 过滤和回放去重的验收；沿用 BH 当前 transport、ledger、会话和取消机制。不安装 SDK，不建立 Muse host，不导入其多级 session/控制协议。 |
+| Grok Build：`crates/codegen/xai-grok-pager/docs/user-guide/16-subagents.md`、`src/scrollback/blocks/subagent.rs`、`src/app/acp_handler/subagent_lifecycle.rs`、`src/app/acp_handler/tests/subagent_attempt_lifecycle.rs`（后三者相对 pager 目录）；`crates/codegen/xai-grok-shell/src/agent/subagent/attempt_store/recovery.rs` 与相应 recovery_tests；`crates/codegen/xai-grok-pager-pty-harness/tests/pty_e2e/reasoning_efforts_menu_renders_and_remaps_on_wire.rs` | 明确启停、独立上下文与摘要、实际生命周期渲染、attempt 恢复、effort 菜单值与 wire 一致性 | 借鉴生命周期与负向恢复/模型参数测试；不复制 Rust TUI、spawn/resume scheduler、ACP、固定 personas、独立聊天与写入权限。BH 仍同步 fan-out/fan-in 且一层深度。 |
+| OpenAI Agents：`examples/agent_patterns/agents_as_tools_streaming.py`、`src/agents/agent.py`、`usage.py`、`run_context.py`（后三者相对 src/agents） | Agents as tools 将子流式事件与 call id/agent 对应，主 Agent 持有综合控制权，usage/context 独立建模 | 验证父子事件归属、用量聚合、部分失败和结果回传；保留已实现 ModelClient/Runtime._model_op/共享预算池，不装 OpenAI Agents runner 或第二追踪后端。 |
+| Pydantic AI v2.75.0：`pydantic_ai_slim/pydantic_ai/direct.py`、`settings.py`、`models/openai/_settings.py`、`models/openai/_reasoning.py`、`models/openai/_chat_model.py`、`usage.py`（后三组相对 pydantic_ai_slim/pydantic_ai）；`docs/direct.md`、`docs/capabilities/thinking.md` | ModelSettings.thinking；OpenAI profile 支持的 effort 与映射，openai_reasoning_effort 原生覆盖；Direct model_request/model_request_stream；UsageLimits 前置请求及响应后用量检查 | 复用已安装 Direct API，先检查实际版本/endpoint 与真实请求参数；不盲传通用 effort。Pydantic UsageLimits 不替代 BH 并发 reserve–commit–release；未知用量及取消不冒充绝对计费约束。只记录允许的参数、usage、可观测摘要，禁止保存私有 thinking。 |
+
+#### 2.1.4 实施复用规范（R4.1 的固定选择）
+
+1. **优先级：直接调用已采用包的公共组件/API → 薄 host adapter（类型、样式、数据映射）→ 有明确源码/许可与真实缺口的最小业务组件。** 不重写成熟组件、图布局、弹层、键盘交互、模型配置、provider client、运行账本或 SSE transport。无需新增前端库、Agent SDK 或运行框架；任何例外须在本节记录已验证不兼容点、候选版本/许可、影响范围及验收。
+2. 每个实施 PR 对照本表记录 upstream SHA + source path/symbol + 实际复用方式（direct/adapt/reference）+ BH 文件 + 对应验证。直接复用无需复制文件；确需提取时保留版权与许可、仅取所需代码及依赖；不引入 donor 业务 backend、数据库、遥测、私有状态或未授权源码。参考仓只读，不随生产安装，不提交到 Web。
+3. 验收不仅看 UI 形似：检查父子 identity、服务禁用和 OFF 的实际拒绝、真实 effort wire、取消/失败/未知终态、重连、非推测的步骤关系，以及同一账本/SSE 与原单 Agent 路径。真实模型质量另行验收。采用现有规范中要求的 R3/R2 全影响链回归、TS/Jest/Chromium；静态读取不算实现完成或测试 PASS。
+
 ## 3. 三态开关与配置设计
 
 ### 3.1 主入口：现有 Composer 工具栏
 
-在现有“主模型 / 研究策略 / 添加资料”同一行添加一个紧凑 `Subagent · 关/开/自动` 按钮（可采用现有图标 Network/Bot 与 Radix Popover/ToggleGroup 或项目已有等价组件），点击展开设置；不增加独立聊天产品或固定大面板。
+在现有“主模型 / 研究策略 / 添加资料”同一行添加一个紧凑 `Subagent · 关/开/自动` 按钮（按 §2.1.1 直接复用 ComposerChip、现有 Popover/Ariakit 与选择控件），点击展开设置；不增加独立聊天产品或固定大面板。
 
 ```text
 ┌─────────────────────────────────────────────────────────────┐
