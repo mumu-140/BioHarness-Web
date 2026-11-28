@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from bioharness_web.ledger import Ledger
-from bioharness_web.subagents import BudgetPool, Delegation
+from bioharness_web.subagents import BudgetPool, CHILD_INSTRUCTIONS, ChildReport, Delegation, MAX_CHILD_RESULT_CHARS
 from bioharness_web.settings import Settings
 
 
@@ -27,6 +27,19 @@ def test_task_contract_rejects_model_supplied_identity_and_unbounded_batch():
         Delegation.model_validate({"tasks": [{**t, "request_id": "forged"}]})
     with pytest.raises(ValidationError):
         Delegation.model_validate({"tasks": [t] * 5})
+
+
+def test_child_report_prompt_uses_the_actual_validation_schema():
+    schema = json.loads(CHILD_INSTRUCTIONS.split("Report JSON Schema:\n", 1)[1])
+    assert schema == ChildReport.model_json_schema()
+    assert f"at most {MAX_CHILD_RESULT_CHARS} characters" in CHILD_INSTRUCTIONS
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["unresolved_questions"]["maxItems"] == 4
+    valid = {"summary": "A candidate finding.", "findings": [], "evidence_refs": [],
+             "counterevidence": [], "limitations": [], "unresolved_questions": ["Unknown"] * 4}
+    ChildReport.model_validate_json(json.dumps(valid))
+    with pytest.raises(ValidationError):
+        ChildReport.model_validate_json(json.dumps({**valid, "unresolved_questions": ["Unknown"] * 5}))
 
 
 def test_config_defaults_off_and_validates_reviewed_tool_identity(tmp_path):

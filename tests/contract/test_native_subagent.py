@@ -39,6 +39,8 @@ class DelegateScript:
 
     def __call__(self, messages, tools):
         if "You are a bounded research delegate" in messages[0]["content"]:
+            schema = json.loads(messages[0]["content"].split("Report JSON Schema:\n", 1)[1])
+            assert schema == subagents.ChildReport.model_json_schema()
             context = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
             task = context["assigned_task"]["task"]
             self.children.append((task, context, names(tools)))
