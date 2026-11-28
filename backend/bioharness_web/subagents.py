@@ -61,7 +61,8 @@ SPEC = ToolSpec(NAME,
 
 def fingerprint(spec: ToolSpec) -> str:
     """Configured tools are reviewed by server, name and exact public contract."""
-    return digest({"name": spec.name, "description": spec.description, "schema": spec.schema})
+    return digest({"name": spec.name, "description": spec.description, "schema": spec.schema,
+                   "read_only_hint": spec.read_only_hint})
 
 
 def digest(value: Any) -> str:

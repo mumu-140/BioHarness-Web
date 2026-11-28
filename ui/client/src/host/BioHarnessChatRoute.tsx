@@ -200,6 +200,11 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     setUploadingInput(false);
     setIsActing(false);
     const saved = getContinuationDraft?.(continuationKey) ?? null;
+    // Reuse the existing per-service/workspace/context draft; never let an
+    // earlier conversation's ON/AUTO selection leak into a new research request.
+    setSubagentSelection(saved?.subagents
+      ? { contextKey, options: saved.subagents }
+      : undefined);
     if (saved) {
       setSelectedModelOverride(saved.modelOverride);
       setSelectedStrategy(saved.strategy);
@@ -255,12 +260,14 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       modelOverride: selectedModelOverride,
       strategy: selectedStrategy,
       attachedInputs,
+      subagents: subagentOptions ?? null,
     });
   }, [
     contextKey,
     continuationKey,
     selectedModelOverride,
     selectedStrategy,
+    subagentOptions,
     attachedInputs,
     setContinuationDraft,
   ]);
@@ -482,6 +489,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
           modelOverride: selectedModelOverride,
           strategy: effectiveStrategy,
           attachedInputs: [],
+          subagents: subagentOptions ?? null,
         });
         setAttachedInputs([]);
         void queryClient.invalidateQueries({
@@ -600,6 +608,14 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
         if (created) {
           clearDraft(draftKey);
           clearContinuationDraft?.(continuationKey);
+          // A newly created conversation has its own identity: carry the user's
+          // explicit next-run preference into that owner before navigating.
+          setContinuationDraft?.(created.conversation.id, {
+            modelOverride: selectedModelOverride,
+            strategy: selectedStrategy,
+            attachedInputs: [],
+            subagents: subagentOptions ?? null,
+          });
           setAttachedInputs([]);
           setBranchSource(null);
           void queryClient.invalidateQueries({ queryKey: bhKeys.conversations(service, workspace) });
@@ -616,6 +632,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
             modelOverride: selectedModelOverride,
             strategy: selectedStrategy,
             attachedInputs: [],
+            subagents: subagentOptions ?? null,
           });
           setAttachedInputs([]);
           void queryClient.invalidateQueries({

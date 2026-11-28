@@ -634,8 +634,9 @@ class Runtime:
                     # The model chose the later calls of this turn before it could know that an
                     # earlier one was refused or went unanswered: they are not carried out.
                     history.append({"role": "tool", "id": call.id, "name": call.name, "result": {
-                        "host_error": "Not called: an earlier call of this turn was refused or has an "
-                                      "unknown outcome. Decide again from Core's current state."}})
+                        "host_error": "Not called: an earlier call of this turn was refused, has an "
+                                      "unknown outcome, or completed delegation whose results need a fresh "
+                                      "parent decision. Decide again from Core's current state."}})
                     continue
                 if call.name == subagents.NAME:
                     if (delegation is None or pool is None or not offered
@@ -847,6 +848,7 @@ class Runtime:
         available = self._module_tools.get(run_id, {})
         allowed = frozenset(name for name, (server, spec) in available.items()
                             if name not in MODEL_TOOLS and name not in ("science_begin", subagents.NAME)
+                            and spec.read_only_hint
                             and self.settings.subagent_tools.get(f"{server}/{name}") == subagents.fingerprint(spec))
         specs = [spec for name, (_, spec) in available.items() if name in allowed]
         conversation_id = conversation["id"]
@@ -936,11 +938,14 @@ class Runtime:
                     and current.get("step") == fresh.get("step")
                     and current.get("mainline") == fresh.get("mainline")
                     and current.get("plan") == fresh.get("plan"))
+        # Parent's remaining tool calls were proposed BEFORE seeing these results.
+        # Always let the parent assess the candidate evidence in a fresh model turn
+        # before it may choose any Core mutation or further tool operation.
         return {"batch_id": batch_id, "results": results,
                 "context_sha256": subagents.digest(context),
                 "context_current": same, "shared_budget": pool.observed(),
                 "note": "Delegates' reports are candidate findings, not Core submissions or scientific validation. "
-                        "Review source evidence yourself. If Core changed, reconsider applicability."}, current or fresh, same
+                        "Review source evidence yourself. If Core changed, reconsider applicability."}, current or fresh, False
 
     async def _run_delegate_child(self, conversation: dict, workspace: Workspace, run_id: str,
                                   child_id: str, batch_id: str, task: dict, context: dict,
@@ -988,11 +993,19 @@ class Runtime:
                                     "tool_calls": [{"id": c.id, "name": c.name,
                                                     "arguments": c.arguments if c.arguments is not None else {}}
                                                    for c in turn.tool_calls]})
+                    settled = True
                     for call in turn.tool_calls:
                         self._check_cancel(run_id)
-                        result, _, _ = await self._dispatch(
-                            conversation, workspace, run_id, call, parent_operation_id=child_id,
-                            allowed_tools=allowed)
+                        if not settled:
+                            # Reuse the parent loop's same-turn execution discipline:
+                            # a later call cannot presume that a refused/unknown earlier
+                            # operation succeeded, even if it was already proposed.
+                            result = {"host_error": "Not called: an earlier call in this turn "
+                                      "was refused or has an unknown outcome. Reassess before continuing."}
+                        else:
+                            result, _, settled = await self._dispatch(
+                                conversation, workspace, run_id, call, parent_operation_id=child_id,
+                                allowed_tools=allowed)
                         history.append({"role": "tool", "id": call.id, "name": call.name,
                                         "result": self._scrub(redact(result), run_model.settings.api_key)})
                 else:
@@ -1171,6 +1184,7 @@ class Runtime:
             entry = self._module_tools.get(run_id, {}).get(call.name)
             if (call.name in MODEL_TOOLS or call.name in ("science_begin", subagents.NAME)
                     or call.name not in allowed_tools or entry is None
+                    or not entry[1].read_only_hint
                     or self.settings.subagent_tools.get(f"{entry[0]}/{call.name}") != subagents.fingerprint(entry[1])):
                 return {"host_error": "Tool is not authorized for this delegate."}, None, False
         if call.arguments is None:

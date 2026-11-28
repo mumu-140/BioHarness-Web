@@ -41,6 +41,9 @@ class ToolSpec:
     name: str
     description: str
     schema: dict[str, Any]
+    # MCP readOnlyHint is advisory, not proof; delegation ALSO requires a pinned
+    # admin-reviewed server/name/contract fingerprint. Missing annotations fail closed.
+    read_only_hint: bool = False
 
 
 @dataclass

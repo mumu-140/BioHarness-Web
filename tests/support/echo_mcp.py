@@ -6,11 +6,12 @@ import os
 
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
+from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool, ToolAnnotations
 
 TOOLS = [
     *[Tool(name=name, description="Structured fixture result.",
-           inputSchema={"type": "object", "properties": {}})
+           inputSchema={"type": "object", "properties": {}},
+           annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
       for name in ("structured", "big_structured", "structured_error")],
     Tool(name="echo_path", description="Report a path argument and the working directory.",
          inputSchema={"type": "object", "properties": {"path": {"type": "string"}, "note": {"type": "string"}}}),

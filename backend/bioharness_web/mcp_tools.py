@@ -29,7 +29,9 @@ async def list_tools(argv: Sequence[str], *, timeout: float = 30.0,
         async with Client(_parameters(argv, env_passthrough, cwd)) as client:
             listed = await client.list_tools()
             return [ToolSpec(tool.name, tool.description or "",
-                             dict(tool.input_schema or {"type": "object", "properties": {}}))
+                             dict(tool.input_schema or {"type": "object", "properties": {}}),
+                             read_only_hint=getattr(getattr(tool, "annotations", None),
+                                                    "read_only_hint", None) is True)
                     for tool in listed.tools]
     try:
         return await asyncio.wait_for(ask(), timeout)

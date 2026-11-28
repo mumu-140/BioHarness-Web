@@ -196,3 +196,20 @@ model_override 为 null 表示继承父 Run；指定时复用已有 ModelOverrid
 | 科研价值 | 独立复杂问题、简单问题、串行计算及部分失败；同总预算、同时间分别比较；实际效用而非 Agent 数量。生产运行和资源授权分开。 |
 
 交付必须报告最终 source SHA、实际测试环境/Provider/各项真实结果、仍未解决的限制与回滚入口。S1–S4 可实现一个完整可用产品闭环，再做 S5 集中验收；不要把同阶段拆成重复的小计划。外部模块（Legion、AutoScientists、Kosmos、Pydantic AI 专业工作流及大规模 Research Swarm）仍只做既有规划；后续 dsh 风格的模块商店由 Web Capabilities 统一管理真实安装、启停与配置，不抢占 R4.1。
+
+
+## 7. S1 独立审核漏洞修复与验收（2026-11-28）
+
+此为既有 R4.1 从属计划的技术审查记录，不创建另一条计划、不变更 Core/Modules/Eval、生产发布或 R4.2 以后阶段。检查对象是独立工作树 `codex/web-r4-1-20261128`，基线 `0f61fbd`；此次修改仅修复 Web Runtime 的执行顺序、模块工具授权及现有 UI 续接草稿。
+
+| 审核项 | 根因与最小修复 | 可复用的现有实现与验证 |
+| --- | --- | --- |
+| P0 委派后旧 `science_submit` 被同轮提前执行 | `_delegate()` 取得委派结果并刷新 Core 后，即使 Core 未变化也不得继续执行同一父模型响应中**尚未重新审议**的后续工具。返回现有 `settled=False`，保留当前 `Core science_now`，由父模型下一轮读取候选结果后重新决定；跳过提示准确覆盖“委派需重新决策”，而非虚报委派失败。 | 复用父循环已有 `settled` 顺序约束；新增真实 Core CLI + 脚本化 Provider 同轮 `delegate_subagents` / `science_submit` 合同用例，确认委派结束与首次 Core 提交之间存在新的父模型调用，原始问题文字不被改写，Core 只接受后续由父模型重新决策的授权提交。 |
+| P1 子任务同一响应中拒绝工具后继续调用 | 子任务复用父循环的逐调用 `settled`：第一项拒绝、未知或失败后，同轮其他已预先提出的调用返回 host skipped，不实际分发；下一轮可带明确错误由子模型重新判断。对其他并行子任务不添加全局阻断。 | 扩展 `tests/contract/test_native_subagent.py` 的受控拒绝→已授权工具场景，检查授权工具**没有调用**、不越权提交 Core、结构化报告状态如实呈现。 |
+| P1 只靠管理员指纹白名单不能证明工具只读 | 模块工具调用前必须同时满足 MCP 公共 `ToolAnnotations.readOnlyHint is True` 与已有管理员 `server/tool + name/description/schema` 指纹；把该只读标识纳入 `fingerprint`，执行前再次核对。缺注解与旧 hash 默认 fail-closed。**提示是服务端声明，仍须管理员依据模块公开合同人工核实；不宣称 MCP hint 是独立副作用证明。** | 直接使用已安装 MCP SDK 的 `ToolAnnotations` 与已有 `ToolSpec`、`subagent_tools`，不建第二权限框架；测试 MCP 工具“未注解即使管理员配置了匹配指纹”仍不入子 Agent 工具列表，主 Agent 原工具调用保持原样。模块拥有方可在自身公共工具合同中补充准确只读声明。 |
+| P1 Subagent 选择重载及上下文串扰 | 只扩展现有 `ConversationContinuationDraft` 的非敏感 `subagents`（mode / provider / model / effort）字段，按已有 service/workspace/conversation/Request 作用域存入 sessionStorage；输入恢复做枚举和字段校验；新会话成功后迁移到其**新会话身份**的下一轮草稿，不触碰 Core 项目选择；服务侧仍拒绝无授权模型及已禁用模式。 | 复用 `workspace.tsx` 的已有 draft codec/adapter、`BioHarnessChatRoute` 的 contextKey、既有 LibreChat ComposerChip/Popover 与前期 R4.1 Chromium fixture；增加可重复执行的 `tests/browser/ui_r4_1_{run.sh,server.py,check.cjs}`，检查 390px、键盘、ON/子模型/effort 重载、AUTO 续接与第二工作区 OFF。 |
+| P1 Provider reasoning effort 未核实 | 当前主运行时未向 Provider 发送显式 effort，`inherit`/`default` **现阶段均为该模型的 Provider 默认行为**；前端明确披露，两者没有经核实的差异。未开放 `low/medium/high` 等未验证值；实际 `effective/provider_reported` 继续为 null。 | 不修改现有 Pydantic AI Direct adapter 的请求映射、不猜测具体代理/模型支持，也不读取生产凭据。待 S1 真实端点小规模验证后再决定是否开放有效的独立强度。 |
+
+**独立技术验收：** 完整 Python `pytest -q` **287/287 通过，0 failed / 0 skipped**；Linux 隔离 Node 24.22.3 复用既有 `npm run build`（依赖构建顺序）通过，TypeScript `tsc --noEmit` 通过，Jest **9 suites / 39 tests** 通过；R3.2、R3.3、R3.4、R3.5、R3 Audit 的 Chromium 回归 **17+22+14+20+13=86/86**，新增 R4.1 浏览器场景覆盖重载、续接、第二工作区隔离并通过。最后一次日志提示措辞修正后，三项直接相关的 Runtime/Core 合同测试额外复跑 **3/3 PASS**；扩大范围的重复合同运行触达测试时限，未当作通过记录。所有浏览器与模型请求均为隔离工作区及脚本化 Provider，不是收费 live LLM、生产上线或科研结论有效性验证；没有修改旧 R4 分支、`main` 或私有部署。
+
+**S1 状态：继续保持未勾选。** 尚未完成真实 Provider 显式 effort 能力与 wire request 验证，不允许把两个等效选择称为有实际可调强度。以上修复不升级为跨模块科研审核门禁；S2 的预算计费硬上限、超时/重连执行回收、跨 Provider 使用量归属仍按原计划独立验收。

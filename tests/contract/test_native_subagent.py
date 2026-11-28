@@ -75,11 +75,13 @@ class DelegateScript:
 
 def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_path):
     script = DelegateScript()
-    reviewed = ToolSpec("structured", "Structured fixture result.", {"type": "object", "properties": {}})
+    reviewed = ToolSpec("structured", "Structured fixture result.", {"type": "object", "properties": {}},
+                        read_only_hint=True)
+    unannotated = ToolSpec("big", "Return a very long text.", {"type": "object", "properties": {}})
     with Harness(tmp_path, script, subagents_enabled=True,
                  mcp_servers={"echo": ECHO},
                  subagent_tools={"echo/structured": subagents.fingerprint(reviewed),
-                                 "echo/big": "0" * 64}) as h:
+                                 "echo/big": subagents.fingerprint(unannotated)}) as h:
         response = h.post(text=QUESTION, subagents={"mode": "on"})
         assert response.status_code == 201
         conversation_id = response.json()["conversation"]["id"]
@@ -240,3 +242,83 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
             start = next(e["data"]["subagents"] for e in events if e["type"] == "run.started")
             assert start["provider_id"] == "child-fixture" and start["model"] == "fixture-child-model"
             assert start["reasoning_effort"] == {"requested": "default", "effective": None, "provider_reported": None}
+
+def test_parent_must_observe_delegate_result_before_submitting_to_core(tmp_path):
+    """A model may propose delegation + science_submit simultaneously, but the latter is stale."""
+    class CandidateThenSubmit:
+        parents = 0
+
+        def __call__(self, messages, tools):
+            if "You are a bounded research delegate" in messages[0]["content"]:
+                return {"text": report("Candidate result to be reviewed by parent.")}
+            self.parents += 1
+            if self.parents == 1:
+                return tool("science_plan", {"plan": PLAN})
+            if self.parents == 2:
+                return {"tool_calls": [
+                    {"name": subagents.NAME, "arguments": batch("independent research")},
+                    {"name": "science_submit", "arguments": SUBMIT},
+                ]}
+            if self.parents == 3:
+                assert any("Candidate result" in str(m) for m in messages)
+                return tool("science_submit", SUBMIT)
+            if self.parents == 4:
+                return tool("science_deliver", DELIVER)
+            return {"text": "Parent delivered after review."}
+
+    with Harness(tmp_path, CandidateThenSubmit(), subagents_enabled=True) as h:
+        created = h.post(text=QUESTION, subagents={"mode": "on"})
+        assert created.status_code == 201
+        cid = created.json()["conversation"]["id"]
+        done = h.wait(cid)
+        assert h.now(done["conversation"]["request_id"])["phase"] == "DELIVERED"
+        events = h.events(cid)
+        delegated = next(e for e in events if e["type"] == "operation.finished" and
+                         e["data"].get("kind") == "delegation")
+        submit = next(e for e in events if e["type"] == "operation.started" and
+                      e["data"].get("name") == "science_submit")
+        parent_reassessment = [e for e in events if
+                               e["type"] == "operation.started" and e["data"].get("kind") == "model"
+                               and not e["data"].get("parent_operation_id")
+                               and delegated["seq"] < e["seq"] < submit["seq"]]
+        assert parent_reassessment, "Core mutation must follow a new parent model turn"
+        assert operations(events, "core").count(("science_submit", "SUCCEEDED")) == 1
+
+
+def test_delegate_skips_later_same_turn_calls_after_refusal(tmp_path):
+    class RefusalThenReport:
+        parents = 0
+        def __call__(self, messages, tools):
+            if "You are a bounded research delegate" in messages[0]["content"]:
+                if not any(m["role"] == "tool" for m in messages):
+                    return {"tool_calls": [
+                        {"name": "science_submit", "arguments": SUBMIT},
+                        {"name": "structured", "arguments": {}},
+                    ]}
+                return {"text": report("The first tool was rejected; no candidate was verified.")}
+            self.parents += 1
+            if self.parents == 1:
+                return tool("science_plan", {"plan": PLAN})
+            if self.parents == 2:
+                return tool(subagents.NAME, batch("refusal sequence"))
+            if self.parents == 3:
+                return {"text": "No Core submission without independent evidence."}
+            return {"text": "End."}
+
+    reviewed = ToolSpec("structured", "Structured fixture result.", {"type": "object", "properties": {}},
+                        read_only_hint=True)
+    with Harness(tmp_path, RefusalThenReport(), subagents_enabled=True, mcp_servers={"echo": ECHO},
+                 subagent_tools={"echo/structured": subagents.fingerprint(reviewed)}) as h:
+        created = h.post(text=QUESTION, subagents={"mode": "on"})
+        assert created.status_code == 201
+        cid = created.json()["conversation"]["id"]
+        h.wait(cid)
+        events = h.events(cid)
+        assert not operations(events, "tool")
+        assert not any(e["type"] == "operation.started" and e["data"].get("name") == "science_submit"
+                       for e in events)
+        result = next(e["data"] for e in events if e["type"] == "operation.finished"
+                      and e["data"].get("kind") == "delegation")["output"][0]
+        assert result["status"] == "SUCCEEDED"
+        assert any("Not called: an earlier call" in str(q["messages"])
+                   for q in h.provider.requests if "bounded research delegate" in q["messages"][0]["content"])

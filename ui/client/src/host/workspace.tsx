@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { atom, useSetAtom } from 'jotai';
 import { Constants } from 'librechat-data-provider';
 import { useAuthContext } from '~/hooks/AuthContext';
-import type { BioHarnessMeta, EvidenceAnchor, ModelOverride, RunStrategyOption, WorkspaceInputFile } from './bioharness';
+import type { BioHarnessMeta, EvidenceAnchor, ModelOverride, RunStrategyOption, SubagentOptions, WorkspaceInputFile } from './bioharness';
 import { bhKeys, fetchMeta } from './bioharness';
 
 export const settingsRequestedTabAtom = atom<string | null>(null);
@@ -28,6 +28,7 @@ export interface ConversationContinuationDraft {
   modelOverride: ModelOverride | null;
   strategy: RunStrategyOption['id'];
   attachedInputs: WorkspaceInputFile[];
+  subagents?: SubagentOptions | null;
 }
 
 export interface BioHarnessWorkspaceContextValue {
@@ -117,7 +118,24 @@ function readStoredContinuation(storageKey: string): ConversationContinuationDra
             Boolean(item && typeof item.server_path === 'string' && typeof item.name === 'string'),
         )
       : [];
-    return { modelOverride, strategy, attachedInputs };
+    const rawSubagents = parsed.subagents;
+    const validMode = rawSubagents?.mode === 'off' || rawSubagents?.mode === 'on' || rawSubagents?.mode === 'auto';
+    const rawChild = rawSubagents?.model_override;
+    const childModel = rawChild &&
+      typeof rawChild.provider_id === 'string' && typeof rawChild.model === 'string' &&
+      rawChild.provider_id.trim() && rawChild.model.trim()
+        ? { provider_id: rawChild.provider_id, model: rawChild.model }
+        : null;
+    const subagents: SubagentOptions | null = validMode && rawSubagents
+      ? rawSubagents.mode === 'off'
+        ? { mode: 'off' }
+        : {
+            mode: rawSubagents.mode,
+            ...(childModel ? { model_override: childModel } : {}),
+            reasoning_effort: rawSubagents.reasoning_effort === 'default' ? 'default' : 'inherit',
+          }
+      : null;
+    return { modelOverride, strategy, attachedInputs, subagents };
   } catch {
     return null;
   }
@@ -130,7 +148,8 @@ function writeStoredContinuation(
   try {
     if (
       !draft ||
-      (!draft.modelOverride && draft.strategy === 'standard' && draft.attachedInputs.length === 0)
+      (!draft.modelOverride && draft.strategy === 'standard' && draft.attachedInputs.length === 0 &&
+        (!draft.subagents || draft.subagents.mode === 'off'))
     ) {
       window.sessionStorage.removeItem(CONT_PREFIX + storageKey);
     } else {

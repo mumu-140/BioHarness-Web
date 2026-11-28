@@ -546,7 +546,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                           </select>
                         </label>
                         <p className="text-text-secondary">
-                          {tr('该服务尚未验证可调强度。选项仅用于下一次运行。', 'Adjustable levels are not verified for this service. Settings apply to the next run.')}
+                          {tr('当前主模型无显式强度配置，“继承”与“模型默认”实际均使用 Provider 默认值；尚未验证可调强度。', 'The parent has no explicit effort setting, so Inherit and Model default both use the provider default. Adjustable levels are not verified.')}
                         </p>
                       </>
                     )}

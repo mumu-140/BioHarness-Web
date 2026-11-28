@@ -56,3 +56,13 @@ def test_parent_association_same_run_and_recovery(tmp_path):
     assert rows[child]["parent_operation_id"] == b and rows[model]["parent_operation_id"] == child
     assert all(rows[i]["state"] == "UNKNOWN" for i in (b, child, model))
     book.close()
+
+def test_reviewed_fingerprint_covers_readonly_attestation():
+    from bioharness_web.provider import ToolSpec
+    from bioharness_web.subagents import fingerprint
+    schema = {"type": "object", "properties": {"name": {"type": "string"}}}
+    unknown = ToolSpec("candidate", "Read a candidate.", schema)
+    declared = ToolSpec("candidate", "Read a candidate.", schema, read_only_hint=True)
+    assert unknown.read_only_hint is False
+    assert declared.read_only_hint is True
+    assert fingerprint(unknown) != fingerprint(declared)
