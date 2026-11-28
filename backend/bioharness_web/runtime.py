@@ -699,7 +699,12 @@ class Runtime:
                 or fresh.get("request_id") != conversation["request_id"]
                 or fresh.get("step") != last.get("step")):
             return {"host_error": "Core's current step is unavailable or changed; reconsider before delegating."}, fresh, False
-        if last.get("mainline") is not None and fresh.get("mainline") != last.get("mainline"):
+        # science_plan returns a short LOCKED message; science_now returns the
+        # structured mainline. Compare like-for-like, not different view shapes.
+        prior_line = last.get("mainline")
+        if ((isinstance(prior_line, dict) and fresh.get("mainline") != prior_line)
+                or (isinstance(last.get("anchor"), str) and isinstance(fresh.get("anchor"), str)
+                    and last["anchor"] != fresh["anchor"])):
             return {"host_error": "The Core mainline changed; reconsider before delegating."}, fresh, False
 
         redact = self._cleaner(workspace)
