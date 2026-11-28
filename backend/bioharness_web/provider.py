@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Sequence
 
 from pydantic_ai.direct import model_request_stream
@@ -102,6 +102,10 @@ class ModelClient:
     def snapshot(self) -> ModelClient:
         """Return an isolated client pinned to the current settings and provider for one run."""
         return ModelClient(self.settings, _model=self._model)
+
+    def with_output_limit(self, limit: int) -> ModelClient:
+        cap = min(limit, self.settings.max_tokens) if self.settings.max_tokens is not None else limit
+        return ModelClient(replace(self.settings, max_tokens=cap), _model=self._model)
 
     def reconfigure(self, settings: ModelSettings) -> None:
         """Hot-swap the active OpenAI-compatible chat model for subsequent runs."""

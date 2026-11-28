@@ -94,6 +94,12 @@ Start it with `python -m bioharness_web`. Configured directories are replaced by
 
 The authorized private deployment described below supersedes this document's former planning-only/no-deployment status; it does not authorize public exposure or imply scientific acceptance.
 
+### Native bounded Subagent (optional, experimental)
+
+Disabled by default. During R4.1 baseline testing, enable only in an isolated, explicitly configured fixture service with \`BIOHARNESS_WEB_SUBAGENTS_ENABLED=1\`. \`BIOHARNESS_WEB_SUBAGENT_TOKEN_BUDGET\` is an estimated shared host-token ceiling (default 1000000), not a provider billing guarantee; \`BIOHARNESS_WEB_SUBAGENT_TIMEOUT_SECONDS\` bounds an individual delegate (default 120). The parent and delegates use the pinned direct API model and share the run's request/turn budget; parent/child output caps are 8192/2048 tokens. At most 4 independent tasks per batch, 8 accepted children per run, and 4 child model turns. An empty allowlist permits model-only delegates, not tool use.
+
+\`BIOHARNESS_WEB_SUBAGENT_TOOLS\` is a trusted JSON object mapping configured \`server/tool\` identifiers to the SHA-256 of the reviewed tool name, description and canonical input schema (see \`subagents.fingerprint\`). Review the actual installed tool and its version/behavior before allowlisting; matching schemas alone do not prove read-only behavior. No Core mutation, recursive delegation, unconfigured tool or arbitrary write access is granted. Do not set these values from untrusted model input. Keep model/provider credentials server-side. Child reports are candidate observations in the existing execution ledger, not independent scientific evidence; the parent reviews sources and submits through Core. This flag is separate from future optional external research modules.
+
 ## 9. Managed private deployment and operations
 
 Web remains an independent component: its installed wheel, isolated Python environment and built frontend live in an immutable release directory outside Git worktrees. The deployment pins the existing Core and Governance public CLI releases separately. It neither installs Web into Core's environment nor imports Core private implementation.

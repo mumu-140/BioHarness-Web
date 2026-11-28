@@ -72,12 +72,25 @@ class Settings:
     model_context_chars: int = 240_000
     # Environment variables Core and module tools may need (e.g. a proxy for an advisor).
     tool_env_passthrough: tuple[str, ...] = ()
+    subagents_enabled: bool = False
+    subagent_tools: Mapping[str, str] = field(default_factory=dict)
+    subagent_token_budget: int = 1_000_000
+    subagent_timeout_seconds: float = 120.0
 
     @property
     def runtime_enabled(self) -> bool:
         return self.model is not None and self.ledger_path is not None
 
     def __post_init__(self) -> None:
+        if not 10000 <= self.subagent_token_budget <= 10_000_000:
+            raise ValueError("subagent token budget must be between 10000 and 10000000")
+        if not 1 <= self.subagent_timeout_seconds <= 600:
+            raise ValueError("subagent timeout must be between 1 and 600 seconds")
+        for key, value in self.subagent_tools.items():
+            if (not isinstance(key, str) or key.count("/") != 1
+                    or key.split("/")[0] not in self.mcp_servers
+                    or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)):
+                raise ValueError("subagent tool allowlist must name a configured server/tool and reviewed SHA-256")
         # Also for settings built in code: an empty token would authenticate anyone.
         if len(self.access_token) < MIN_TOKEN_LENGTH:
             raise ValueError(
@@ -122,7 +135,17 @@ class Settings:
             raise ValueError("BIOHARNESS_WEB_CORE_CALL_TIMEOUT_SECONDS must be at least 60 "
                              "and above the advisor timeout of the workspace")
 
+        enabled = get("SUBAGENTS_ENABLED", "0")
+        if enabled not in ("0", "1"):
+            raise ValueError("BIOHARNESS_WEB_SUBAGENTS_ENABLED must be 0 or 1")
+        allowlist = json.loads(get("SUBAGENT_TOOLS", "{}"))
+        if not isinstance(allowlist, dict):
+            raise ValueError("BIOHARNESS_WEB_SUBAGENT_TOOLS must be a JSON object")
         return cls(
+            subagents_enabled=enabled == "1",
+            subagent_tools=allowlist,
+            subagent_token_budget=int(get("SUBAGENT_TOKEN_BUDGET", "1000000")),
+            subagent_timeout_seconds=float(get("SUBAGENT_TIMEOUT_SECONDS", "120")),
             core_call_timeout_seconds=call_timeout,
             model=model,
             ledger_path=Path(ledger) if model else None,
