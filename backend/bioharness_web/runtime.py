@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any
 
 from . import inputs, mcp_tools, subagents
@@ -108,6 +109,14 @@ class RuntimeRefusal(Exception):
     def __init__(self, code: str, message: str, status: int = 409):
         super().__init__(message)
         self.code, self.message, self.status = code, message, status
+
+
+@dataclass(frozen=True)
+class RunDelegation:
+    mode: subagents.Mode
+    child_model: ModelClient
+    provider_id: str | None
+    effort: subagents.Effort
 
 
 class _Stop(Exception):
@@ -298,12 +307,20 @@ class Runtime:
             self.ledger.begin_state(conversation_id) or "")
 
     # ---- runs --------------------------------------------------------------
+    def check_subagent_mode(self, mode: subagents.Mode) -> None:
+        if mode != "off" and not self.settings.subagents_enabled:
+            raise RuntimeRefusal("SUBAGENTS_DISABLED", "Subagent delegation is disabled for this service.", 422)
+
     def start_run(self, workspace_id: str, conversation_id: str, text: str | None,
                   scope: dict | None = None, *,
                   model_override: ModelSettings | None = None,
                   provider_id: str | None = None,
                   strategy: str | None = None,
-                  attachments: list[dict[str, Any]] | None = None) -> str:
+                  attachments: list[dict[str, Any]] | None = None,
+                  subagent_mode: subagents.Mode = "off",
+                  subagent_model_override: ModelSettings | None = None,
+                  subagent_provider_id: str | None = None,
+                  subagent_effort: subagents.Effort = "inherit") -> str:
         conversation = self._conversation(workspace_id, conversation_id)
         if self.ledger.active_run(conversation_id) or conversation_id in self._attaching:
             raise RuntimeRefusal("RUN_ACTIVE", "a run is already in progress for this conversation")
@@ -325,14 +342,23 @@ class Runtime:
             raise RuntimeRefusal("REQUEST_BUSY",
                                  "another conversation of this service is working on this request now")
         budget = resolve_strategy_budget(self.settings, strategy)
+        self.check_subagent_mode(subagent_mode)
+        if model_override is not None:
+            run_model = ModelClient(model_override)
+        else:
+            run_model = self.model.snapshot() if hasattr(self.model, "snapshot") else self.model
+        delegation = None
+        if subagent_mode != "off":
+            child_model = ModelClient(subagent_model_override) if subagent_model_override else run_model
+            delegation = RunDelegation(subagent_mode, child_model, subagent_provider_id or provider_id, subagent_effort)
         try:
             run_id = self.ledger.start_run(conversation_id)
         except RunActive:
             raise RuntimeRefusal("RUN_ACTIVE", "a run is already in progress for this conversation") from None
         self._cancels[run_id] = asyncio.Event()
         task = asyncio.get_running_loop().create_task(
-            self._run(conversation, run_id, text, scope, model_override=model_override,
-                      provider_id=provider_id, budget=budget, attachments=attachments)
+            self._run(conversation, run_id, text, scope, run_model=run_model,
+                      provider_id=provider_id, budget=budget, attachments=attachments, delegation=delegation)
         )
         self._tasks[run_id] = task
         task.add_done_callback(lambda _task: (self._tasks.pop(run_id, None), self._cancels.pop(run_id, None),
@@ -360,18 +386,17 @@ class Runtime:
 
     # ---- one run -----------------------------------------------------------
     async def _run(self, conversation: dict, run_id: str, text: str | None, scope: dict | None, *,
-                   model_override: ModelSettings | None = None,
+                   run_model: ModelClient,
                    provider_id: str | None = None,
                    budget: dict[str, Any] | None = None,
-                   attachments: list[dict[str, Any]] | None = None) -> None:
+                   attachments: list[dict[str, Any]] | None = None,
+                   delegation: RunDelegation | None = None) -> None:
         conversation_id = conversation["id"]
         workspace = self._workspace(conversation)
-        if model_override is not None:
-            run_model = ModelClient(model_override)
-        else:
-            run_model = self.model.snapshot() if hasattr(self.model, "snapshot") else self.model
         active_budget = budget or resolve_strategy_budget(self.settings, None)
         self._secrets(run_model.settings.api_key)
+        if delegation is not None:
+            self._secrets(delegation.child_model.settings.api_key)
         state, reason = "FAILED", "internal error"
         started_payload: dict[str, Any] = {
             "model": run_model.settings.name,
@@ -381,9 +406,16 @@ class Runtime:
         }
         if provider_id:
             started_payload["provider_id"] = provider_id
+        started_payload["subagents"] = {"mode": "off"} if delegation is None else {
+            "mode": delegation.mode,
+            "model": delegation.child_model.settings.name,
+            "provider_id": delegation.provider_id,
+            "reasoning_effort": {"requested": delegation.effort, "effective": None, "provider_reported": None},
+        }
         self._emit(conversation_id, run_id, "run.started", started_payload)
         try:
-            await self._conduct(conversation, workspace, run_id, text, scope, run_model, active_budget, attachments=attachments)
+            await self._conduct(conversation, workspace, run_id, text, scope, run_model, active_budget,
+                                attachments=attachments, delegation=delegation)
             state, reason = "FINISHED", "the turn ended"
         except _Stop as stop:
             state, reason = stop.state, stop.reason
@@ -403,7 +435,8 @@ class Runtime:
     async def _conduct(self, conversation: dict, workspace: Workspace, run_id: str,
                        text: str | None, scope: dict | None, run_model: ModelClient,
                        budget: dict[str, Any] | None = None, *,
-                       attachments: list[dict[str, Any]] | None = None) -> None:
+                       attachments: list[dict[str, Any]] | None = None,
+                       delegation: RunDelegation | None = None) -> None:
         active_budget = budget or resolve_strategy_budget(self.settings, None)
         max_turns = int(active_budget["max_turns"])
         context_chars = int(active_budget["context_chars"])
@@ -546,7 +579,7 @@ class Runtime:
             raise _Stop("FAILED", f"Core's rules or tool definitions could not be read ({error.code})") from None
         specs += await self._module_specs(conversation_id, run_id, workspace)
         pool = None
-        if self.settings.subagents_enabled:
+        if delegation is not None:
             run_model = run_model.with_output_limit(subagents.MAX_PARENT_OUTPUT_TOKENS)
             pool = subagents.BudgetPool(max_turns, self.settings.subagent_token_budget,
                                         run_model.settings.max_tokens)
@@ -559,10 +592,16 @@ class Runtime:
                             + "\n# Current state of this request, as returned by BioHarness Core\n"
                             + json.dumps(redact(last), ensure_ascii=False))
             turn_state = last
-            offered = pool is not None and pool.can_delegate() and self._delegation_step(last)
+            offered = (delegation is not None and pool is not None and pool.can_delegate()
+                       and self._delegation_step(last))
             turn_specs = specs + [subagents.SPEC] if offered else specs
-            if offered:
-                instructions += "\nDelegate only independent work in the current step; prefer direct execution for simple or dependent work."
+            if offered and delegation is not None:
+                if delegation.mode == "on":
+                    instructions += ("\nThe user explicitly requested delegation for suitable independent work in the "
+                                     "current Core step. Delegate only if suitable; otherwise do the work directly.")
+                else:
+                    instructions += ("\nDelegation is optional. Delegate only independent work in the current "
+                                     "step; prefer direct execution for simple or dependent work.")
             turn = await self._model_op(conversation_id, run_id, turn_number,
                                         self._scrub(instructions, run_model.settings.api_key),
                                         history, turn_specs, run_model, budget_pool=pool)
@@ -599,11 +638,12 @@ class Runtime:
                                       "unknown outcome. Decide again from Core's current state."}})
                     continue
                 if call.name == subagents.NAME:
-                    if not offered or last is not turn_state or not pool.can_delegate():
+                    if (delegation is None or pool is None or not offered
+                            or last is not turn_state or not pool.can_delegate()):
                         result, core_answer, settled = {"host_error": "Delegation is not available for this action or budget."}, None, False
                     else:
                         result, core_answer, settled = await self._delegate(
-                            conversation, workspace, run_id, call, last, run_model, pool)
+                            conversation, workspace, run_id, call, last, delegation, pool)
                 else:
                     result, core_answer, settled = await self._dispatch(conversation, workspace, run_id, call)
                 if core_answer is not None:
@@ -753,7 +793,7 @@ class Runtime:
                 and bool(step["id"]))
 
     async def _delegate(self, conversation: dict, workspace: Workspace, run_id: str,
-                        call: ToolCall, last: dict, run_model: ModelClient,
+                        call: ToolCall, last: dict, delegation: RunDelegation,
                         pool: subagents.BudgetPool) -> tuple[Any, dict | None, bool]:
         """Host-owned fan-out/fan-in within the currently authorized Core step."""
         from pydantic import ValidationError
@@ -796,7 +836,8 @@ class Runtime:
         if isinstance(plan, dict):
             context["plan_context"] = {k: plan[k] for k in ("objective", "limits", "question_type", "requirements")
                                        if k in plan}
-        context = self._scrub(redact(context), run_model.settings.api_key)
+        child_model = delegation.child_model
+        context = self._scrub(redact(context), child_model.settings.api_key)
         context_json = json.dumps(context, ensure_ascii=False)
         if len(context_json) > subagents.MAX_CONTEXT_CHARS:
             return {"host_error": "Current Core context exceeds the bounded delegation size; work directly."}, fresh, False
@@ -824,18 +865,20 @@ class Runtime:
         cancelled = None
         try:
             for task in batch.tasks:
-                task_data = self._scrub(redact(task.model_dump()), run_model.settings.api_key)
+                task_data = self._scrub(redact(task.model_dump()), child_model.settings.api_key)
                 child_id = self.ledger.start_operation(run_id, "subagent", "research_delegate", batch_id)
                 tasks.append((child_id, task_data))
                 self._emit(conversation_id, run_id, "operation.started", {
                     "operation_id": child_id, "parent_operation_id": batch_id,
                     "kind": "subagent", "name": "research_delegate", "initiator": "host",
                     "task_sha256": subagents.digest({"context": context, "task": task_data}),
-                    "input": task_data, "allowed_tools": sorted(allowed)})
+                    "input": task_data, "allowed_tools": sorted(allowed),
+                    "model": child_model.settings.name, "provider_id": delegation.provider_id,
+                    "reasoning_effort": {"requested": delegation.effort, "effective": None, "provider_reported": None}})
             for child_id, task_data in tasks:
                 workers.append(asyncio.create_task(self._run_delegate_child(
                     conversation, workspace, run_id, child_id, batch_id, task_data,
-                    context, specs, allowed, run_model, pool)))
+                    context, specs, allowed, child_model, pool)))
             cancelled = asyncio.create_task(self._cancels[run_id].wait())
             pending = set(workers)
             while pending:

@@ -9,13 +9,16 @@
  */
 import React, { memo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent, MutableRefObject } from 'react';
-import { Cpu, FileText, Gauge, Paperclip, Upload, X } from 'lucide-react';
-import { ComposerActions, ComposerField, ComposerFrame } from '@librechat/chat/components';
+import { Cpu, FileText, Gauge, Paperclip, Upload, Users, X } from 'lucide-react';
+import { ComposerActions, ComposerChip, ComposerField, ComposerFrame } from '@librechat/chat/components';
+import { Popover, PopoverClose, PopoverContent, PopoverPortal, PopoverTrigger } from '@librechat/client';
 import type { ComposerActionsProps } from '@librechat/chat/components';
 import type {
   AvailableModelOption,
   ModelOverride,
   RunStrategyOption,
+  SubagentCapability,
+  SubagentOptions,
   WorkspaceInputFile,
   WorkspaceInputsResponse,
 } from './bioharness';
@@ -48,6 +51,11 @@ export interface BioHarnessComposerProps {
   strategies?: RunStrategyOption[];
   selectedStrategy?: RunStrategyOption['id'];
   onSelectStrategy?: (strategy: RunStrategyOption['id']) => void;
+  subagentCapability?: SubagentCapability;
+  subagentOptions?: SubagentOptions;
+  activeSubagentMode?: SubagentOptions['mode'];
+  onSelectSubagents?: (options: SubagentOptions) => void;
+  onOpenModelSettings?: () => void;
   inputsState?: WorkspaceInputsResponse | null;
   inputsLoading?: boolean;
   attachedInputs?: WorkspaceInputFile[];
@@ -81,6 +89,11 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
   strategies = [],
   selectedStrategy = 'standard',
   onSelectStrategy,
+  subagentCapability,
+  subagentOptions,
+  activeSubagentMode,
+  onSelectSubagents,
+  onOpenModelSettings,
   inputsState = null,
   inputsLoading = false,
   attachedInputs = [],
@@ -118,6 +131,17 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
   const modelSelectValue = selectedModelOverride
     ? `${selectedModelOverride.provider_id}::${selectedModelOverride.model}`
     : '';
+  const subagentMode = subagentOptions?.mode ?? 'off';
+  const displayedSubagentMode = activeRunId ? activeSubagentMode : subagentMode;
+  const childModel = subagentOptions?.model_override;
+  const childModelIndex = availableModels.findIndex(
+    ({ provider_id, model }) => provider_id === childModel?.provider_id && model === childModel?.model,
+  );
+  const modeLabels = {
+    off: tr('关', 'Off'),
+    on: tr('开', 'On'),
+    auto: tr('自动', 'Auto'),
+  };
   const attachedPaths = new Set(attachedInputs.map((item) => item.server_path));
 
   return (
@@ -431,6 +455,111 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                   ))}
                 </select>
               </label>
+            )}
+
+            {subagentCapability && onSelectSubagents && (
+              <Popover>
+                <PopoverTrigger
+                  type="button"
+                  data-testid="bh-subagents-trigger"
+                  disabled={activeRunId !== null}
+                  className="focus-visible:ring-ring rounded-lg focus-visible:ring-2 disabled:opacity-50"
+                >
+                  <ComposerChip
+                    label={displayedSubagentMode === undefined
+                      ? tr('子 Agent · 设置待确认', 'Subagents · Settings unconfirmed')
+                      : !activeRunId && !subagentCapability.available
+                        ? tr('子 Agent · 不可用', 'Subagents · Unavailable')
+                        : tr('子 Agent', 'Subagents') + ' · ' + modeLabels[displayedSubagentMode]}
+                    icon={<Users className="h-3.5 w-3.5" />}
+                  />
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent side="top" align="start" sideOffset={8}
+                    className="w-72 max-w-[calc(100vw-1.5rem)] space-y-3 p-3 text-xs">
+                    {!subagentCapability.available && (
+                      <p className="text-text-secondary">
+                        {tr('当前服务未启用子 Agent。', 'Subagents are not enabled for this service.')}
+                      </p>
+                    )}
+                    <label className="flex flex-col gap-1">
+                      <span>{tr('委派模式', 'Delegation mode')}</span>
+                      <select
+                        className="border-border-light bg-surface-primary rounded-md border p-1.5"
+                        value={subagentMode}
+                        disabled={activeRunId !== null}
+                        onChange={(e) => {
+                          const mode = e.target.value as SubagentOptions['mode'];
+                          onSelectSubagents(mode === 'off' ? { mode } : { ...subagentOptions, mode });
+                        }}
+                      >
+                        {(['off', 'on', 'auto'] as const).map((mode) => (
+                          <option key={mode} value={mode} disabled={!subagentCapability.modes.includes(mode)}>
+                            {modeLabels[mode]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {subagentCapability.available && subagentMode !== 'off' && (
+                      <>
+                        <label className="flex flex-col gap-1">
+                          <span>{tr('子模型', 'Subagent model')}</span>
+                          <select
+                            className="border-border-light bg-surface-primary rounded-md border p-1.5"
+                            value={childModelIndex >= 0 ? String(childModelIndex) : subagentOptions?.model_override ? 'unavailable' : ''}
+                            disabled={activeRunId !== null}
+                            onChange={(e) => {
+                              const selected = e.target.value === '' ? null : availableModels[Number(e.target.value)];
+                              onSelectSubagents({
+                                ...subagentOptions,
+                                mode: subagentMode,
+                                model_override: selected ? { provider_id: selected.provider_id, model: selected.model } : null,
+                              });
+                            }}
+                          >
+                            <option value="">{tr('继承主模型', 'Inherit main model')}</option>
+                            {subagentOptions?.model_override && childModelIndex < 0 && (
+                              <option value="unavailable" disabled>{tr('所选模型已不可用', 'Selected model unavailable')}</option>
+                            )}
+                            {availableModels.map((item, index) => (
+                              <option key={JSON.stringify([item.provider_id, item.model])} value={index}>{item.model} ({item.provider_name})</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span>{tr('思考强度', 'Reasoning effort')}</span>
+                          <select
+                            className="border-border-light bg-surface-primary rounded-md border p-1.5"
+                            value={subagentOptions?.reasoning_effort ?? 'inherit'}
+                            disabled={activeRunId !== null}
+                            onChange={(e) => onSelectSubagents({
+                              ...subagentOptions,
+                              mode: subagentMode,
+                              reasoning_effort: e.target.value === 'default' ? 'default' : 'inherit',
+                            })}
+                          >
+                            {subagentCapability.reasoning_efforts.map((effort) => (
+                              <option key={effort} value={effort}>
+                                {effort === 'inherit' ? tr('继承', 'Inherit') : tr('模型默认', 'Model default')}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <p className="text-text-secondary">
+                          {tr('该服务尚未验证可调强度。选项仅用于下一次运行。', 'Adjustable levels are not verified for this service. Settings apply to the next run.')}
+                        </p>
+                      </>
+                    )}
+                    {onOpenModelSettings && (
+                      <PopoverClose asChild>
+                        <button type="button" className="text-text-secondary underline" onClick={onOpenModelSettings}>
+                          {tr('模型设置', 'Model settings')}
+                        </button>
+                      </PopoverClose>
+                    )}
+                  </PopoverContent>
+                </PopoverPortal>
+              </Popover>
             )}
 
             <span

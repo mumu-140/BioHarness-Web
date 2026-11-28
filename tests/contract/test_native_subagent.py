@@ -1,13 +1,15 @@
 """Native delegate fan-out over the actual Web runtime, public Core CLI and scripted HTTP provider."""
 import json
 import shutil
+import threading
 import time
 
 import pytest
 
 from bioharness_web import subagents
 from bioharness_web.provider import ToolSpec
-from test_runtime import AUTH, DELIVER, ECHO, Harness, PLAN, QUESTION, SUBMIT, finished, operations, tool
+from support.fake_openai import FakeOpenAI
+from test_runtime import AUTH, DELIVER, ECHO, Harness, PLAN, QUESTION, SUBMIT, Script, finished, operations, tool
 
 pytestmark = pytest.mark.skipif(
     not (shutil.which("bioharness-host") and shutil.which("bioharness-governance")),
@@ -78,7 +80,7 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
                  mcp_servers={"echo": ECHO},
                  subagent_tools={"echo/structured": subagents.fingerprint(reviewed),
                                  "echo/big": "0" * 64}) as h:
-        response = h.post(text=QUESTION)
+        response = h.post(text=QUESTION, subagents={"mode": "on"})
         assert response.status_code == 201
         conversation_id = response.json()["conversation"]["id"]
         state = h.wait(conversation_id)
@@ -110,6 +112,7 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
                            q["messages"][0]["content"]]
         returned = json.loads(parent_requests[2]["messages"][-1]["content"])
         assert returned["context_current"] is True and len(returned["results"]) == 3
+        assert "user explicitly requested delegation" in parent_requests[1]["messages"][0]["content"]
         assert any("Tool is not authorized for this delegate." in str(q["messages"]) for q in h.provider.requests)
         page = h.client.get(f"{h.url}/{conversation_id}/invocations", headers=AUTH).json()
         assert any(i["kind"] == "subagent" and i["parent_operation_id"] for i in page["items"])
@@ -118,7 +121,7 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
 def test_parent_cancel_awaits_children_and_does_not_submit(tmp_path):
     script = DelegateScript(cancel=True)
     with Harness(tmp_path, script, subagents_enabled=True) as h:
-        response = h.post(text=QUESTION)
+        response = h.post(text=QUESTION, subagents={"mode": "auto"})
         assert response.status_code == 201
         conversation_id = response.json()["conversation"]["id"]
         deadline = time.monotonic() + 30
@@ -141,3 +144,99 @@ def test_parent_cancel_awaits_children_and_does_not_submit(tmp_path):
         assert h.now(state["conversation"]["request_id"])["phase"] == "WORK"
         ledger = h.client.app.state.runtime.ledger
         assert all(o["state"] != "STARTED" for o in ledger.operations(run_id))
+
+
+@pytest.mark.parametrize("selection", [{}, {"subagents": {"mode": "off"}}])
+def test_off_does_not_offer_or_dispatch_even_when_server_allows_delegation(tmp_path, selection):
+    script = Script(tool("science_plan", {"plan": PLAN}), tool(subagents.NAME, batch("not allowed")),
+                    tool("science_submit", SUBMIT), tool("science_deliver", DELIVER))
+    with Harness(tmp_path, script, subagents_enabled=True) as h:
+        conversation_id = h.post(text=QUESTION, **selection).json()["conversation"]["id"]
+        state = h.wait(conversation_id)
+        events = h.events(conversation_id)
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        assert not operations(events, "delegation") and not operations(events, "subagent")
+        assert next(e["data"]["subagents"] for e in events if e["type"] == "run.started") == {"mode": "off"}
+        for request in h.provider.requests:
+            assert subagents.NAME not in names(request.get("tools", []))
+            assert request.get("max_tokens") is None and request.get("max_completion_tokens") is None
+        tool_result = json.loads(h.provider.requests[2]["messages"][-1]["content"])
+        assert "not available" in tool_result["host_error"]
+
+
+def test_unavailable_mode_refused_before_intake_and_on_resume(tmp_path):
+    script = Script(tool("science_plan", {"plan": PLAN}))
+    with Harness(tmp_path, script) as h:
+        meta = h.client.get("/api/meta", headers=AUTH).json()["runtime"]["subagents"]
+        assert meta["available"] is False and meta["modes"] == ["off"]
+        for mode in ("on", "auto"):
+            refused = h.post(text=QUESTION, subagents={"mode": mode})
+            assert refused.status_code == 422 and refused.json()["detail"]["code"] == "SUBAGENTS_DISABLED"
+        assert h.client.get(h.url, headers=AUTH).json() == []
+        assert not h.provider.requests
+        conversation_id = h.post(text=QUESTION).json()["conversation"]["id"]
+        h.wait(conversation_id)
+        for mode in ("on", "auto"):
+            refused = h.post(f"/{conversation_id}/runs", subagents={"mode": mode})
+            assert refused.status_code == 422 and refused.json()["detail"]["code"] == "SUBAGENTS_DISABLED"
+        assert sum(e["type"] == "run.started" for e in h.events(conversation_id)) == 1
+
+
+def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provider(tmp_path):
+    child_key = "fixture-child-key-not-real"
+    entered, proceed = threading.Event(), threading.Event()
+    script = Script(tool("science_plan", {"plan": PLAN}), tool(subagents.NAME, batch("check")),
+                    tool("science_submit", SUBMIT), tool("science_deliver", DELIVER))
+
+    def parent(messages, tools):
+        if not entered.is_set():
+            entered.set()
+            assert proceed.wait(15), "test must release the first parent call"
+        return script(messages, tools)
+
+    with FakeOpenAI(lambda *_: {"text": report(f"candidate {child_key}")}) as child:
+        with Harness(tmp_path, parent, subagents_enabled=True) as h:
+            providers = [
+                {"id": "env-default", "name": "Parent", "base_url": h.provider.base_url, "models": ["fake-model"]},
+                {"id": "child-fixture", "name": "Child", "base_url": child.base_url,
+                 "models": ["fixture-child-model"], "api_key": child_key},
+            ]
+
+            def update_model_config():
+                return h.client.put("/api/settings/models", headers=AUTH, json={
+                    "providers": providers, "slots": {"chat": {"provider_id": "env-default", "model": "fake-model"}},
+                })
+
+            assert update_model_config().status_code == 200
+            override = {"provider_id": "child-fixture", "model": "fixture-child-model"}
+            bad_model = h.post(text=QUESTION, subagents={
+                "mode": "auto", "model_override": {**override, "model": "not-configured"},
+            })
+            assert bad_model.status_code == 422 and bad_model.json()["detail"]["code"] == "MODEL_NOT_CONFIGURED"
+            unverified = h.post(text=QUESTION, subagents={"mode": "auto", "reasoning_effort": "high"})
+            assert unverified.status_code == 422 and unverified.json()["detail"]["code"] == "SUBAGENT_EFFORT_UNVERIFIED"
+            created = h.post(text=QUESTION, subagents={
+                "mode": "auto", "model_override": override, "reasoning_effort": "default",
+            })
+            assert created.status_code == 201
+            conversation_id = created.json()["conversation"]["id"]
+            try:
+                assert entered.wait(7)
+                providers[1]["enabled"] = False
+                assert update_model_config().status_code == 200
+            finally:
+                proceed.set()
+
+            state = h.wait(conversation_id)
+            assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+            assert [request["model"] for request in child.requests] == ["fixture-child-model"]
+            assert child.authorization == [f"Bearer {child_key}"]
+            assert "reasoning_effort" not in child.requests[0]
+            assert "Delegation is optional" in h.provider.requests[1]["messages"][0]["content"]
+            assert all(request["model"] == "fake-model" for request in h.provider.requests)
+            assert child_key not in json.dumps(h.provider.requests)
+            events = h.events(conversation_id)
+            assert child_key not in json.dumps(events)
+            start = next(e["data"]["subagents"] for e in events if e["type"] == "run.started")
+            assert start["provider_id"] == "child-fixture" and start["model"] == "fixture-child-model"
+            assert start["reasoning_effort"] == {"requested": "default", "effective": None, "provider_reported": None}

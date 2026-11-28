@@ -94,6 +94,7 @@ export interface BioHarnessMeta {
     module_tool_servers: string[];
     available_models?: AvailableModelOption[];
     strategies?: RunStrategyOption[];
+    subagents?: SubagentCapability;
   };
 }
 
@@ -534,6 +535,20 @@ export interface FetchModelsResult {
   error: string | null;
 }
 
+export interface SubagentOptions {
+  mode: 'off' | 'on' | 'auto';
+  model_override?: ModelOverride | null;
+  reasoning_effort?: 'inherit' | 'default';
+}
+
+export interface SubagentCapability {
+  available: boolean;
+  unavailable_reason: string | null;
+  default_mode: 'off';
+  modes: SubagentOptions['mode'][];
+  reasoning_efforts: NonNullable<SubagentOptions['reasoning_effort']>[];
+}
+
 export interface NewScopeSelection {
   id: string;
   create?: boolean;
@@ -673,6 +688,7 @@ export async function createConversation(
     model_override?: ModelOverride;
     strategy?: RunStrategyOption['id'];
     attachments?: AttachmentRef[];
+    subagents?: SubagentOptions;
   },
 ): Promise<{ conversation: WorkspaceConversation; run_id: string | null }> {
   const res = await hostFetch(conversationsPath(workspace), {
@@ -715,6 +731,7 @@ export async function startRun(
     model_override?: ModelOverride;
     strategy?: RunStrategyOption['id'];
     attachments?: AttachmentRef[];
+    subagents?: SubagentOptions;
   },
 ): Promise<{ run_id: string }> {
   const body: Record<string, unknown> = {};
@@ -729,6 +746,9 @@ export async function startRun(
   }
   if (opts?.attachments && opts.attachments.length > 0) {
     body.attachments = opts.attachments;
+  }
+  if (opts?.subagents) {
+    body.subagents = opts.subagents;
   }
   const res = await hostFetch(
     conversationsPath(workspace, `/${encodeURIComponent(conversationId)}/runs`),

@@ -1,6 +1,6 @@
 # R4.1 — Native Subagent 产品接入与可视化
 
-**状态：S0 基线已集成并完成后端验证；产品接入与验收待完成，2026-11-28。** 本文是 [唯一产品路线 §17.6](2026-11-25-research-workspace-v2.md) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。R3 收尾后直接接入，不再另起架构、计划或前端。本文不代表已完成 R4.1，也不授权切换生产部署。
+**状态：S0 基线已集成；S1 三态／子模型的隔离接入已实现，显式思考强度与完整产品验收待完成，2026-11-28。** 本文是 [唯一产品路线 §17.6](2026-11-25-research-workspace-v2.md) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。R3 收尾后直接接入，不再另起架构、计划或前端。本文不代表已完成 R4.1，也不授权切换生产部署。
 
 ## 1. 当前基线与直接接入条件
 
@@ -118,7 +118,7 @@
 - 沿用首版有界默认：depth=1、4 个并发、每 Run 8 个接受任务、子模型 4 轮/120 秒、共享估计 token 与请求预算（保留父 Agent 综合预算）。高级设置仅在现有服务授权范围内降低/调整受限值，先支持实际需要的少量配置。预算用 reserve–commit–release；输出上限兼容模型推理所需，不盲目沿用固定 cap，先核验真实请求和限制；未知实际费用不得称为硬计费上限。Off 路径保持旧行为不受子预算/输出 cap 影响。
 - 配置管理归现有 Settings → Models/Capabilities，日常使用归 Composer；用户可保留会话/工作区范围的 UI 偏好，服务端记录每个 Run 实际快照。不要新增科学状态库或把 API key 暴露到浏览器。
 
-### 3.3 最小接口接入（拟议字段，不是当前 API）
+### 3.3 最小接口接入
 
 复用 `NewConversation` / `NewRun`，现有创建会话、发送消息与继续/Resume 路径统一接受可选 `subagents` 配置，严格校验且向后兼容：
 
@@ -175,6 +175,10 @@ model_override 为 null 表示继承父 Run；指定时复用已有 ModelOverrid
   - 合并后在授权 Linux 的独立源码导出中，CPython 3.12.14、Pydantic AI 2.75.0、公共 Core/Governance CLI、脚本化 HTTP Provider：`pytest -q -ra` **280 passed in 265.58s**，无失败或跳过。另用 R3 源生成含运行中普通 Operation 与模块操作的 SQLite 夹具，验证 R4 打开后保留旧记录和新父子关系，重启恢复两者为 UNKNOWN。
   - 接入点：沿用 `NewConversation`/`NewRun`、`ModelConfigStore.available_models/resolve_model_override`、`Runtime.start_run`、`invocation_page` 和已有执行页订阅。现有服务开关默认关闭；基线没有请求级三态、子模型或 effort，不能对外启用为已验收的产品。已安装 Pydantic AI 2.75.0（上游 `ffbcf3e`）的 OpenAI Chat Direct 提供 `openai_reasoning_effort`，但 SDK 支持不证明兼容端点可调；在 S1 的实际请求验证前不对任何端点声明显式 effort 有效。基线没有可信 step_link，先留 Request 层。产品浏览器与 live/Eval 验收仍归 S1/S4/S5。
 - [ ] **S1 三态与子模型配置闭环：** 复用既有同步 `delegate_subagents` 和 ModelClient。扩展服务端能力/配置、API、快照及双层 off/allowlist 检查；绑定同模型/授权独立模型、effort 及预算；Composer 实现三态与高级配置、Settings 复用 Provider 配置；创建/发送/恢复路径一致。验证 OFF 不暴露/不调用，ON 明确委派意图，AUTO 自主选择。保持不依赖第三方 CLI。
+  - **已实现的最小闭环：** 现有创建、发送与续接接口接收同一 `subagents` 配置；默认 OFF，服务禁用时明确拒绝 ON/AUTO。Composer 以当前上下文隔离下次运行选项，执行中只显示该 Run 的实际记录，旧客户端不改变单 Agent 请求及其输出上限。子模型复用已授权模型选择；在 Run 接受时固定模型、凭据对应的端点和选项，历史事件不跟现行配置改写。既有委派、工具白名单、账本、事件和 Core 五接口保持不变。
+  - **刻意未宣称支持：** 当前接口只接收 `inherit`/`default`，不向端点发送未核验的 effort 参数；显式值返回 `SUBAGENT_EFFORT_UNVERIFIED`。两套本地 HTTP Provider 证明了子模型请求、鉴权隔离、配置变更不改写在途 Run，以及未核验参数未发送给 Provider；不代表商业端点已支持可调强度。显式值及推理输出上限仍需按模型/公开契约与授权请求验证；预算和超时继续使用原有服务配置。
+  - **复用证据（§2.1）：** LibreChat `d4e85d2`（MIT 根许可，保留包元数据声明）`packages/chat/src/components/composer/bar/Chip.tsx::ComposerChip` 与 `packages/client/src/components/Popover.tsx` 的 Radix 组件直接用于 `BioHarnessComposer.tsx`；宿主沿用已有授权模型选择数据，适配 `BioHarnessChatRoute.tsx` / `bioharness.ts`，没有引入 donor backend。Pydantic AI `ffbcf3e`（MIT）`pydantic_ai_slim/pydantic_ai/direct.py::model_request_stream` 仍由 `provider.py` 直接调用；只将现有设置和客户端作为一对固定，未增加 SDK、依赖或私有推理记录。对应验证：`test_native_subagent.py`、`r4_subagents.spec.tsx` 及隔离 Chromium。
+  - **隔离技术验证：** Python 全量 `284 passed in 284.12s`（含定向合同 13/13）；Node 24.22.3、npm 11.13.0 锁文件安装后 TypeScript/Vite 通过，宿主 Jest 9 套件 39/39。原 R3 Chromium 17/17、22/22、14/14、20/20 和独立审查 13/13；新增 Chromium 验证 390px 键盘／弹层操作、创建发送 ON 与指定子模型／默认思考强度、续接发送 AUTO。全部使用隔离 Web、公共 CLI 和脚本化服务；不是商业模型或科学质量验收。R3 外部缺口继续单独见 [R3 §5](2026-11-28-r3-product-integration.md#5-外部模块能力缺口清单与验收条件)。
 - [ ] **S2 并发、预算与恢复加固（已有首版）：** 沿用同一事件循环原子 reserve/settle、WAL/父子 Operation、取消级联；核查跨 Provider usage、未知/超时、部分失败、总请求/子轮次上限、parent 合成预留、运行中的模型配置变更无影响。检查所有已启动本地任务终态、外部取消未知、重启不重放。完成结果保留，人工确认后才针对缺失任务重试；不得把 hash 相同视为可自动复用的科学结果。无性能证据不加队列或数据库。
 - [ ] **S3 科研上下文、证据与持久化结果：** Host 从已核实 Core 公共上下文绑定 request，只有实际 owner-confirmed 版本才加 step_link；事实（带来源与核查状态）、工作假设、未知分开；工具白名单按 server/tool/审核过的契约匹配，实际 dispatch 再拒绝 Core/递归/越权写入。当前结构化报告与 hash 在 Ledger；完善有界、脱敏、Host 管理的产物 manifest/哈希/引用和受权按需读取（优先复用既有结果/证据访问边界）。注明截断、来源真实性未验、失败和局限，记录 task/input/model/tool identity；不保存私有思维链。父 Agent 汇总、复核，再以原 `science_submit` 提交。
 - [ ] **S4 Web 产品呈现：** 实现真实批次卡、Workflow 双轨画布/Request-level fallback、Executions 父子过滤/详情、隔离子失败与 SSE/重连；按第 4 节验收归属、版本、实际状态与小屏交互，保持现有 LibreChat 与 React Flow/Dagre。未执行不展示、无凭据泄露、历史快照不被当前设置改写。无需子 Agent 管理器新页面。

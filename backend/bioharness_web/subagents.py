@@ -4,11 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .provider import ToolSpec
+
+Mode = Literal["off", "on", "auto"]
+Effort = Literal["inherit", "default"]
 
 NAME = "delegate_subagents"
 MAX_CONCURRENT = 4

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import capabilities, domain_modules, evidence, inputs
+from . import capabilities, domain_modules, evidence, inputs, subagents
 from .cli import ToolError
 from .model_config import ModelConfigStore
 from .runtime import Runtime, RuntimeRefusal, run_strategies
@@ -61,6 +61,13 @@ class ModelOverride(BaseModel):
     model: str = Field(min_length=1, max_length=200)
 
 
+class RunSubagents(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    mode: subagents.Mode = "off"
+    model_override: ModelOverride | None = None
+    reasoning_effort: str = Field("inherit", min_length=1, max_length=20)
+
+
 class AttachmentRefBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str = Field(min_length=1, max_length=1000)
@@ -77,6 +84,7 @@ class NewConversation(BaseModel):
     model_override: ModelOverride | None = None
     strategy: Literal["standard", "concise", "thorough"] | None = None
     attachments: list[AttachmentRefBody] | None = None
+    subagents: RunSubagents | None = None
 
 
 class NewRun(BaseModel):
@@ -85,6 +93,7 @@ class NewRun(BaseModel):
     model_override: ModelOverride | None = None
     strategy: Literal["standard", "concise", "thorough"] | None = None
     attachments: list[AttachmentRefBody] | None = None
+    subagents: RunSubagents | None = None
 
 
 class Attach(BaseModel):
@@ -206,6 +215,34 @@ def create_runtime_router(
             raise HTTPException(404, {"origin": "web", "code": "WORKSPACE_UNKNOWN",
                                       "message": "unknown workspace"})
 
+    def resolve_subagents(options: RunSubagents | None) -> dict[str, Any]:
+        if options is None:
+            return {}
+        try:
+            runtime.check_subagent_mode(options.mode)
+        except RuntimeRefusal as error:
+            raise _refusal(error) from None
+        if options.mode == "off":
+            if options.model_override is not None or options.reasoning_effort != "inherit":
+                raise HTTPException(422, {"origin": "web", "code": "SUBAGENT_OPTIONS_WHILE_OFF",
+                                          "message": "Select on or auto before setting a subagent model or effort."})
+            return {}
+        effort = options.reasoning_effort
+        if effort not in ("inherit", "default"):
+            # The compatible endpoint, not an SDK profile or a name, must verify
+            # an explicit effort before the service can offer or accept it.
+            raise HTTPException(422, {"origin": "web", "code": "SUBAGENT_EFFORT_UNVERIFIED",
+                                      "message": "Explicit effort is not verified for this service; use inherit or default."})
+        resolved: dict[str, Any] = {"subagent_mode": options.mode, "subagent_effort": effort}
+        if options.model_override is not None:
+            if model_store is None:
+                raise HTTPException(422, {"origin": "web", "code": "MODEL_OVERRIDE_UNAVAILABLE",
+                                          "message": "This runtime does not support per-run model selection."})
+            override = options.model_override
+            resolved["subagent_model_override"] = model_store.resolve_model_override(override.provider_id, override.model)
+            resolved["subagent_provider_id"] = override.provider_id.strip()
+        return resolved
+
     @router.get("")
     def list_conversations(workspace_id: str):
         workspace_exists(workspace_id)
@@ -220,6 +257,7 @@ def create_runtime_router(
         if not body.request_id and not (body.text or "").strip():
             raise HTTPException(422, {"origin": "web", "code": "QUESTION_REQUIRED",
                                       "message": "give the question, or the request to continue"})
+        delegate_options = resolve_subagents(body.subagents)
         resolved_override = None
         override_pid = None
         if body.model_override is not None:
@@ -259,6 +297,7 @@ def create_runtime_router(
                     provider_id=override_pid,
                     strategy=body.strategy,
                     attachments=validated_attachments,
+                    **delegate_options,
                 )
         except RuntimeRefusal as error:
             runtime.ledger.discard_unused(conversation["id"])  # nothing was started for it
@@ -316,6 +355,7 @@ def create_runtime_router(
     @router.post("/{conversation_id}/runs", status_code=202)
     async def new_run(workspace_id: str, conversation_id: str, body: NewRun):
         workspace_exists(workspace_id)
+        delegate_options = resolve_subagents(body.subagents)
         resolved_override = None
         override_pid = None
         if body.model_override is not None:
@@ -350,6 +390,7 @@ def create_runtime_router(
                     provider_id=override_pid,
                     strategy=body.strategy,
                     attachments=validated_attachments,
+                    **delegate_options,
                 )
             }
         except RuntimeRefusal as error:
@@ -423,6 +464,13 @@ def create_router(
                     {
                         "available_models": model_store.available_models() if model_store is not None else [],
                         "strategies": run_strategies(settings),
+                        "subagents": {
+                            "available": settings.subagents_enabled,
+                            "unavailable_reason": None if settings.subagents_enabled else "SERVICE_DISABLED",
+                            "default_mode": "off",
+                            "modes": ["off", "on", "auto"] if settings.subagents_enabled else ["off"],
+                            "reasoning_efforts": ["inherit", "default"] if settings.subagents_enabled else [],
+                        },
                     }
                     if settings.runtime_enabled
                     else {}

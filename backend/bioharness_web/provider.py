@@ -93,27 +93,32 @@ def _messages(history: Sequence[dict[str, Any]], instructions: str) -> list[Mode
 
 class ModelClient:
     def __init__(self, settings: ModelSettings, *, _model: OpenAIChatModel | None = None):
-        self.settings = settings
-        self._model = _model if _model is not None else OpenAIChatModel(
+        self._binding = (settings, _model if _model is not None else self._build_model(settings))
+
+    @staticmethod
+    def _build_model(settings: ModelSettings) -> OpenAIChatModel:
+        return OpenAIChatModel(
             settings.name,
             provider=OpenAIProvider(base_url=settings.base_url, api_key=settings.api_key),
         )
+
+    @property
+    def settings(self) -> ModelSettings:
+        return self._binding[0]
 
     def snapshot(self) -> ModelClient:
         """Return an isolated client pinned to the current settings and provider for one run."""
-        return ModelClient(self.settings, _model=self._model)
+        settings, model = self._binding
+        return ModelClient(settings, _model=model)
 
     def with_output_limit(self, limit: int) -> ModelClient:
-        cap = min(limit, self.settings.max_tokens) if self.settings.max_tokens is not None else limit
-        return ModelClient(replace(self.settings, max_tokens=cap), _model=self._model)
+        settings, model = self._binding
+        cap = min(limit, settings.max_tokens) if settings.max_tokens is not None else limit
+        return ModelClient(replace(settings, max_tokens=cap), _model=model)
 
     def reconfigure(self, settings: ModelSettings) -> None:
-        """Hot-swap the active OpenAI-compatible chat model for subsequent runs."""
-        self.settings = settings
-        self._model = OpenAIChatModel(
-            settings.name,
-            provider=OpenAIProvider(base_url=settings.base_url, api_key=settings.api_key),
-        )
+        """Hot-swap the settings and provider together for subsequent snapshots."""
+        self._binding = (settings, self._build_model(settings))
 
     async def turn(
         self,
@@ -128,7 +133,7 @@ class ModelClient:
                            parameters_json_schema=tool.schema)
             for tool in tools
         ])
-        settings, model = self.settings, self._model
+        settings, model = self._binding
         started = time.monotonic()
         req_settings: dict[str, Any] = {"timeout": settings.request_timeout_seconds}
         if settings.temperature is not None:

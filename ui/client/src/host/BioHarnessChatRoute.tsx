@@ -24,6 +24,7 @@ import type {
   NewScopeSelection,
   NowData,
   RunStrategyOption,
+  SubagentOptions,
   Snapshot,
   TreeData,
   WorkspaceInputFile,
@@ -80,6 +81,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     clearPendingAttachments,
     openConversation,
     openNewResearch,
+    openModelSettings,
     getDraft,
     setDraft,
     clearDraft,
@@ -162,6 +164,11 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   const contextKey = `${service ?? 'svc'}::${workspace ?? 'ws'}::${activeConversationId ?? 'new'}::${selectedRequestId ?? 'none'}::${workspaceScopeId ?? 'none'}`;
   const scopeIntent = activeConversationId || selectedRequestId ? null :
     [scopeMode, selectedScopeId, newScopeId.trim(), parentScopeId];
+  const [subagentSelection, setSubagentSelection] = useState<{
+    contextKey: string;
+    options: SubagentOptions;
+  }>();
+  const subagentOptions = subagentSelection?.contextKey === contextKey ? subagentSelection.options : undefined;
   const contextKeyRef = useOperationContextRef(JSON.stringify([contextKey, scopeIntent]));
   const continuationKey =
     activeConversationId ??
@@ -300,6 +307,15 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   }, [runStatus.activeRunId, optimisticCancelRunId]);
 
   const activeRunId = runStatus.activeRunId;
+  const recordedSubagents = activeRunId
+    ? log.events.find((event) => event.type === 'run.started' && event.run_id === activeRunId)?.data.subagents
+    : null;
+  const recordedMode = recordedSubagents && typeof recordedSubagents === 'object' && 'mode' in recordedSubagents
+    ? recordedSubagents.mode
+    : undefined;
+  const activeSubagentMode = recordedMode === 'off' || recordedMode === 'on' || recordedMode === 'auto'
+    ? recordedMode
+    : undefined;
   const cancelRequested =
     runStatus.cancelRequested ||
     (activeRunId !== null && optimisticCancelRunId === activeRunId);
@@ -456,6 +472,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
         ...(selectedModelOverride ? { model_override: selectedModelOverride } : {}),
         ...(effectiveStrategy !== 'standard' ? { strategy: effectiveStrategy } : {}),
         ...(attachmentRefs ? { attachments: attachmentRefs } : {}),
+        ...(subagentOptions ? { subagents: subagentOptions } : {}),
       };
       const res = await runAction(() =>
         startRun(workspace, activeConversationId, null, runOpts),
@@ -479,6 +496,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       activeRunId,
       selectedModelOverride,
       selectedStrategy,
+      subagentOptions,
       attachedInputs,
       runAction,
       queryClient,
@@ -559,6 +577,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
         ...(selectedModelOverride ? { model_override: selectedModelOverride } : {}),
         ...(selectedStrategy !== 'standard' ? { strategy: selectedStrategy } : {}),
         ...(attachmentRefs ? { attachments: attachmentRefs } : {}),
+        ...(subagentOptions ? { subagents: subagentOptions } : {}),
       };
       if (!activeConversationId) {
         let scope: NewScopeSelection | undefined;
@@ -613,6 +632,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       attachedInputs,
       selectedModelOverride,
       selectedStrategy,
+      subagentOptions,
       activeConversationId,
       scopeMode,
       selectedScopeId,
@@ -842,6 +862,11 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
                         userEditedRunOptsRef.current = true;
                         setSelectedStrategy(next);
                       }}
+                      subagentCapability={meta?.runtime?.subagents}
+                      subagentOptions={subagentOptions}
+                      activeSubagentMode={activeSubagentMode}
+                      onSelectSubagents={(options) => setSubagentSelection({ contextKey, options })}
+                      onOpenModelSettings={openModelSettings}
                       inputsState={inputsQuery.data ?? null}
                       inputsLoading={inputsQuery.isLoading}
                       attachedInputs={attachedInputs}
