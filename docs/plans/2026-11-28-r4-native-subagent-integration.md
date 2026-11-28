@@ -1,6 +1,6 @@
 # R4.1 — Native Subagent 产品接入与可视化
 
-**状态：S0 基线已集成；S1 三态／子模型和经审核的 low/high 已隔离接入，主要技术回归通过；完整验收仍开放，2026-11-29。** 本文是 [唯一产品路线 §17.6](2026-11-25-research-workspace-v2.md) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。R3 收尾后直接接入，不再另起架构、计划或前端。本文不代表已完成 R4.1，也不授权切换生产部署。
+**状态：S0 基线已集成；S1 三态／子模型与经审核的 low/high 通过源码工程全量验收，可合并主线；真实 Provider 验收受网关阻塞，S1 不关闭，2026-11-29。** 本文是 [唯一产品路线 §17.6](2026-11-25-research-workspace-v2.md) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。R3 收尾后直接接入，不再另起架构、计划或前端。源码合并不等于产品验收、功能启用或生产部署。
 
 ## 1. 当前基线与直接接入条件
 
@@ -176,7 +176,7 @@ model_override 为 null 表示继承父 Run；指定时复用已有 ModelOverrid
   - 接入点：沿用 `NewConversation`/`NewRun`、`ModelConfigStore.available_models/resolve_model_override`、`Runtime.start_run`、`invocation_page` 和已有执行页订阅。现有服务开关默认关闭；基线没有请求级三态、子模型或 effort，不能对外启用为已验收的产品。已安装 Pydantic AI 2.75.0（上游 `ffbcf3e`）的 OpenAI Chat Direct 提供 `openai_reasoning_effort`，但 SDK 支持不证明兼容端点可调；在 S1 的实际请求验证前不对任何端点声明显式 effort 有效。基线没有可信 step_link，先留 Request 层。产品浏览器与 live/Eval 验收仍归 S1/S4/S5。
 - [ ] **S1 三态与子模型配置闭环：** 复用既有同步 `delegate_subagents` 和 ModelClient。扩展服务端能力/配置、API、快照及双层 off/allowlist 检查；绑定同模型/授权独立模型及已验证的 effort，沿用已有服务级预算；Composer 实现三态与子模型/强度选择，Settings 复用 Provider 配置；创建/发送/恢复路径一致。验证 OFF 不暴露/不调用，ON 明确委派意图，AUTO 自主选择。保持不依赖第三方 CLI。高级预算、并发、超时的受限调整统一归 S2，不在 S1 重复实现。
   - **已实现的最小闭环：** 现有创建、发送与续接接口接收同一 `subagents` 配置；默认 OFF，服务禁用时明确拒绝 ON/AUTO。Composer 以当前上下文隔离下次运行选项，执行中只显示该 Run 的实际记录，旧客户端不改变单 Agent 请求及其输出上限。子模型复用已授权模型选择；在 Run 接受时固定模型、凭据对应的端点和选项，历史事件不跟现行配置改写。既有委派、工具白名单、账本、事件和 Core 五接口保持不变。
-  - **刻意未宣称支持：** 当前接口只接收 `inherit`/`default`，不向端点发送未核验的 effort 参数；显式值返回 `SUBAGENT_EFFORT_UNVERIFIED`。两套本地 HTTP Provider 证明了子模型请求、鉴权隔离、配置变更不改写在途 Run，以及未核验参数未发送给 Provider；不代表商业端点已支持可调强度。显式值及推理输出上限仍需按模型/公开契约与授权请求验证；预算和超时继续使用原有服务配置。
+  - **强度能力边界（§8 更新）：** 首版仅接收 `inherit`/`default`；现在显式 low/high 仅限经审核的具体 endpoint/model，默认仍不开放。未经审核的强度返回 `SUBAGENT_EFFORT_UNVERIFIED`。本地 HTTP 合同证明参数传递、鉴权与配置快照隔离；真实网关验收尚未完成，不能宣称上游实际推理强度已生效。预算和超时继续使用原有服务配置。
   - **复用证据（§2.1）：** LibreChat `d4e85d2`（MIT 根许可，保留包元数据声明）`packages/chat/src/components/composer/bar/Chip.tsx::ComposerChip` 与 `packages/client/src/components/Popover.tsx` 的 Radix 组件直接用于 `BioHarnessComposer.tsx`；宿主沿用已有授权模型选择数据，适配 `BioHarnessChatRoute.tsx` / `bioharness.ts`，没有引入 donor backend。Pydantic AI `ffbcf3e`（MIT）`pydantic_ai_slim/pydantic_ai/direct.py::model_request_stream` 仍由 `provider.py` 直接调用；只将现有设置和客户端作为一对固定，未增加 SDK、依赖或私有推理记录。对应验证：`test_native_subagent.py`、`r4_subagents.spec.tsx` 及隔离 Chromium。
   - **隔离技术验证：** Python 全量 `284 passed in 284.12s`（含定向合同 13/13）；Node 24.22.3、npm 11.13.0 锁文件安装后 TypeScript/Vite 通过，宿主 Jest 9 套件 39/39。原 R3 Chromium 17/17、22/22、14/14、20/20 和独立审查 13/13；新增 Chromium 验证 390px 键盘／弹层操作、创建发送 ON 与指定子模型／默认思考强度、续接发送 AUTO。全部使用隔离 Web、公共 CLI 和脚本化服务；不是商业模型或科学质量验收。R3 外部缺口继续单独见 [R3 §5](2026-11-28-r3-product-integration.md#5-外部模块能力缺口清单与验收条件)。
 - [ ] **S2 并发、预算与恢复加固（已有首版）：** 沿用同一事件循环原子 reserve/settle、WAL/父子 Operation、取消级联；核查跨 Provider usage、未知/超时、部分失败、总请求/子轮次上限、parent 合成预留、运行中的模型配置变更无影响。检查所有已启动本地任务终态、外部取消未知、重启不重放。完成结果保留，人工确认后才针对缺失任务重试；不得把 hash 相同视为可自动复用的科学结果。无性能证据不加队列或数据库。
@@ -221,3 +221,9 @@ model_override 为 null 表示继承父 Run；指定时复用已有 ModelOverrid
 - 实现：默认空的 `BIOHARNESS_WEB_SUBAGENT_EFFORTS` 为审核过的 endpoint|model 到允许强度的映射；本次只实现实测 low/high。API 解析授权模型后验证，Runtime 在固定子模型快照时复核；继承/默认保持兼容。仅使用现有 Pydantic AI `openai_reasoning_effort`；Composer 根据实际选中模型展示能力，失效的旧选择明确要求重选，草稿沿用原存储。Ledger 区分 requested、configured、effective 与 provider_reported；未确认的 effective 保留 null。未验证等级、端点或模型 fail closed，不把网关支持声明当成上游实际生效证明。
 - 工具合同：指纹新增 destructiveHint 的显式布尔声明，矛盾声明拒绝；调用会话重新列出并比较已审核的 ToolSpec，变化或缺失则拒绝且不调用。既有指纹必须重新审核；不宣称 MCP 注解或重新列举足以保证工具实现没有副作用。
 - 本轮定向测试：只读契约及真实 Core CLI 合同 5/5；完整 Subagent 后端/原生 Runtime 合同 18/18，含 default/low/high 的脚本化 HTTP wire 检查、父子配置隔离及未验证等级拒绝。扩展 Chromium fixture 覆盖 low/high 草稿、创建/继续及同工作区的合成 Request/Scope 路由隔离。本轮新增影响范围回归 49/49（API、Provider、模型配置、R3 输入与运行）；两组后端共 67/67，初始 5 项重复测试不另计。独立 Chromium 6/6、宿主 Jest 9 套件 40/40（含 R4 的 4 项）、Vite 与完整 TypeScript 类型检查均通过；浏览器 Request/Scope 用例是路由身份隔离测试，不代表真实科研 Request 验收。S1 继续开放：真实端点的 SDK 与网关证据已具备，但最终 Web live 路径及上游实际生效值、最终完整回归仍不得宣称已验收。S2 保留原边界与后续独立验收。
+
+**最终工程验收与合并裁定（2026-11-29）：** 候选源码 `93d956b8f5cc9d9886d7abbed5994619a9d7edbc`，Linux 隔离副本逐文件核验 backend/tests/ui 与提交一致。CPython 3.12.14、Pydantic AI 2.75.0、MCP 2.3.0、公开 Core/Governance CLI：Python 全量 **292 passed in 321.54s**，0 failed / 0 skipped；R3.2/3.3/3.4/3.5/Audit Chromium 分别 17/17、22/22、14/14、20/20、13/13，R4.1 6/6，合计 92/92。首次部分 Chromium 启动因测试镜像模块路径不匹配失败，显式使用镜像中既有 Playwright 路径重跑后通过。沿用同一源码的 Vite/TypeScript 通过、宿主 Jest 9/9 suites、40/40。CodeBuddy 可用性探测超时，未计独立模型复核为通过。
+
+**Live 门禁仍未满足：** 合成工作区、脚本化父 Agent、真实 Web API/Runtime/Adapter 子模型调用，已捕获 4/4 正确的 low/high wire 参数，均未收到成功的子报告。自动分组路由 low/high 各在 40 秒测试限额超时，网关记录 499/agent_canceled；另一个声明支持该参数的具体 Flash 路由 low/high 均返回 403/new_api_error。技术运行保留子失败和父级观察；脚本化父级交付不是科学质量证明。此前小请求的 SDK 与网关证据依然有效，但不替代成功的完整 Web live 子任务。停止本次 live 探测，不猜测上游实际 effort，不修改网关权限、模型或生产配置。原始脱敏记录、源 SHA、JUnit 与浏览器回归证据均在私有验收目录。
+
+**工程主线整理：** 用户授权合并整理；完整确定性工程回归通过后允许快进整合源码（保留原开发历史），不发布、不部署、不开放未经验证的路由。服务级委派开关默认 OFF，显式强度审核映射默认空。S1 清单保持未勾选，唯一剩余 live 验收要求为稳定的授权路由上完成有界 Web 子任务并记录实际模型、参数、使用量及可知/未知的 Provider 报告；不重复实现已验收的配置/授权/Composer，也不把供应商故障改造成 Core 科研门禁。S2–S5 按原路线保留。
