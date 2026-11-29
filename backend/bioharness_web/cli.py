@@ -24,7 +24,8 @@ _REAP_SECONDS = 5.0
 
 def _child_env(extra: Sequence[str] = ()) -> dict[str, str]:
     return {name: value for name, value in os.environ.items()
-            if name in _CHILD_ENV or name in extra or name.startswith("LC_")}
+            if name != "BIOHARNESS_ADVISOR_BINDINGS"
+            and (name in _CHILD_ENV or name in extra or name.startswith("LC_"))}
 
 
 class ToolError(Exception):
@@ -89,10 +90,12 @@ class CliRunner:
         max_output_bytes: int = 16 * 1024 * 1024,
         concurrency: int = 4,
         env_passthrough: Sequence[str] = (),
+        core_cli: str | None = None,
     ):
         self.timeout_seconds = timeout_seconds
         self.max_output_bytes = max_output_bytes
         self.env_passthrough = tuple(env_passthrough)
+        self.core_cli = core_cli
         self._slots = asyncio.Semaphore(concurrency)
 
     async def run_json(self, argv: Sequence[str], stdin: dict | None = None, *,
@@ -138,6 +141,13 @@ class CliRunner:
                    timeout: float | None) -> tuple[bytes, bytes, int | None]:
         payload = b"" if stdin is None else json.dumps(stdin, ensure_ascii=False).encode()
         tool = os.path.basename(argv[0])
+        env = _child_env(self.env_passthrough)
+        # Use the existing P1/P4 external deployment reference, only for
+        # Core's trusted public executable. Its bridge validates the file.
+        if self.core_cli is not None and argv[0] == self.core_cli:
+            reference = os.environ.get("BIOHARNESS_ADVISOR_BINDINGS")
+            if reference:
+                env["BIOHARNESS_ADVISOR_BINDINGS"] = reference
         async with self._slots:
             try:
                 process = await asyncio.create_subprocess_exec(
@@ -145,7 +155,7 @@ class CliRunner:
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
-                    env=_child_env(self.env_passthrough),
+                    env=env,
                 )
             except (OSError, ValueError):
                 raise ToolError("TOOL_UNAVAILABLE", f"{tool} could not be started") from None

@@ -1895,11 +1895,11 @@ export interface DomainModuleEntry {
   version: string | null;
   source_sha: string | null;
   declared: boolean;
-  installed: boolean;
+  installed: boolean | null;
   callable: boolean;
   inspectable: boolean;
-  actually_used: boolean;
-  use_count: number;
+  actually_used: boolean | null;
+  use_count: number | null;
   status: string;
   note: string;
   providers?: Record<

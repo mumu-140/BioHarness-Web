@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .cli import CliRunner, ToolError
+from . import mcp_tools
 from .settings import Settings, Workspace
 
 CORE, GOVERNANCE = "core", "project-governance"
@@ -258,6 +259,10 @@ class Sources:
             argv = [self.settings.core_cli, "call", f"--workspace={workspace.path}",
                     "science_now", "-"]
             return await self.runner.run_json(argv, dict(selector))
+        endpoint = self.settings.module_hubs.get(workspace.id)
+        if endpoint is not None:
+            return await mcp_tools.read_json_object(endpoint, "governance_" + view, selector,
+                timeout=self.settings.tool_timeout_seconds, max_bytes=self.runner.max_output_bytes)
         argv = [self.settings.governance_cli, f"--workspace={workspace.path}", view]
         for name, value in selector.items():
             flag = "--" + name.replace("_", "-")

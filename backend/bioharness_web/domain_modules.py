@@ -22,10 +22,10 @@ import tempfile
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
-from . import evidence, inputs
-from .cli import CliRunner, ToolError
+from . import evidence, inputs, module_bindings
+from .cli import CliRunner, ToolError, _child_env
 from .ledger import Ledger
 from .settings import Settings, Workspace
 from .sources import path_redactor
@@ -79,14 +79,16 @@ def _resolve_cli_path(cmd: str) -> Path | None:
     return Path(found) if found else None
 
 
-def probe_cli_callable(cmd: str, probe_args: tuple[str, ...] = ("--help",)) -> dict[str, Any]:
-    """Actively verify that a CLI is both installed and executable/responsive (bounded 5s)."""
-    resolved = _resolve_cli_path(cmd)
+def probe_cli_callable(cmd: str | Sequence[str], probe_args: tuple[str, ...] = ("--help",)) -> dict[str, Any]:
+    """Actively verify the explicit CLI prefix, including a bound script."""
+    prefix = [cmd] if isinstance(cmd, str) else list(cmd)
+    resolved = _resolve_cli_path(prefix[0]) if prefix else None
     if resolved is None:
         return {"installed": False, "callable": False, "version_output": None, "error": "CLI_NOT_FOUND"}
     try:
         proc = subprocess.run(
-            [str(resolved), *probe_args],
+            [str(resolved), *prefix[1:], *probe_args],
+            env=_child_env() if not isinstance(cmd, str) else None,
             capture_output=True,
             text=True,
             timeout=5.0,
@@ -270,6 +272,8 @@ def build_domain_modules_snapshot(
     settings: Settings,
     workspace: Workspace,
     ledger: Ledger | None,
+    manager_view: module_bindings.ManagerView | None = None,
+    cli_plan: module_bindings.CliPlan | None = None,
 ) -> dict[str, Any]:
     """Build dynamic, verified discovery & availability snapshot for professional scientific modules."""
     observed = ledger.observed_module_usage(workspace.id) if ledger is not None else {
@@ -278,6 +282,8 @@ def build_domain_modules_snapshot(
     recent_invocations = ledger.module_invocations(workspace.id, limit=20) if ledger is not None else []
 
     def _usage_count(mod_id: str) -> int:
+        if workspace.id in settings.module_hubs:
+            return 0  # exact Hub usage is shown in the Manager binding view
         direct = int(observed["servers"].get(mod_id, 0))
         by_tool = sum(
             int(cnt) for name, cnt in observed["tools"].items()
@@ -285,22 +291,60 @@ def build_domain_modules_snapshot(
         )
         return max(direct, by_tool)
 
-    lit_meta = _read_installed_release_meta("literature", settings.literature_cli)
-    lit_probe = probe_cli_callable(settings.literature_cli, ("--help",))
+    managed = workspace.id in settings.module_hubs
+
+    def selected(slug):
+        if not manager_view or manager_view.bindings is None:
+            return None
+        matches = [b for b in manager_view.bindings if b.module == slug and b.enabled]
+        return matches[0] if len(matches) == 1 else None
+
+    def meta(slug, legacy=None):
+        if not managed:
+            return _read_installed_release_meta(slug, legacy)
+        records = [r for r in manager_view.installations if r.module == slug] if manager_view else []
+        b = selected(slug)
+        chosen = next((r for r in records if b and r.id == b.installation_id), None)
+        observed = [r.installed for r in records if not r.retired]
+        installed = True if True in observed else None if "unknown" in observed or not manager_view else False
+        return {"installed_dir_present": installed, "version": chosen.version if chosen else None,
+                "source_sha": chosen.revision[:12] if chosen else None,
+                "releases": [{"sha": r.revision[:12], "version": r.version} for r in records],
+                "direct_model_api_supported": None}
+
+    def probe(slug, legacy, args):
+        if not managed:
+            return probe_cli_callable(legacy, args)
+        installed = meta(slug)["installed_dir_present"]
+        rows = [e for e in cli_plan.entries if e.module == slug] if cli_plan else []
+        if len(rows) == 1 and manager_view and manager_view.hub_current and (
+                cli_plan.generation == manager_view.workspace.generation):
+            try:
+                return {**probe_cli_callable(rows[0].verified_argv(), args), "installed": installed}
+            except ToolError:
+                pass
+        return {"installed": installed, "callable": False, "version_output": None,
+                "error": "MANAGED_CLI_NOT_VERIFIED"}
+
+    lit_meta = meta("literature", settings.literature_cli)
+    lit_probe = probe("literature", settings.literature_cli, ("--help",))
     ps_probe = probe_cli_callable(settings.paperseek_cli, ("--help",))
     sc_probe = probe_cli_callable(settings.scansci_cli, ("--help",))
     lit_used = _usage_count("literature")
 
-    stat_meta = _read_installed_release_meta("statistics", settings.statistics_cli)
-    stat_probe = probe_cli_callable(settings.statistics_cli, ("--help",))
+    stat_meta = meta("statistics", settings.statistics_cli)
+    stat_probe = probe("statistics", settings.statistics_cli, ("--help",))
     stat_used = _usage_count("statistics")
 
-    rev_meta = _read_installed_release_meta("scientific-review")
+    rev_meta = meta("scientific-review")
     advisor_cfg = _inspect_workspace_advisor_config(workspace)
+    if managed and not (manager_view and manager_view.hub_current and selected("scientific-review")):
+        advisor_cfg = {"configured": False, "factory": None, "timeout_seconds": None,
+                       "binding_unverified": True}
     rev_used = _usage_count("scientific-review")
 
-    pm_meta = _read_installed_release_meta("protein-methods", settings.protein_cli)
-    pm_probe = probe_cli_callable(settings.protein_cli, ("--version",))
+    pm_meta = meta("protein-methods", settings.protein_cli)
+    pm_probe = probe("protein-methods", settings.protein_cli, ("--version",))
     pm_ver = pm_meta["version"]
     if not pm_ver and pm_probe["version_output"]:
         # e.g. "bioharness-protein-methods 0.2.0"
@@ -458,7 +502,7 @@ def build_domain_modules_snapshot(
             "version": None,
             "source_sha": None,
             "declared": True,
-            "installed": (_modules_root() / "dapseq").is_dir(),
+            "installed": meta("dapseq")["installed_dir_present"] if managed else (_modules_root() / "dapseq").is_dir(),
             "callable": False,
             "inspectable": False,
             "actually_used": False,
@@ -474,7 +518,7 @@ def build_domain_modules_snapshot(
             "version": None,
             "source_sha": None,
             "declared": True,
-            "installed": (_modules_root() / "genome-web-tf").is_dir(),
+            "installed": meta("genome-web-tf")["installed_dir_present"] if managed else (_modules_root() / "genome-web-tf").is_dir(),
             "callable": False,
             "inspectable": False,
             "actually_used": False,
@@ -490,7 +534,7 @@ def build_domain_modules_snapshot(
             "version": None,
             "source_sha": None,
             "declared": True,
-            "installed": (_modules_root() / "sequence").is_dir(),
+            "installed": meta("sequence")["installed_dir_present"] if managed else (_modules_root() / "sequence").is_dir(),
             "callable": False,
             "inspectable": False,
             "actually_used": False,
@@ -500,6 +544,16 @@ def build_domain_modules_snapshot(
         },
     ]
 
+    if managed:
+        for row in modules:
+            if row["id"] in {"literature", "statistics", "scientific-review", "protein-methods"}:
+                row["actually_used"] = None
+                row["use_count"] = None
+                if row["installed"] is None:
+                    row["status"] = "MANAGER_STATUS_UNVERIFIED"
+                elif not selected(row["id"]):
+                    row["status"] = "NO_UNIQUE_ENABLED_BINDING"
+                row["note"] += " 精确 Hub 发行使用记录见宿主管理绑定；本地 CLI/Advisor 仅按已验证调用展示。"
     return {
         "service": settings.service_id,
         "workspace": workspace.id,
@@ -780,6 +834,8 @@ async def run_literature_cli(
                 argv.append("--no-lanes")
 
         try:
+            argv = [*await module_bindings.resolve_cli(settings, workspace, "literature", operation,
+                                                       settings.literature_cli), *argv[1:]]
             payload = await runner.run_json(argv, timeout=min(120.0, settings.module_tool_timeout_seconds))
             if not isinstance(payload, dict):
                 raise ToolError("TOOL_BAD_OUTPUT", "bioharness-literature did not return a JSON object")
@@ -1006,6 +1062,8 @@ async def run_statistics_report_binding(
             out_report = report_abs
 
         try:
+            argv = [*await module_bindings.resolve_cli(settings, workspace, "statistics", action,
+                                                       settings.statistics_cli), *argv[1:]]
             stdout, stderr, returncode = await runner.run_raw(argv, timeout=min(60.0, settings.tool_timeout_seconds))
         except ToolError as exc:
             if ledger is not None and ledger_ev_id is not None:
@@ -1210,6 +1268,8 @@ async def run_protein_methods_cli(
 
     try:
         try:
+            argv = [*await module_bindings.resolve_cli(settings, workspace, "protein-methods", operation,
+                                                       settings.protein_cli), *argv[1:]]
             result = await runner.run_json(argv, timeout=min(120.0, settings.module_tool_timeout_seconds))
             if not isinstance(result, dict):
                 raise ToolError("TOOL_BAD_OUTPUT", "bioharness-protein-methods did not return a JSON object")

@@ -534,13 +534,18 @@ async def build_capabilities_snapshot(
         }
         if clean_docs:
             try:
-                ctx_raw = await runner.run_json([
-                    settings.governance_cli,
-                    f"--workspace={workspace.path}",
-                    "context",
-                    f"--scope-id={scope_id}",
-                    f"--documents-json={json.dumps(clean_docs)}",
-                ])
+                if endpoint is not None:
+                    ctx_raw = await mcp_tools.read_json_object(endpoint, "governance_context",
+                        {"scope_id": scope_id, "documents": clean_docs},
+                        timeout=settings.tool_timeout_seconds, max_bytes=runner.max_output_bytes)
+                else:
+                    ctx_raw = await runner.run_json([
+                        settings.governance_cli,
+                        f"--workspace={workspace.path}",
+                        "context",
+                        f"--scope-id={scope_id}",
+                        f"--documents-json={json.dumps(clean_docs)}",
+                    ])
                 if ctx_raw.get("ok"):
                     governance_docs = ((ctx_raw.get("shared") or {}).get("documents")) or {}
                 else:
@@ -550,7 +555,7 @@ async def build_capabilities_snapshot(
 
     # 6. Known CLI modules real callability & observed usage (actively probed, never assumed from PATH alone)
     cli_modules = []
-    lit_provider_ok = (
+    lit_provider_ok = endpoint is None and (
         domain_modules.probe_cli_callable(settings.paperseek_cli, ("--help",))["callable"]
         or domain_modules.probe_cli_callable(settings.scansci_cli, ("--help",))["callable"]
     )
@@ -561,6 +566,8 @@ async def build_capabilities_snapshot(
         ("statistics", settings.statistics_cli, ("--help",), "统计学报告确定性绑定与数值一致性校验"),
         ("protein-methods", settings.protein_cli, ("--version",), "蛋白结构与设计审计 CLI"),
     ):
+        if endpoint is not None and mod_id != "core":
+            continue  # Manager binding view and domain inspector own these observations
         probe = domain_modules.probe_cli_callable(cmd_name, probe_args)
         is_callable = probe["callable"] and (lit_provider_ok if mod_id == "literature" else True)
         by_srv = int(observed["servers"].get(mod_id, 0))

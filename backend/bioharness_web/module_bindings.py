@@ -4,13 +4,18 @@ No package registry, config parser, installation or lifecycle authority in Web.
 """
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import os
+from pathlib import Path
+import stat
 from typing import Annotated, Literal, TYPE_CHECKING
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .cli import ToolError
-from .settings import HubEndpoint
+from .settings import HubEndpoint, Settings, Workspace
 
 if TYPE_CHECKING:
     from .ledger import Ledger
@@ -101,10 +106,9 @@ class ManagerView(Wire):
         return self
 
 
-async def read_view(endpoint: HubEndpoint, *, probe: bool, timeout: float = 30.0) -> ManagerView:
+async def _read_private(endpoint: HubEndpoint, path: str, timeout: float) -> bytes:
     if endpoint.management_token is None:
         raise ToolError("MANAGER_UNCONFIGURED", "Manager status is not configured")
-    path = "/management/v1/" + ("probe" if probe else "status")
     try:
         async with httpx2.AsyncClient(trust_env=False, follow_redirects=False,
                 headers={"Authorization": "Bearer " + endpoint.management_token},
@@ -118,12 +122,100 @@ async def read_view(endpoint: HubEndpoint, *, probe: bool, timeout: float = 30.0
                         raise ValueError("status response too large")
         if any(secret.encode() in body for secret in (endpoint.token, endpoint.management_token)):
             raise ValueError("credential reflected in status response")
-        view = ManagerView.model_validate_json(bytes(body))
+        return bytes(body)
+    except Exception:
+        raise ToolError("MANAGER_UNAVAILABLE", "The workspace Manager view could not be verified") from None
+
+
+async def read_view(endpoint: HubEndpoint, *, probe: bool, timeout: float = 30.0) -> ManagerView:
+    body = await _read_private(endpoint, "/management/v1/" + ("probe" if probe else "status"), timeout)
+    try:
+        view = ManagerView.model_validate_json(body)
         if view.workspace_id != endpoint.manager_workspace_id:
             raise ValueError("wrong workspace")
         return view
-    except Exception:
+    except ValueError:
         raise ToolError("MANAGER_UNAVAILABLE", "The workspace Manager view could not be verified") from None
+
+
+class CliBinding(InvocationBinding):
+    version: Annotated[str, Field(min_length=1, max_length=128)]
+    uid: Annotated[int, Field(ge=0)]
+    contribution: Name
+    entrypoint: Name
+    actions: list[Name]
+    release_root: str
+    argv: Annotated[list[str], Field(min_length=1, max_length=2)]
+    sha256: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]]
+
+    def verified_argv(self) -> list[str]:
+        # Same absolute path mapping as the trusted host, and narrow immutable
+        # release mounts. A venv Python symlink may resolve to the separately
+        # mounted interpreter; an installed script must remain in its release.
+        try:
+            root = Path(self.release_root)
+            if not root.is_absolute() or root.resolve(strict=True) != root or self.uid != os.geteuid():
+                raise ValueError()
+            rs = root.stat()
+            if not stat.S_ISDIR(rs.st_mode) or rs.st_uid != self.uid or rs.st_mode & 0o022:
+                raise ValueError()
+            if len(self.argv) != len(self.sha256):
+                raise ValueError()
+            for index, (arg, expected) in enumerate(zip(self.argv, self.sha256)):
+                path = Path(arg)
+                if not path.is_absolute() or ".." in path.parts or not path.is_relative_to(root):
+                    raise ValueError()
+                if index and not path.resolve(strict=True).is_relative_to(root):
+                    raise ValueError()
+                st = path.stat()
+                if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022:
+                    raise ValueError()
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                        raise ValueError()
+            if not os.access(self.argv[0], os.X_OK):
+                raise ValueError()
+            return list(self.argv)
+        except (OSError, ValueError):
+            raise ToolError("TOOL_UNAVAILABLE", "The selected CLI release is not mounted at its verified identity") from None
+
+
+class CliPlan(Wire):
+    schema_version: Literal[1]
+    workspace_id: Name
+    generation: Annotated[int, Field(ge=0)]
+    entries: list[CliBinding]
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if any(e.workspace_id != self.workspace_id or e.generation != self.generation for e in self.entries):
+            raise ValueError("CLI binding identity differs")
+        return self
+
+
+async def read_cli_plan(endpoint: HubEndpoint, timeout: float = 30.0) -> CliPlan:
+    body = await _read_private(endpoint, "/management/v1/cli-bindings", timeout)
+    try:
+        plan = CliPlan.model_validate_json(body)
+        if plan.workspace_id != endpoint.manager_workspace_id:
+            raise ValueError("wrong workspace")
+        return plan
+    except ValueError:
+        raise ToolError("MANAGER_UNAVAILABLE", "The workspace CLI bindings could not be verified") from None
+
+
+async def resolve_cli(settings: Settings, workspace: Workspace, module: str,
+                      action: str, legacy: str) -> list[str]:
+    endpoint = settings.module_hubs.get(workspace.id)
+    if endpoint is None:
+        return [legacy]
+    # A transport-only compatibility endpoint has no verified CLI binding.
+    # Do not fall back to a mutable old path in a managed workspace.
+    plan = await read_cli_plan(endpoint, timeout=min(30.0, settings.tool_timeout_seconds))
+    matches = [e for e in plan.entries if e.module == module and action in e.actions]
+    if len(matches) != 1:
+        raise ToolError("TOOL_UNAVAILABLE", "No unique enabled local CLI binding for this workspace and action")
+    return await asyncio.to_thread(matches[0].verified_argv)
 
 
 def project(view: ManagerView, ledger: Ledger | None, workspace_id: str) -> dict:

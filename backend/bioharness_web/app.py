@@ -147,7 +147,8 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     runner = CliRunner(timeout_seconds=settings.tool_timeout_seconds,
-                       env_passthrough=settings.tool_env_passthrough)
+                       env_passthrough=settings.tool_env_passthrough,
+                       core_cli=settings.core_cli)
     if sources is None:
         sources = Sources(settings, runner)
     model_store = ModelConfigStore(settings)

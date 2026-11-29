@@ -272,3 +272,34 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
         raise
     except Exception as error:
         raise ToolError("TOOL_FAILED", f"{name} could not be called ({type(error).__name__})") from None
+
+async def read_json_object(endpoint: HubEndpoint, name: str, arguments: dict[str, Any],
+                           *, timeout: float, max_bytes: int) -> dict:
+    """Full bounded owner projection, separate from the model's excerpt budget."""
+    async def read(client):
+        matches = [s for s in await _specs(client, endpoint) if s.name == name]
+        if len(matches) != 1 or not matches[0].read_only_hint or matches[0].destructive_hint:
+            raise ToolError("TOOL_UNAVAILABLE", "The selected read-only projection is unavailable")
+        result = await client.call_tool(name, arguments)
+        raw = result.structured_content
+        if raw is None:
+            texts = [i.text for i in result.content if getattr(i, "type", "") == "text"]
+            if len(texts) != 1 or len(texts[0].encode("utf-8")) > max_bytes:
+                raise ToolError("TOOL_BAD_OUTPUT", "Owner projection is missing or exceeds the read bound")
+            raw = json.loads(texts[0])
+        if not isinstance(raw, dict):
+            raise ToolError("TOOL_BAD_OUTPUT", "Owner projection is not an object")
+        encoded = json.dumps(raw, ensure_ascii=False).encode("utf-8")
+        if len(encoded) > max_bytes:
+            raise ToolError("TOOL_OUTPUT_TOO_LARGE", "Owner projection exceeds the read bound")
+        if any(t and t.encode() in encoded for t in (endpoint.token, endpoint.management_token)):
+            raise ToolError("TOOL_BAD_OUTPUT", "Owner projection contains a private credential")
+        if result.is_error and raw.get("ok") is not False:
+            raise ToolError("TOOL_FAILED", "Owner projection failed")
+        return raw
+    try:
+        return await asyncio.wait_for(_with_client(endpoint, (), None, read), timeout)
+    except ToolError:
+        raise
+    except Exception:
+        raise ToolError("TOOL_UNAVAILABLE", "The workspace owner projection is unavailable") from None

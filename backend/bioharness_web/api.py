@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import capabilities, domain_modules, evidence, inputs, subagents
+from . import module_bindings
 from .cli import ToolError
 from .model_config import ModelConfigStore
 from .runtime import Runtime, RuntimeRefusal, run_strategies
@@ -682,16 +683,24 @@ def create_router(
             ) from None
 
     @router.get("/workspaces/{workspace_id}/domain-modules")
-    def workspace_domain_modules(workspace_id: str):
+    async def workspace_domain_modules(workspace_id: str):
         try:
             ws = sources.workspace(workspace_id)
         except UnknownWorkspace as error:
             raise _http_error(error) from None
-        return domain_modules.build_domain_modules_snapshot(
-            settings=settings,
-            workspace=ws,
+        view, plan = None, None
+        endpoint = settings.module_hubs.get(ws.id)
+        if endpoint is not None:
+            try:
+                view = await module_bindings.read_view(endpoint, probe=False)
+                if view.hub_current:
+                    plan = await module_bindings.read_cli_plan(endpoint)
+            except ToolError:
+                pass
+        return await asyncio.to_thread(domain_modules.build_domain_modules_snapshot,
+            settings=settings, workspace=ws,
             ledger=runtime.ledger if runtime is not None else None,
-        )
+            manager_view=view, cli_plan=plan)
 
     @router.post("/workspaces/{workspace_id}/modules/literature/inspect")
     def literature_inspect(workspace_id: str, body: LiteratureInspectBody):
