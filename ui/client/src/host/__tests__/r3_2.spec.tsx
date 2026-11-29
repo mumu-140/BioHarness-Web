@@ -54,24 +54,14 @@ describe('R3.2 Chinese localization, composer inputs/model/strategy, and guided 
         ]}
         selectedModelOverride={null}
         onSelectModelOverride={onSelectModelOverride}
-        strategies={[
-          {
-            id: 'standard',
-            label: '标准预算',
-            label_en: 'Standard',
-            max_turns: 40,
-            context_chars: 240000,
-            description: '默认',
-          },
-          {
-            id: 'concise',
-            label: '快速紧凑',
-            label_en: 'Concise',
-            max_turns: 12,
-            context_chars: 80000,
-            description: '快速',
-          },
-        ]}
+        strategies={[{
+          id: 'standard',
+          label: '标准科研运行',
+          label_en: 'Standard scientific run',
+          max_turns: null,
+          context_chars: null,
+          description: 'Core decides completion',
+        }]}
         selectedStrategy="standard"
         onSelectStrategy={onSelectStrategy}
         inputsState={{
@@ -114,10 +104,9 @@ describe('R3.2 Chinese localization, composer inputs/model/strategy, and guided 
       model: 'gpt-deep',
     });
 
-    fireEvent.change(screen.getByTestId('bh-strategy-select'), {
-      target: { value: 'concise' },
-    });
-    expect(onSelectStrategy).toHaveBeenCalledWith('concise');
+    // A lone identical run strategy is not a choice: do not show a dead selector.
+    expect(screen.queryByTestId('bh-strategy-select')).not.toBeInTheDocument();
+    expect(onSelectStrategy).not.toHaveBeenCalled();
 
     expect(screen.getByTestId('bh-attached-chip-counts.csv')).toHaveTextContent('待附带输入');
 

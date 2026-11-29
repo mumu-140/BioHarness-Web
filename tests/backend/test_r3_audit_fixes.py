@@ -243,11 +243,12 @@ def test_audit2_module_ledger_recording_artifact_saving_and_downstream_reuse(tmp
 
 
 def test_audit3_budgets_continuation_strategy_and_midwork_recovery(tmp_path: Path):
-    """Fast/deep budgets avoid premature 12-turn cutoffs, single mid-work pause completes cleanly
-    via Core stop hook, and resuming an interrupted run preserves requested strategy."""
+    """No artificial turn cutoff: a mid-work pause completes via Core, and an
+    old explicit strategy name remains compatible without granting resources."""
     from bioharness_web.runtime import run_strategies
     default_s = Settings(service_id="s", workspaces={}, access_token=TOKEN)
     by_strat = {s["id"]: s for s in run_strategies(default_s)}
+    assert list(by_strat) == ["standard"]
     assert all(s["max_turns"] is None and s["context_chars"] is None for s in by_strat.values())
 
     # 1. Single mid-work pause completes cleanly without unnecessary interruption
@@ -266,7 +267,7 @@ def test_audit3_budgets_continuation_strategy_and_midwork_recovery(tmp_path: Pat
         assert finished(events) == [{"state": "FINISHED", "reason": "the turn ended"}]
         assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
 
-    # 2. Resuming an interrupted run with strategy=thorough preserves thorough budget & finishes
+    # 2. Historical strategy=thorough still resumes without a hard budget
     script2 = Script(
         tool("science_plan", {"plan": PLAN}),
         {"text": "Pause 1"},

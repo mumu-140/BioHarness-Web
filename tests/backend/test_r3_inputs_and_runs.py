@@ -199,8 +199,18 @@ def test_model_override_validation_and_strategies(tmp_path: Path):
         store.resolve_model_override("p1", "unconfigured-model")
 
     strats = {s["id"]: s for s in run_strategies(settings)}
-    assert set(strats) == {"standard", "concise", "thorough"}
+    # Only actionable choices belong in /api/meta. Historical aliases are
+    # still accepted on input and have identical soft-observation semantics.
+    assert set(strats) == {"standard"}
     assert all(x["max_turns"] is None and x["context_chars"] is None for x in strats.values())
+    from bioharness_web.runtime import resolve_strategy_budget, RuntimeRefusal
+    for legacy in ("concise", "thorough"):
+        restored = resolve_strategy_budget(settings, legacy)
+        assert restored["id"] == legacy
+        assert restored["max_turns"] is None and restored["context_chars"] is None
+    assert resolve_strategy_budget(settings, None)["id"] == "standard"
+    with pytest.raises(RuntimeRefusal):
+        resolve_strategy_budget(settings, "invented-hard-budget")
 
 
 def test_ledger_conversations_returns_readable_first_message_and_updated_at(tmp_path: Path):

@@ -5,7 +5,7 @@
 //    one-click downstream verify (PASS), and one-click "Attach to Conversation" reuse.
 // 3. Strict cross-workspace (primary <-> secondary) and cross-project isolation (attachments,
 //    Memory recall results, project tree, and module artifacts never leak across contexts).
-// 4. Interrupted run recovery banner -> Resume with Thorough budget (strategy=thorough,
+// 4. Interrupted run recovery banner -> ordinary Core resume (no fake budget,
 //    max_turns>=80) -> DELIVERED -> persists across real server restart & page reload.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('fs');
@@ -192,17 +192,17 @@ async function apiJson(page, relUrl) {
     await reuseCsv.click();
     await page.getByTestId('bh-attached-chip-counts.csv').waitFor({ timeout: 10000 });
 
-    // Select model-deep + thorough strategy, reload page, and confirm model/strategy/attachment persist before switching!
+    // Select real model override; no fake concise/thorough selector exists.
     await page.getByTestId('bh-quick-model-select').selectOption('env-default::model-deep');
-    await page.getByTestId('bh-strategy-select').selectOption('thorough');
+    check('No fake resource strategy selector exists',
+      await page.getByTestId('bh-strategy-select').count() === 0);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByTestId('bh-attached-chip-counts.csv').waitFor({ timeout: 15000 });
     const persistedModel = await page.getByTestId('bh-quick-model-select').inputValue();
-    const persistedStrat = await page.getByTestId('bh-strategy-select').inputValue();
     check(
-      '7a. Reload preserves staged attachment, model override (model-deep), and strategy (thorough)',
-      persistedModel === 'env-default::model-deep' && persistedStrat === 'thorough',
-      `model=${persistedModel} strategy=${persistedStrat}`,
+      '7a. Reload preserves staged attachment and actual model override without fake budget selection',
+      persistedModel === 'env-default::model-deep' && await page.getByTestId('bh-strategy-select').count() === 0,
+      `model=${persistedModel}`,
     );
 
     // Switch workspace to "secondary"
@@ -235,27 +235,26 @@ async function apiJson(page, relUrl) {
       `alpha=${alphaTree.slice(0, 60)} | beta=${betaTree.slice(0, 60)}`,
     );
 
-    // 5. Interrupted task recovery -> Resume with Thorough budget -> DELIVERED -> Server restart recovery
+    // 5. Interrupted task recovery -> ordinary resume -> DELIVERED -> Server restart recovery
     await page.getByTestId('bh-new-research-btn').click();
     await page.getByTestId('bh-composer-input').waitFor({ timeout: 10000 });
-    await page.getByTestId('bh-strategy-select').selectOption('concise');
     await page.getByTestId('bh-composer-input').fill('INTERRUPT_THEN_RESUME test task recovery');
     await page.getByTestId('send-button').click();
 
     // Provider pauses 3x so Core releases stop hook -> INTERRUPTED -> inline recovery banner appears!
     await page.getByTestId('bh-run-interrupted-banner').waitFor({ timeout: 35000 });
-    const bannerVisible = await page.getByTestId('bh-resume-thorough-btn').isVisible();
-    check('9. Interrupted run displays inline recovery banner with Resume (Thorough) button', bannerVisible);
+    const bannerVisible = await page.getByTestId('bh-resume-task-btn').isVisible();
+    check('9. Interrupted run exposes the real Core continuation action', bannerVisible);
 
-    // Capture conversation URL & click "切换深度预算续接"
+    // Capture conversation URL & resume the actual Core state
     const interruptedUrl = page.url();
     const convoMatch = interruptedUrl.match(/\/c\/([^?]+)/);
     const interruptedConvoId = convoMatch ? decodeURIComponent(convoMatch[1]) : '';
-    await page.getByTestId('bh-resume-thorough-btn').click();
+    await page.getByTestId('bh-resume-task-btn').click();
     await page.getByText('Resumed and delivered cleanly').first().waitFor({ timeout: 35000 });
     await page.getByTestId('bh-hitl-delivered').waitFor({ timeout: 20000 });
 
-    // Confirm conversation events recorded strategy=thorough with max_turns>=80 on resume
+    // Verify actual Core delivery, without inventing a deeper budget
     const evsRes = await page.evaluate(
       async ({ cid, tok }) => {
         const r = await fetch(`/api/workspaces/primary/conversations/${encodeURIComponent(cid)}`, {
@@ -268,7 +267,7 @@ async function apiJson(page, relUrl) {
     const reqResumed = evsRes?.conversation?.request_id;
     const nowResumed = await apiJson(page, `/api/workspaces/primary/views/now?request_id=${encodeURIComponent(reqResumed)}`);
     check(
-      '10. Resuming with Thorough budget finishes Core cycle to DELIVERED cleanly',
+      '10. Resuming current Core state finishes cycle to DELIVERED cleanly',
       nowResumed.body?.data?.phase === 'DELIVERED',
       JSON.stringify(nowResumed.body?.data?.phase),
     );

@@ -62,7 +62,6 @@ describe('R3 post-audit frontend regressions', () => {
         nowData={{ request_id: 'sci-1', phase: 'EXECUTING' }}
         activeRunId={null}
         lastFinishedState="INTERRUPTED"
-        selectedStrategy="concise"
         onContinueTask={onContinueTask}
         onInsertIntoDraft={jest.fn()}
         onBranchFromDelivered={jest.fn()}
@@ -83,8 +82,8 @@ describe('R3 post-audit frontend regressions', () => {
     expect(screen.getByTestId('bh-run-interrupted-banner')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('bh-resume-task-btn'));
     expect(onContinueTask).toHaveBeenCalledWith();
-    fireEvent.click(screen.getByTestId('bh-resume-thorough-btn'));
-    expect(onContinueTask).toHaveBeenCalledWith('thorough');
+    expect(screen.queryByTestId('bh-resume-thorough-btn')).not.toBeInTheDocument();
+    expect(onContinueTask).toHaveBeenCalledTimes(1);
   });
 
   it('uses generic domain-neutral Memory condition inputs and honest SKILL.md advisory badge', async () => {

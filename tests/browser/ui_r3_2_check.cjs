@@ -78,9 +78,10 @@ const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: 
     check('Duplicate upload refuses overwrite with HTTP 409 error',
       dupErr.includes('INPUT_ALREADY_EXISTS'), dupErr);
 
-    // Select everyday model override (model-deep) and execution budget strategy (concise)
+    // The real model override remains available. No artificial budget selector.
     await page.getByTestId('bh-quick-model-select').selectOption('env-default::model-deep');
-    await page.getByTestId('bh-strategy-select').selectOption('concise');
+    check('No no-op/artificial run budget dropdown is rendered',
+      await page.getByTestId('bh-strategy-select').count() === 0);
 
     // Enter first scientific question and send
     const question1 = '分析 PPGR 基因家族转录组表达差异';

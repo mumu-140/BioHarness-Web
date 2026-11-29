@@ -67,7 +67,7 @@ async function waitForFile(p, timeoutMs = 20000) {
     check('1. Researcher lands on localized Chinese workbench with project-centric sidebar',
       landingText.includes('BioHarness 科研工作台'), landingText.slice(0, 120));
 
-    // 2. Create project PPGR + upload CSV/FASTA/PDF + pick model override & concise strategy
+    // 2. Create project PPGR + upload CSV/FASTA/PDF + pick a real model override
     await page.getByTestId('bh-new-project-btn').click();
     await page.getByTestId('bh-new-scope-input').waitFor({ timeout: 10000 });
     await page.getByTestId('bh-new-scope-input').fill('PPGR');
@@ -79,13 +79,14 @@ async function waitForFile(p, timeoutMs = 20000) {
       await page.getByTestId(`bh-attached-chip-${fname}`).waitFor({ timeout: 10000 });
     }
     await page.getByTestId('bh-quick-model-select').selectOption('env-default::model-deep');
-    await page.getByTestId('bh-strategy-select').selectOption('concise');
+    check('No redundant run-budget strategy selector remains',
+      await page.getByTestId('bh-strategy-select').count() === 0);
 
     await page.getByTestId('bh-composer-input').fill('分析 PPGR 转录组差异表达并校验重复独立性');
     await page.getByTestId('send-button').click();
     await page.getByText('R3.5 verified assistant reply').first().waitFor({ timeout: 35000 });
     await page.getByTestId('bh-tree-scope-PPGR').waitFor({ timeout: 15000 });
-    check('2. Root project PPGR created with real files, model-deep override, concise strategy, and completed run', true);
+    check('2. Root PPGR project created with real files, model override and completed run', true);
 
     // 3. Create sub-project under PPGR
     await page.getByTestId('bh-new-subproject-btn-PPGR').waitFor({ timeout: 15000 });

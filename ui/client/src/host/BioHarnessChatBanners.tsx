@@ -24,7 +24,6 @@ export interface BioHarnessChatBannersProps {
   nowData: NowData | null;
   activeRunId: string | null;
   lastFinishedState?: string | null;
-  selectedStrategy?: 'standard' | 'concise' | 'thorough';
   onContinueTask?: (overrideStrategy?: 'standard' | 'concise' | 'thorough') => void;
   onInsertIntoDraft: (snippet: string) => void;
   onBranchFromDelivered: (source: BranchSourceRef) => void;
@@ -58,7 +57,6 @@ const BioHarnessChatBanners = memo(function BioHarnessChatBanners({
   nowData,
   activeRunId,
   lastFinishedState = null,
-  selectedStrategy = 'standard',
   onContinueTask,
   onInsertIntoDraft,
   onBranchFromDelivered,
@@ -267,8 +265,8 @@ const BioHarnessChatBanners = memo(function BioHarnessChatBanners({
               </div>
               <p className="mt-0.5 text-[11px] opacity-85">
                 {tr(
-                  '可直接从 Core 续接当前任务；旧版运行策略不增加模型轮次或上下文容量。',
-                  'Resume from Core directly; legacy strategy options do not increase turns or context capacity.',
+                  '可从 Core 的当前状态直接续接，保留原始科研记录。',
+                  "Resume from Core current state; original scientific records are preserved.",
                 )}
               </p>
             </div>
@@ -284,19 +282,6 @@ const BioHarnessChatBanners = memo(function BioHarnessChatBanners({
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
                 <span>{tr('续接任务', 'Resume task')}</span>
               </Button>
-              {selectedStrategy !== 'thorough' && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-testid="bh-resume-thorough-btn"
-                  disabled={isActing}
-                  onClick={() => onContinueTask('thorough')}
-                  className="h-7 gap-1 px-2.5 text-xs"
-                >
-                  <span>{tr('切换深度预算续接', 'Resume (Thorough)')}</span>
-                </Button>
-              )}
             </div>
           </div>
         )}

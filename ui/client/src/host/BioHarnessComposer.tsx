@@ -4,8 +4,8 @@
  * from `@librechat/chat/components` (not upstream LibreChat code).
  *
  * R3.2 additions: restricted research-input upload & workspace-file reference drawer,
- * everyday task model picker (separated from Provider URL/Key admin), and real host
- * execution-budget strategy selector (strictly distinct from Core task type and Memory recall mode).
+ * everyday task model picker (separated from Provider URL/Key admin).
+ * Legacy equivalent strategy aliases are not shown as selectable UI choices.
  */
 import React, { memo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent, MutableRefObject } from 'react';
@@ -434,21 +434,21 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
               </label>
             )}
 
-            {strategies.length > 0 && onSelectStrategy && (
+            {strategies.length > 1 && onSelectStrategy && (
               <label
                 className="border-border-light bg-surface-primary text-text-secondary inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px]"
                 title={
                   currentStrategyObj?.description ||
                   tr(
-                    '宿主运行预算策略（轮次与上下文窗口），不改变 Core 五调用或证据要求，与 Memory FAST/STANDARD 独立',
-                    'Host execution budget strategy; does not alter Core mainline or Memory recall mode',
+                    '科研运行方案；仅显示具备实际差异的选项，不包含资源硬限制',
+                    'Scientific execution mode; show only meaningful alternatives, without resource caps',
                   )
                 }
               >
                 <Gauge className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="sr-only">{tr('研究预算策略', 'Execution budget strategy')}</span>
+                <span className="sr-only">{tr('科研运行方式', 'Scientific execution mode')}</span>
                 <select
-                  aria-label={tr('研究预算策略', 'Execution budget strategy')}
+                  aria-label={tr('科研运行方式', 'Scientific execution mode')}
                   data-testid="bh-strategy-select"
                   disabled={activeRunId !== null}
                   value={selectedStrategy}
@@ -457,7 +457,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                 >
                   {strategies.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.max_turns == null ? (zh ? s.label : s.label_en) : (zh ? `${s.label} (${s.max_turns}轮)` : `${s.label_en} (${s.max_turns} turns)`)}
+                      {zh ? s.label : s.label_en}
                     </option>
                   ))}
                 </select>

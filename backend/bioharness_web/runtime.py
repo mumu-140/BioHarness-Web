@@ -27,22 +27,28 @@ from .settings import HubEndpoint, ModelSettings, Settings, SubagentLimits, Work
 
 
 def run_strategies(settings: Settings) -> list[dict[str, Any]]:
-    """Keep existing selection identifiers without imposing implicit quotas."""
-    return [{"id": ident, "label": zh, "label_en": en,
-             "max_turns": settings.max_model_turns_per_run,
-             "context_chars": settings.model_context_chars,
-             "description": "三种历史标识当前执行语义相同；Core 决定科研进程，资源阈值只用于软告警。"}
-            for ident, zh, en in (("standard", "标准科研运行", "Standard scientific run"),
-                                   ("concise", "旧兼容：等同标准", "Legacy concise (identical to standard)"),
-                                   ("thorough", "旧兼容：等同标准", "Legacy thorough (identical to standard)"))]
+    """Advertise only actionable run modes; legacy aliases remain accepted on input.
+
+    After removing artificial resource budgets, concise/thorough have exactly
+    standard's execution semantics. Do not display three fake choices.
+    """
+    return [{
+        "id": "standard",
+        "label": "标准科研运行",
+        "label_en": "Standard scientific run",
+        "max_turns": settings.max_model_turns_per_run,
+        "context_chars": settings.model_context_chars,
+        "description": "科研进程由 Core 决定；资源阈值仅作软告警，不限制执行。",
+    }]
 
 
 def resolve_strategy_budget(settings: Settings, strategy_id: str | None) -> dict[str, Any]:
-    strategies = {item["id"]: item for item in run_strategies(settings)}
+    """Retain wire compatibility with saved requests, never restore obsolete caps."""
     chosen = strategy_id or "standard"
-    if chosen not in strategies:
-        raise RuntimeRefusal("STRATEGY_INVALID", f"不支持的运行预算策略: {chosen}", 422)
-    return strategies[chosen]
+    if chosen not in ("standard", "concise", "thorough"):
+        raise RuntimeRefusal("STRATEGY_INVALID", f"不支持的运行策略: {chosen}", 422)
+    return {**run_strategies(settings)[0], "id": chosen}
+
 from .evidence import path_permitted
 from .sources import Sources, path_expander, path_redactor
 

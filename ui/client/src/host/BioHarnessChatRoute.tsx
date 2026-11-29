@@ -216,9 +216,12 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       : undefined);
     if (saved) {
       setSelectedModelOverride(saved.modelOverride);
-      setSelectedStrategy(saved.strategy);
+      // Old drafts may carry concise/thorough; both are obsolete no-op aliases.
+      // Keep the historical recorded event unchanged, but do not silently
+      // propagate a deprecated choice into a new research run.
+      setSelectedStrategy('standard');
       setAttachedInputs(saved.attachedInputs);
-      if (saved.modelOverride || saved.strategy !== 'standard') {
+      if (saved.modelOverride) {
         userEditedRunOptsRef.current = true;
       }
     } else {
@@ -240,10 +243,9 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     if (!lastRunStart) {
       return;
     }
-    const strat = lastRunStart.data?.strategy;
-    if (strat === 'concise' || strat === 'thorough' || strat === 'standard') {
-      setSelectedStrategy(strat);
-    }
+    // Historical run.started.strategy remains in the immutable event log.
+    // It is not a selectable/current execution budget after quotas were retired.
+    setSelectedStrategy('standard');
     const pid = typeof lastRunStart.data?.provider_id === 'string' ? lastRunStart.data.provider_id : null;
     const mod = typeof lastRunStart.data?.model === 'string' ? lastRunStart.data.model : null;
     if (pid && mod) {
@@ -829,7 +831,6 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
                           nowData={nowData}
                           activeRunId={activeRunId}
                           lastFinishedState={runStatus.lastFinishedState}
-                          selectedStrategy={selectedStrategy}
                           onContinueTask={(strat) => void handleContinueFromCore(strat)}
                           onInsertIntoDraft={insertIntoDraft}
                           onBranchFromDelivered={(src) => openNewResearch({ branchSource: src })}
