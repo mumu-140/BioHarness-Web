@@ -189,6 +189,11 @@ class Runtime:
         self._publish(conversation_id, event)
         return event
 
+    def _finish_operation(self, operation_id: str, state: str, detail: dict) -> None:
+        event = self.ledger.finish_operation_event(operation_id, state, self._scrub(detail))
+        if event is not None:
+            self._publish(event["conversation_id"], event)
+
     def _publish(self, conversation_id: str, event: dict) -> None:
         for queue in list(self._subscribers.get(conversation_id, ())):
             try:
@@ -458,8 +463,9 @@ class Runtime:
                     if isinstance(route, mcp_tools.PinnedHub):
                         await route.close()
             finally:
-                self.ledger.end_run(run_id, state, reason)
-                self._emit(conversation_id, run_id, "run.finished", {"state": state, "reason": reason})
+                event = self.ledger.finish_run_event(run_id, state, self._scrub(reason))
+                if event is not None:
+                    self._publish(conversation_id, event)
 
     def _check_cancel(self, run_id: str) -> None:
         if self._cancels[run_id].is_set():
@@ -964,15 +970,9 @@ class Runtime:
             # A task can be cancelled before its coroutine first runs.
             for child_id, _ in tasks:
                 if any(o["id"] == child_id and o["state"] == "STARTED" for o in self.ledger.operations(run_id)):
-                    self.ledger.end_operation(child_id, "UNKNOWN")
-                    self._emit(conversation_id, run_id, "operation.finished", {
-                        "operation_id": child_id, "parent_operation_id": batch_id,
-                        "kind": "subagent", "name": "research_delegate", "state": "UNKNOWN",
+                    self._finish_operation(child_id, "UNKNOWN", {
                         "note": "Delegate ended without a confirmed local result."})
-            self.ledger.end_operation(batch_id, state)
-            self._emit(conversation_id, run_id, "operation.finished", {
-                "operation_id": batch_id, "kind": "delegation", "name": subagents.NAME,
-                "state": state, "output": results, "shared_budget": pool.observed()})
+            self._finish_operation(batch_id, state, {"output": results, "shared_budget": pool.observed()})
 
         # The parent remains the only Agent allowed to submit to Core. Read the
         # actual current state again, because another host may have advanced it.
@@ -1001,14 +1001,14 @@ class Runtime:
                                   run_model: ModelClient, pool: subagents.BudgetPool,
                                   provider_id: str | None = None) -> dict:
         """Independent bounded history over the same native model and tool dispatch."""
-        from pydantic import ValidationError
-
         conversation_id = conversation["id"]
         redact = self._cleaner(workspace)
         state = "UNKNOWN"
         report: dict[str, Any] = {}
         reason = "No completed report."
         last_text = ""
+        validation_attempts: list[dict[str, Any]] = []
+        correcting_report = False
         history = [{"role": "user", "text": json.dumps({
             "core_context": context, "assigned_task": task}, ensure_ascii=False)}]
         instructions = subagents.CHILD_INSTRUCTIONS
@@ -1024,18 +1024,35 @@ class Runtime:
                         state = "FAILED"
                         break
                     turn = await self._model_op(conversation_id, run_id, turn_number, instructions,
-                                                history, specs, child_model,
+                                                history, [] if correcting_report else specs, child_model,
                                                 parent_operation_id=child_id, budget_pool=pool,
                                                 provider_id=provider_id)
-                    last_text = self._scrub(redact(turn.text), run_model.settings.api_key)
+                    candidate_text = self._scrub(redact(turn.text), run_model.settings.api_key)
+                    if candidate_text.strip():
+                        last_text = candidate_text
+                    if correcting_report and turn.tool_calls:
+                        state, reason = "FAILED", "Report correction proposed tool calls; none were executed."
+                        validation_attempts.append({"turn": turn_number, "status": "rejected",
+                                                    "errors": [{"code": "correction_tool_call"}]})
+                        break
                     if not turn.tool_calls:
                         try:
-                            if len(last_text) > subagents.MAX_CHILD_RESULT_CHARS:
-                                raise ValueError("report too long")
-                            report = subagents.ChildReport.model_validate_json(last_text).model_dump()
+                            report, envelope = subagents.parse_child_report(candidate_text)
+                            validation_attempts.append({"turn": turn_number, "status": "accepted",
+                                                        "envelope": envelope})
                             state, reason = "SUCCEEDED", "Structured candidate report received."
-                        except (ValueError, ValidationError):
+                        except subagents.ReportFormatError as error:
+                            validation_attempts.append({"turn": turn_number, "status": "rejected",
+                                                        "errors": error.errors})
                             state, reason = "FAILED", "Delegate did not return a valid bounded report."
+                            if turn_number < limits.max_child_turns:
+                                # Existing request/token/turn/time budgets also bound correction.
+                                # Do not rerun investigations or dispatch tools while reformatting.
+                                if candidate_text.strip():
+                                    history.append({"role": "assistant", "text": candidate_text, "tool_calls": []})
+                                history.append({"role": "host", "text": subagents.report_retry_notice(error.errors)})
+                                correcting_report = True
+                                continue
                         break
                     if len(turn.tool_calls) > limits.max_child_tool_calls_per_turn:
                         state, reason = "FAILED", "Delegate proposed too many calls in a single turn."
@@ -1075,15 +1092,13 @@ class Runtime:
         finally:
             observed = {"operation_id": child_id, "status": state, "reason": reason,
                         "report": report or None}
+            if validation_attempts:
+                observed["report_validation"] = validation_attempts
             if not report and last_text:
                 observed["unstructured_output"] = last_text[:subagents.MAX_CHILD_RESULT_CHARS]
                 observed["output_truncated"] = len(last_text) > subagents.MAX_CHILD_RESULT_CHARS
             observed["report_sha256"] = subagents.digest(observed)
-            self.ledger.end_operation(child_id, state)
-            self._emit(conversation_id, run_id, "operation.finished", {
-                "operation_id": child_id, "parent_operation_id": batch_id,
-                "kind": "subagent", "name": "research_delegate", "state": state,
-                "output": observed})
+            self._finish_operation(child_id, state, {"output": observed})
         return observed
 
     # ---- operations --------------------------------------------------------
@@ -1159,10 +1174,8 @@ class Runtime:
             if budget_pool is not None and reservation is not None:
                 budget_pool.settle(reservation, detail.get("usage"))
                 detail["shared_budget"] = budget_pool.observed()
-            self.ledger.end_operation(operation_id, state)
-            self._emit(conversation_id, run_id, "operation.finished", {
-                "operation_id": operation_id, "kind": "model", "name": model_name,
-                "parent_operation_id": parent_operation_id, "state": state,
+            self._finish_operation(operation_id, state, {
+                "parent_operation_id": parent_operation_id,
                 **({"provider_id": provider_id} if provider_id else {}), **detail})
         if turn.text:
             self._emit(conversation_id, run_id, "subagent.text" if parent_operation_id else "assistant.text", {

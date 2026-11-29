@@ -5,7 +5,10 @@ import pytest
 from pydantic import ValidationError
 
 from bioharness_web.ledger import Ledger
-from bioharness_web.subagents import BudgetPool, CHILD_INSTRUCTIONS, ChildReport, Delegation, MAX_CHILD_RESULT_CHARS, spec_for_batch
+from bioharness_web.subagents import (
+    BudgetPool, CHILD_INSTRUCTIONS, ChildReport, Delegation, MAX_CHILD_RESULT_CHARS,
+    ReportFormatError, parse_child_report, report_retry_notice, spec_for_batch,
+)
 from bioharness_web.settings import Settings, SubagentLimits
 
 
@@ -69,6 +72,65 @@ def test_child_report_prompt_uses_the_actual_validation_schema():
     ChildReport.model_validate_json(json.dumps(valid))
     with pytest.raises(ValidationError):
         ChildReport.model_validate_json(json.dumps({**valid, "unresolved_questions": ["Unknown"] * 5}))
+
+
+REPORT = {"summary": "表达量: 17 vs 23", "findings": ["A \"quoted\" value"],
+          "evidence_refs": ["doi:fixture"], "counterevidence": ["Negative finding"],
+          "limitations": ["Unknown source"], "unresolved_questions": ["What is the denominator?"]}
+
+
+@pytest.mark.parametrize("wrap", ["plain", "fence", "bom", "pretty"])
+def test_report_normalization_preserves_all_fields(wrap):
+    raw = json.dumps(REPORT, ensure_ascii=False)
+    if wrap == "fence":
+        raw = "```JSON\n" + raw + "\n```"
+    elif wrap == "bom":
+        raw = "\ufeff" + raw
+    elif wrap == "pretty":
+        raw = json.dumps(REPORT, ensure_ascii=False, indent=4)
+    parsed, envelope = parse_child_report(raw)
+    assert parsed == REPORT
+    assert envelope == ("json_fence" if wrap == "fence" else "json")
+
+
+@pytest.mark.parametrize("case,code", [
+    ("duplicate", "duplicate_key"), ("partial", "invalid_json"), ("prose", "invalid_json"),
+    ("multiple", "invalid_json"), ("array", "expected_object"), ("nan", "non_json_constant"),
+    ("extra", "extra_forbidden"), ("missing", "missing"), ("overfull", "too_long"),
+    ("wrong_type", "list_type"), ("blank", "invalid_json"), ("oversize", "report_too_long"),
+])
+def test_report_rejects_ambiguous_or_lossy_repairs(case, code):
+    raw = json.dumps(REPORT)
+    if case == "duplicate":
+        raw = '{"summary":"conflicting value",' + raw[1:]
+    elif case == "partial":
+        raw = raw[:-1]
+    elif case == "prose":
+        raw = "An important additional limitation.\n```json\n" + raw + "\n```"
+    elif case == "multiple":
+        raw += raw
+    elif case == "array":
+        raw = "[" + raw + "]"
+    elif case == "nan":
+        raw = '{"summary":NaN,' + raw[1:]
+    elif case == "extra":
+        raw = json.dumps({**REPORT, "private-untrusted-key": "private-untrusted-value"})
+    elif case == "missing":
+        raw = json.dumps({k: v for k, v in REPORT.items() if k != "limitations"})
+    elif case == "overfull":
+        raw = json.dumps({**REPORT, "unresolved_questions": ["unresolved"] * 5})
+    elif case == "wrong_type":
+        raw = json.dumps({**REPORT, "findings": "not an array"})
+    elif case == "blank":
+        raw = "   "
+    elif case == "oversize":
+        raw = json.dumps({**REPORT, "findings": ["x" * 1200] * 6})
+    with pytest.raises(ReportFormatError) as exc:
+        parse_child_report(raw)
+    assert code in [e["code"] for e in exc.value.errors]
+    assert "private-untrusted" not in report_retry_notice(exc.value.errors)
+    if case == "overfull":
+        assert exc.value.errors == [{"code": "too_long", "field": "unresolved_questions"}]
 
 
 def test_config_defaults_off_and_validates_reviewed_tool_identity(tmp_path):

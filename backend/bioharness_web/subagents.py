@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, ValidationInfo, field_validator
 
 from .provider import ToolSpec
 from .settings import SubagentLimits
@@ -40,6 +41,81 @@ class ChildReport(BaseModel):
     counterevidence: list[ReportText] = Field(max_length=4)
     limitations: list[ReportText] = Field(max_length=4)
     unresolved_questions: list[ReportText] = Field(max_length=4)
+
+
+class ReportFormatError(ValueError):
+    """Safe, bounded validation feedback, without echoing model-provided values."""
+
+    def __init__(self, errors: list[dict[str, str]]):
+        super().__init__("Invalid candidate report")
+        self.errors = errors
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ReportFormatError([{"code": "duplicate_key"}])
+        result[key] = value
+    return result
+
+
+def _invalid_constant(_value: str) -> Any:
+    raise ReportFormatError([{"code": "non_json_constant"}])
+
+
+def parse_child_report(text: str) -> tuple[dict[str, Any], str]:
+    """Only unwrap a single complete JSON fence and normalize JSON whitespace.
+
+    The standard library parses strictly; Pydantic remains the sole field contract.
+    Never infer missing values, accept partial JSON, strip prose, or discard items.
+    """
+    candidate = text.strip().removeprefix("\ufeff").strip()
+    envelope = "json"
+    fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*",
+                          candidate, flags=re.DOTALL | re.IGNORECASE)
+    if fenced:
+        candidate, envelope = fenced.group(1).strip(), "json_fence"
+    try:
+        data = json.loads(candidate, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+    except ReportFormatError:
+        raise
+    except (ValueError, RecursionError):
+        raise ReportFormatError([{"code": "invalid_json"}]) from None
+    if not isinstance(data, dict):
+        raise ReportFormatError([{"code": "expected_object"}])
+    try:
+        compact = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        compact.encode("utf-8")
+    except (ValueError, UnicodeError, RecursionError):
+        raise ReportFormatError([{"code": "invalid_json_value"}]) from None
+    if len(compact) > MAX_CHILD_RESULT_CHARS:
+        raise ReportFormatError([{"code": "report_too_long"}])
+    try:
+        return ChildReport.model_validate(data).model_dump(), envelope
+    except ValidationError as error:
+        # Feedback includes only trusted field names and Pydantic error codes.
+        # Arbitrary keys, values and error contexts may contain private data.
+        errors = []
+        for item in error.errors(include_input=False, include_context=False, include_url=False)[:12]:
+            loc = item["loc"]
+            entry = {"code": item["type"]}
+            if loc and loc[0] in ChildReport.model_fields:
+                entry["field"] = str(loc[0])
+            errors.append(entry)
+        raise ReportFormatError(errors) from None
+
+
+def report_retry_notice(errors: list[dict[str, str]]) -> str:
+    return (
+        "Your previous candidate report did not satisfy the output contract. "
+        "Validation errors: " + json.dumps(errors, ensure_ascii=False, separators=(",", ":")) +
+        ". Reformat the previous report as one complete JSON object satisfying the supplied schema. "
+        "Preserve its scientific meaning, evidence references, uncertainty and counterevidence; "
+        "combine related items concisely if needed, do not invent evidence or hide limitations. "
+        "Use empty arrays only when appropriate. This is a format correction, not a new investigation. "
+        "Do not call tools."
+    )
 
 
 class Delegation(BaseModel):
