@@ -164,3 +164,13 @@ async def test_advisor_deployment_reference_only_reaches_core_cli(monkeypatch, t
     other = tmp_path / "other-python"
     other.symlink_to(sys.executable)
     assert (await runner.run_json([str(other), *args]))["ref"] is None
+
+def test_cli_and_advisor_usage_not_inferred_from_mcp_ledger(tmp_path):
+    data = view_data()
+    data["observed_tools"] = []
+    data["bindings"][0]["tools"] = []
+    data["bindings"][0]["contributions"] = ["cli"]
+    view = module_bindings.ManagerView.model_validate(data)
+    ledger = Ledger(tmp_path / "ledger.sqlite3")
+    row = module_bindings.project(view, ledger, "pilot")["rows"][0]
+    assert row["use_count"] is None and row["actually_used"] is None

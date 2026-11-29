@@ -229,7 +229,10 @@ def project(view: ManagerView, ledger: Ledger | None, workspace_id: str) -> dict
         identity = InvocationBinding(workspace_id=view.workspace_id,
             generation=view.workspace.generation, installation_id=r.id, module=r.module,
             instance_id=b.instance_id, revision=r.revision, authority_node=b.authority_node)
-        count = ledger.binding_use_count(workspace_id, identity.model_dump()) if ledger is not None else None
+        # The current exact-generation counter observes successful MCP
+        # results, not independent local CLI/Advisor invocations.
+        count = (ledger.binding_use_count(workspace_id, identity.model_dump())
+                 if ledger is not None and b.tools and "mcp" in b.contributions else None)
         rows.append({**r.model_dump(), **b.model_dump(), "declared": True,
             "installed": None if r.installed == "unknown" else r.installed,
             "callable": (False if b.tools and not b.enabled else

@@ -326,6 +326,12 @@ def build_domain_modules_snapshot(
         return {"installed": installed, "callable": False, "version_output": None,
                 "error": "MANAGED_CLI_NOT_VERIFIED"}
 
+    def command_label(slug, legacy, default):
+        if not managed:
+            return Path(legacy).name
+        rows = [e for e in cli_plan.entries if e.module == slug] if cli_plan else []
+        return rows[0].entrypoint if len(rows) == 1 else default
+
     lit_meta = meta("literature", settings.literature_cli)
     lit_probe = probe("literature", settings.literature_cli, ("--help",))
     ps_probe = probe_cli_callable(settings.paperseek_cli, ("--help",))
@@ -379,7 +385,7 @@ def build_domain_modules_snapshot(
             "id": "literature",
             "title": "文献检索与获取 (Literature)",
             "owner": "BioHarness-Modules",
-            "command": Path(settings.literature_cli).name,
+            "command": command_label("literature", settings.literature_cli, "bioharness-literature"),
             "version": lit_meta["version"],
             "source_sha": lit_meta["source_sha"],
             "declared": True,
@@ -427,7 +433,7 @@ def build_domain_modules_snapshot(
             "id": "statistics",
             "title": "统计语义与确定性报告绑定 (Statistics)",
             "owner": "BioHarness-Modules",
-            "command": Path(settings.statistics_cli).name,
+            "command": command_label("statistics", settings.statistics_cli, "bioharness-statistics-report-binding"),
             "version": stat_meta["version"],
             "source_sha": stat_meta["source_sha"],
             "declared": True,
@@ -478,7 +484,7 @@ def build_domain_modules_snapshot(
             "id": "protein-methods",
             "title": "蛋白结构与设计审计 (Protein Methods)",
             "owner": "BioHarness-Modules",
-            "command": Path(settings.protein_cli).name,
+            "command": command_label("protein-methods", settings.protein_cli, "bioharness-protein-methods"),
             "version": pm_ver,
             "source_sha": pm_meta["source_sha"],
             "declared": True,
@@ -988,7 +994,8 @@ async def run_statistics_report_binding(
     redact = path_redactor(workspace)
     base_resp: dict[str, Any] = {
         "action": action,
-        "cli": Path(settings.statistics_cli).name,
+        "cli": ("bioharness-statistics-report-binding" if workspace.id in settings.module_hubs
+                else Path(settings.statistics_cli).name),
         "records_file": records_path.strip(),
         "records_sha256": hashlib.sha256(raw_bytes).hexdigest(),
         "records": records_list,

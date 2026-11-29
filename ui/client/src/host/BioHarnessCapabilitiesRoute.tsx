@@ -1486,7 +1486,7 @@ const BioHarnessCapabilitiesRoute = memo(function BioHarnessCapabilitiesRoute() 
                             </p>
                           )}
                           <p className="text-text-tertiary text-xs">
-                            {tr('仅显示 Manager 权威记录；使用次数限本 Web、精确发行和当前绑定世代。启停由宿主确认所有消费者结束后执行。', 'Manager-authoritative view. Usage is scoped to this Web, exact release and binding generation. The host operator changes bindings after all consumers drain.')}
+                            {tr('仅显示 Manager 权威记录；MCP 使用次数限本 Web、精确发行和当前绑定世代，独立 CLI/Advisor 使用次数不推断。启停由宿主确认所有消费者结束后执行。', 'Manager-authoritative view. MCP usage is scoped to this Web, exact release and binding generation; independent CLI/Advisor usage is not inferred. The host operator changes bindings after all consumers drain.')}
                           </p>
                           {capsData.module_bindings.rows.map((row) => (
                             <div key={row.installation_id + ':' + (row.instance_id ?? '')}
