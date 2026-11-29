@@ -186,6 +186,11 @@ class Runtime:
         self._publish(conversation_id, event)
         return event
 
+    def _finish_operation(self, operation_id: str, state: str, detail: dict) -> None:
+        event = self.ledger.finish_operation_event(operation_id, state, self._scrub(detail))
+        if event is not None:
+            self._publish(event["conversation_id"], event)
+
     def _publish(self, conversation_id: str, event: dict) -> None:
         for queue in list(self._subscribers.get(conversation_id, ())):
             try:
@@ -449,8 +454,9 @@ class Runtime:
         except Exception:
             log.exception("run %s failed unexpectedly", run_id)
         finally:
-            self.ledger.end_run(run_id, state, reason)
-            self._emit(conversation_id, run_id, "run.finished", {"state": state, "reason": reason})
+            event = self.ledger.finish_run_event(run_id, state, self._scrub(reason))
+            if event is not None:
+                self._publish(conversation_id, event)
 
     def _check_cancel(self, run_id: str) -> None:
         if self._cancels[run_id].is_set():
@@ -942,15 +948,9 @@ class Runtime:
             # A task can be cancelled before its coroutine first runs.
             for child_id, _ in tasks:
                 if any(o["id"] == child_id and o["state"] == "STARTED" for o in self.ledger.operations(run_id)):
-                    self.ledger.end_operation(child_id, "UNKNOWN")
-                    self._emit(conversation_id, run_id, "operation.finished", {
-                        "operation_id": child_id, "parent_operation_id": batch_id,
-                        "kind": "subagent", "name": "research_delegate", "state": "UNKNOWN",
+                    self._finish_operation(child_id, "UNKNOWN", {
                         "note": "Delegate ended without a confirmed local result."})
-            self.ledger.end_operation(batch_id, state)
-            self._emit(conversation_id, run_id, "operation.finished", {
-                "operation_id": batch_id, "kind": "delegation", "name": subagents.NAME,
-                "state": state, "output": results, "shared_budget": pool.observed()})
+            self._finish_operation(batch_id, state, {"output": results, "shared_budget": pool.observed()})
 
         # The parent remains the only Agent allowed to submit to Core. Read the
         # actual current state again, because another host may have advanced it.
@@ -1076,11 +1076,7 @@ class Runtime:
                 observed["unstructured_output"] = last_text[:subagents.MAX_CHILD_RESULT_CHARS]
                 observed["output_truncated"] = len(last_text) > subagents.MAX_CHILD_RESULT_CHARS
             observed["report_sha256"] = subagents.digest(observed)
-            self.ledger.end_operation(child_id, state)
-            self._emit(conversation_id, run_id, "operation.finished", {
-                "operation_id": child_id, "parent_operation_id": batch_id,
-                "kind": "subagent", "name": "research_delegate", "state": state,
-                "output": observed})
+            self._finish_operation(child_id, state, {"output": observed})
         return observed
 
     # ---- operations --------------------------------------------------------
@@ -1156,10 +1152,8 @@ class Runtime:
             if budget_pool is not None and reservation is not None:
                 budget_pool.settle(reservation, detail.get("usage"))
                 detail["shared_budget"] = budget_pool.observed()
-            self.ledger.end_operation(operation_id, state)
-            self._emit(conversation_id, run_id, "operation.finished", {
-                "operation_id": operation_id, "kind": "model", "name": model_name,
-                "parent_operation_id": parent_operation_id, "state": state,
+            self._finish_operation(operation_id, state, {
+                "parent_operation_id": parent_operation_id,
                 **({"provider_id": provider_id} if provider_id else {}), **detail})
         if turn.text:
             self._emit(conversation_id, run_id, "subagent.text" if parent_operation_id else "assistant.text", {

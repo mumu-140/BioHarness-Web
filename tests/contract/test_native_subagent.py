@@ -1,4 +1,5 @@
 """Native delegate fan-out over the actual Web runtime, public Core CLI and scripted HTTP provider."""
+import asyncio
 import json
 import shutil
 import threading
@@ -224,6 +225,85 @@ def test_configured_batch_exceeds_former_four_child_cap(tmp_path):
                      e["data"].get("kind") == "delegation")
         assert len(ended["output"]) == 5
         assert all(r["status"] == "SUCCEEDED" for r in ended["output"])
+
+
+def test_delegate_stream_disconnect_replays_completed_report_and_cancel_preserves_it(tmp_path):
+    from bioharness_web.stream import conversation_stream
+
+    parent = Script(tool("science_plan", {"plan": PLAN}),
+                    tool(subagents.NAME, batch("fast", "slow")),
+                    tool("science_submit", SUBMIT))
+
+    def answer(messages, tools):
+        if "You are a bounded research delegate" in messages[0]["content"]:
+            context = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+            fast = context["assigned_task"]["task"] == "fast"
+            return {"text": report("fast candidate" if fast else "slow candidate"),
+                    "delay": 0.05 if fast else 0.15}
+        return parent(messages, tools)
+
+    with Harness(tmp_path, answer, subagents_enabled=True) as h:
+        runtime = h.client.app.state.runtime
+        cid = h.post(text=QUESTION, subagents={"mode": "on"}).json()["conversation"]["id"]
+
+        async def until(after, predicate):
+            stream = conversation_stream(runtime, cid, after)
+            seen = []
+            try:
+                async with asyncio.timeout(25):
+                    async for frame in stream:
+                        data = next((line[6:] for line in frame.splitlines() if line.startswith("data: ")), None)
+                        if data is None:
+                            continue
+                        event = json.loads(data)
+                        if event.get("seq") is not None:
+                            seen.append(event)
+                        if predicate(seen):
+                            return seen
+                raise AssertionError("stream did not reach its expected event")
+            finally:
+                await stream.aclose()
+
+        def child_model_started(events):
+            return sum(e["type"] == "operation.started" and e["data"].get("kind") == "model"
+                       and bool(e["data"].get("parent_operation_id")) for e in events) == 2
+
+        first = h.client.portal.call(until, 0, child_model_started)
+        cursor = first[-1]["seq"]
+        rid = first[-1]["run_id"]
+        # The SSE reader is closed, but the backend still owns both children.
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            completed = [e for e in h.events(cid) if e["type"] == "operation.finished"
+                         and e["data"].get("kind") == "subagent" and e["data"]["state"] == "SUCCEEDED"]
+            if completed:
+                break
+            time.sleep(0.03)
+        else:
+            pytest.fail("child did not complete while disconnected")
+        assert h.conversation(cid)["active_run"]["id"] == rid
+        replay = h.client.portal.call(until, cursor, lambda seen: any(
+            e["type"] == "operation.finished" and e["data"].get("kind") == "subagent"
+            and e["data"]["state"] == "SUCCEEDED" for e in seen))
+        assert replay[-1] == completed[0] and replay[0]["seq"] > cursor
+        cancel = h.client.post(f"{h.url}/{cid}/runs/{rid}/cancel", headers=AUTH)
+        assert cancel.status_code == 202
+        state = h.wait(cid)
+        tail = h.client.portal.call(until, replay[-1]["seq"], lambda seen: any(
+            e["type"] == "run.finished" for e in seen))
+        all_seen = first + replay + tail
+        assert all_seen == h.events(cid)
+        assert len({e["seq"] for e in all_seen}) == len(all_seen)
+        end = next(e["data"] for e in all_seen if e["type"] == "operation.finished"
+                   and e["data"].get("kind") == "delegation")
+        assert end["state"] == "CANCELLED"
+        assert len(end["output"]) == 1 and end["output"][0]["report"]["summary"] == "fast candidate"
+        assert end["shared_budget"]["reserved_tokens"] == 0
+        assert end["shared_budget"]["unknown_requests"] == 1
+        assert finished(all_seen)[-1]["state"] == "CANCELLED"
+        assert not any(name == "science_submit" for name, _ in operations(all_seen, "core"))
+        assert h.now(state["conversation"]["request_id"])["phase"] == "WORK"
+        assert all(o["state"] != "STARTED" for o in runtime.ledger.operations(rid))
 
 
 def test_parent_cancel_awaits_children_and_does_not_submit(tmp_path):

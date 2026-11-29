@@ -264,6 +264,19 @@ class Ledger:
                 "UPDATE runs SET state = ?, ended_at = ?, reason = ? WHERE id = ? AND state = 'RUNNING'",
                 (state, _now(), reason, run_id))
 
+    def finish_run_event(self, run_id: str, state: str, reason: str) -> dict | None:
+        """Commit the terminal run state and its replayable event together."""
+        assert state in RUN_ENDED
+        with self._tx() as db:
+            row = db.execute("SELECT conversation_id FROM runs WHERE id = ? AND state = 'RUNNING'",
+                             (run_id,)).fetchone()
+            if row is None:
+                return None
+            db.execute("UPDATE runs SET state = ?, ended_at = ?, reason = ? WHERE id = ?",
+                       (state, _now(), reason, run_id))
+            return self._insert_event(db, row["conversation_id"], run_id, "run.finished",
+                                      {"state": state, "reason": reason})
+
     def run(self, run_id: str) -> dict | None:
         return self._one("SELECT * FROM runs WHERE id = ?", run_id)
 
@@ -310,6 +323,29 @@ class Ledger:
             self._db.execute(
                 "UPDATE operations SET state = ?, ended_at = ? WHERE id = ? AND state = 'STARTED'",
                 (state, _now(), operation_id))
+
+    def finish_operation_event(self, operation_id: str, state: str,
+                               detail: dict) -> dict | None:
+        """Persist the observed outcome and its event in one existing WAL transaction.
+
+        A restart cannot leave a successful delegate without its recorded report.
+        Operation identity and parent association come from the ledger, not the model.
+        """
+        assert state in OPERATION_ENDED
+        with self._tx() as db:
+            row = db.execute(
+                "SELECT o.*, r.conversation_id FROM operations o JOIN runs r ON r.id = o.run_id "
+                "WHERE o.id = ? AND o.state = 'STARTED'", (operation_id,)).fetchone()
+            if row is None:
+                return None
+            db.execute("UPDATE operations SET state = ?, ended_at = ? WHERE id = ?",
+                       (state, _now(), operation_id))
+            data = {**detail, "operation_id": operation_id, "kind": row["kind"],
+                    "name": row["name"], "state": state}
+            if row["parent_operation_id"] is not None or "parent_operation_id" in data:
+                data["parent_operation_id"] = row["parent_operation_id"]
+            return self._insert_event(db, row["conversation_id"], row["run_id"],
+                                      "operation.finished", data)
 
     def operations(self, run_id: str) -> list[dict]:
         return self._all("SELECT * FROM operations WHERE run_id = ? ORDER BY started_at, id", run_id)
@@ -661,13 +697,17 @@ class Ledger:
         return row
 
     def append(self, conversation_id: str, run_id: str | None, type_: str, data: dict) -> dict:
+        with self._lock:
+            return self._insert_event(self._db, conversation_id, run_id, type_, data)
+
+    @staticmethod
+    def _insert_event(db, conversation_id: str, run_id: str | None, type_: str, data: dict) -> dict:
         at = _now()
         stored = {key: bounded(value) for key, value in data.items()}
-        with self._lock:
-            cursor = self._db.execute(
-                "INSERT INTO events (conversation_id, run_id, type, data, at) VALUES (?, ?, ?, ?, ?)",
-                (conversation_id, run_id, type_, json.dumps(stored, ensure_ascii=False, default=str), at))
-            seq = cursor.lastrowid
+        cursor = db.execute(
+            "INSERT INTO events (conversation_id, run_id, type, data, at) VALUES (?, ?, ?, ?, ?)",
+            (conversation_id, run_id, type_, json.dumps(stored, ensure_ascii=False, default=str), at))
+        seq = cursor.lastrowid
         return {"seq": seq, "conversation_id": conversation_id, "run_id": run_id,
                 "type": type_, "data": stored, "at": at}
 
@@ -691,14 +731,10 @@ class Ledger:
                 "SELECT o.id, o.kind, o.name, o.run_id, r.conversation_id FROM operations o "
                 "JOIN runs r ON r.id = o.run_id WHERE o.state = 'STARTED'").fetchall()]
         for operation in operations:
-            self.end_operation(operation["id"], "UNKNOWN")
-            self.append(operation["conversation_id"], operation["run_id"], "operation.finished", {
-                "operation_id": operation["id"], "kind": operation["kind"], "name": operation["name"],
-                "state": "UNKNOWN", "note": "the service restarted before the outcome was recorded"})
+            self.finish_operation_event(operation["id"], "UNKNOWN", {
+                "note": "the service restarted before the outcome was recorded"})
         for run in runs:
-            self.end_run(run["id"], "INTERRUPTED", "service restarted")
-            self.append(run["conversation_id"], run["id"], "run.finished",
-                        {"state": "INTERRUPTED", "reason": "service restarted"})
+            self.finish_run_event(run["id"], "INTERRUPTED", "service restarted")
         inflight_mods = self._all(
             "SELECT id FROM workspace_module_events WHERE state = 'STARTED'"
         )

@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from bioharness_web.ledger import MAX_EVENT_CHARS, Ledger, RunActive
@@ -86,3 +88,46 @@ def test_after_a_restart_running_becomes_interrupted_and_started_becomes_unknown
     assert after.recover() == []  # nothing left to recover
     after.start_run(conversation)  # and the conversation can be worked on again
     after.close()
+
+
+def test_delegate_outcomes_and_terminal_events_are_atomic_and_recoverable(tmp_path):
+    path = tmp_path / "delegation.sqlite3"
+    book = Ledger(path)
+    cid = book.create_conversation("pilot")["id"]
+    rid = book.start_run(cid)
+    batch = book.start_operation(rid, "delegation", "delegate_subagents")
+    done = book.start_operation(rid, "subagent", "research_delegate", batch)
+    pending = book.start_operation(rid, "subagent", "research_delegate", batch)
+    model = book.start_operation(rid, "model", "fixture", pending)
+    report = {"summary": "Recorded candidate.", "findings": ["A negative finding."]}
+    book._db.execute("CREATE TRIGGER fixture_write_failure BEFORE INSERT ON events "
+                     "BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END")
+    with pytest.raises(sqlite3.IntegrityError):
+        book.finish_operation_event(done, "SUCCEEDED", {"output": {"report": report}})
+    with pytest.raises(sqlite3.IntegrityError):
+        book.finish_run_event(rid, "FINISHED", "fixture")
+    assert book.run(rid)["state"] == "RUNNING"
+    assert all(o["state"] == "STARTED" for o in book.operations(rid))
+    assert book.events(cid) == []
+    book._db.execute("DROP TRIGGER fixture_write_failure")
+    event = book.finish_operation_event(done, "SUCCEEDED", {"output": {"report": report}})
+    assert event["data"]["parent_operation_id"] == batch
+    assert book.finish_operation_event(done, "FAILED", {}) is None
+    book.close()
+    book = Ledger(path)
+    try:
+        assert [r["id"] for r in book.recover()] == [rid]
+        states = {o["id"]: o["state"] for o in book.operations(rid)}
+        assert states == {batch: "UNKNOWN", done: "SUCCEEDED", pending: "UNKNOWN", model: "UNKNOWN"}
+        replay = book.events(cid)
+        assert replay[0] == event
+        assert replay[0]["data"]["output"]["report"] == report
+        terminal = {e["data"]["operation_id"]: e["data"] for e in replay
+                    if e["type"] == "operation.finished"}
+        assert terminal[pending]["parent_operation_id"] == batch
+        assert terminal[model]["parent_operation_id"] == pending
+        assert replay[-1]["data"]["state"] == "INTERRUPTED"
+        assert book.recover() == [] and book.events(cid) == replay
+        assert book.finish_run_event(rid, "FINISHED", "duplicate") is None
+    finally:
+        book.close()
