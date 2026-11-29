@@ -758,8 +758,9 @@ def test_correctness_memory_source_is_not_silently_replaced(tmp_path, monkeypatc
     from bioharness_web import capabilities
     from bioharness_web.cli import ToolError
     ws = Workspace(id="demo", path=tmp_path, evidence_roots=(tmp_path,))
-    settings = SimpleNamespace(mcp_servers={"memory-a": ["a"], "memory-b": ["b"]},
-                               tool_timeout_seconds=5, tool_env_passthrough=(), module_tool_timeout_seconds=5)
+    settings = Settings(service_id="fixture", access_token="fixture-token-0123456789",
+                        workspaces={"demo": ws}, mcp_servers={"memory-a": ("a",), "memory-b": ("b",)},
+                        tool_timeout_seconds=5, tool_env_passthrough=(), module_tool_timeout_seconds=5)
     specs = [SimpleNamespace(name="memory_recall"), SimpleNamespace(name="memory_status"),
              SimpleNamespace(name="memory_expand")]
     async def list_tools(argv, **kwargs):
