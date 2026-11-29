@@ -436,3 +436,26 @@ P2/P3. Retain current half-threshold compaction tail policy only as the
 existing implementation pending P3, not the approved final policy.
 No new dependency, Core/Modules/Eval changes, external CLI configuration,
 main merge or deployment.
+
+**V0.2 P1 window adaptation slice (2026-11-29).** The exact route/model
+contract is operator-reviewed capacity metadata, not a resource quota:
+`BIOHARNESS_WEB_MODEL_WINDOWS` uses the existing deployment settings pattern
+for endpoint|model with source, separate input_tokens or shared_context_tokens,
+and optional documented output_tokens. No guessed alias capacity or default
+200K SDK fallback. Use the documented input limit and, for shared windows,
+the configured/physical output requirement. If output semantics are unknown,
+do not invent a reserve. The effective trigger is the smaller of 500K
+(or explicit user setting) and the verified usable input; explicit disabled
+compaction stays disabled. Direct request estimation now includes current
+function schemas in addition to upstream usage-anchored estimation. Use the
+upstream WrapperModel at the actual formatted summary request to avoid
+sending an estimated oversize summarization input to a reviewed smaller
+window. Preserve raw context and record failure; the main provider still
+determines actual request acceptance (estimated size is not an exact tokenizer
+or a new scientific stop). Receipt records configured/effective thresholds
+and reviewed input capacity. Tests use official SummarizingCompaction and
+FunctionModel, not a live model: window/config tests 10/10. Explicit route
+metadata is not yet configured or verified for real gateway aliases; Web
+editing/inspection of this metadata remains P4. The existing half-threshold
+tail default is retained pending P3. Full regression and live acceptance
+remain open.

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MIN_TOKEN_LENGTH = 16
@@ -87,6 +87,39 @@ class Workspace:
     evidence_roots: tuple[Path, ...]
     # Optional explicitly authorized writable directory inside evidence_roots for small research inputs.
     upload_root: Path | None = None
+
+
+class ModelWindow(BaseModel):
+    """Reviewed endpoint/model capacity metadata, not a host task budget.
+
+    Input and shared-context limits have distinct provider semantics. Do not
+    assume all providers share input and output tokens in one window.
+    """
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    input_tokens: int | None = Field(default=None, gt=0)
+    shared_context_tokens: int | None = Field(default=None, gt=0)
+    output_tokens: int | None = Field(default=None, gt=0)
+    source: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def valid_contract(self) -> "ModelWindow":
+        if not self.source.strip() or (self.input_tokens is None and self.shared_context_tokens is None):
+            raise ValueError("reviewed capacity requires a source and an input or shared window")
+        if self.shared_context_tokens is not None:
+            if self.input_tokens is not None and self.input_tokens > self.shared_context_tokens:
+                raise ValueError("input window exceeds the declared shared window")
+            if self.output_tokens is not None and self.output_tokens >= self.shared_context_tokens:
+                raise ValueError("output capacity leaves no shared input window")
+        return self
+
+    def usable_input(self, configured_output: int | None) -> int | None:
+        bounds = [self.input_tokens] if self.input_tokens is not None else []
+        if self.shared_context_tokens is not None:
+            outputs = [v for v in (configured_output, self.output_tokens) if v is not None]
+            if outputs:
+                bounds.append(max(0, self.shared_context_tokens - min(outputs)))
+        # Unknown output semantics are not a reason to invent a reserve.
+        return min(bounds) if bounds else None
 
 
 @dataclass(frozen=True)
@@ -176,6 +209,8 @@ class Settings:
     subagent_tools: Mapping[str, str] = field(default_factory=dict)
     # Reviewed endpoint|model contracts; an empty mapping enables no explicit effort.
     subagent_efforts: Mapping[str, tuple[str, ...] | list[str]] = field(default_factory=dict)
+    # Exact operator-reviewed route contracts. Empty means unknown, never a guessed model window.
+    model_windows: Mapping[str, ModelWindow | dict] = field(default_factory=dict)
     subagent_token_budget: int | None = None
     subagent_timeout_seconds: float | None = None
 
@@ -207,7 +242,17 @@ class Settings:
     def efforts_for_model(self, base_url: str, name: str) -> tuple[str, ...]:
         return tuple(self.subagent_efforts.get(f"{base_url.rstrip('/')}|{name}", ()))
 
+    def verified_model_window(self, model: ModelSettings) -> ModelWindow | None:
+        raw = self.model_windows.get(f"{model.base_url.rstrip('/')}|{model.name}")
+        return ModelWindow.model_validate(raw) if raw is not None else None
+
     def __post_init__(self) -> None:
+        for key, window in self.model_windows.items():
+            if (not isinstance(key, str) or key.count("|") != 1
+                    or not key.split("|")[0].startswith(("http://", "https://"))
+                    or key.split("|")[0].endswith("/") or not key.split("|")[1].strip()):
+                raise ValueError("model window contracts require a reviewed endpoint|model")
+            ModelWindow.model_validate(window)
         if (set(self.module_hubs) - set(self.workspaces)
                 or any(not isinstance(v, HubEndpoint) for v in self.module_hubs.values())
                 or len({v.url for v in self.module_hubs.values()}) != len(self.module_hubs)
@@ -281,11 +326,15 @@ class Settings:
         efforts = json.loads(get("SUBAGENT_EFFORTS", "{}"))
         if not isinstance(efforts, dict):
             raise ValueError("BIOHARNESS_WEB_SUBAGENT_EFFORTS must be a JSON object")
+        windows = json.loads(get("MODEL_WINDOWS", "{}"))
+        if not isinstance(windows, dict):
+            raise ValueError("BIOHARNESS_WEB_MODEL_WINDOWS must be a JSON object")
         workspaces = parse_workspaces(get("WORKSPACES"))
         return cls(
             subagents_enabled=enabled == "1",
             subagent_tools=allowlist,
             subagent_efforts=efforts,
+            model_windows=windows,
             subagent_token_budget=int(get("SUBAGENT_TOKEN_BUDGET")) if get("SUBAGENT_TOKEN_BUDGET") else None,
             subagent_timeout_seconds=float(get("SUBAGENT_TIMEOUT_SECONDS")) if get("SUBAGENT_TIMEOUT_SECONDS") else None,
             core_call_timeout_seconds=call_timeout,

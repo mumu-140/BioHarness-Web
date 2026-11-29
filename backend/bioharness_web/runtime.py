@@ -1338,7 +1338,12 @@ class Runtime:
                                run_model: ModelClient, threshold: int | None,
                                keep_tokens: int | None, parent_operation_id: str | None,
                                pool: subagents.BudgetPool | None, provider_id: str | None) -> None:
-        if threshold is None or context_tokens(history, instructions, specs) <= threshold:
+        if threshold is None:  # explicit disable: do not override the user's decision
+            return
+        window = self.settings.verified_model_window(run_model.settings)
+        input_capacity = window.usable_input(run_model.settings.max_tokens) if window is not None else None
+        effective_threshold = min(threshold, input_capacity) if input_capacity is not None else threshold
+        if context_tokens(history, instructions, specs) <= effective_threshold:
             return
         reservation = None
         if pool is not None:
@@ -1354,7 +1359,12 @@ class Runtime:
         self._emit(conversation_id, run_id, "operation.started", {
             "operation_id": operation_id, "kind": "model", "name": run_model.settings.name,
             "initiator": "host", **identity})
-        job = asyncio.ensure_future(run_model.compact_history(history, instructions, specs, threshold, keep_tokens))
+        # Explicit tail preference remains stored; fit this invocation to the
+        # actual input ceiling. The upstream half-trigger default is pending P3.
+        effective_keep = min(keep_tokens, effective_threshold) if keep_tokens is not None else None
+        job = asyncio.ensure_future(run_model.compact_history(
+            history, instructions, specs, effective_threshold, effective_keep,
+            input_capacity=input_capacity))
         cancelled = asyncio.ensure_future(self._cancels[run_id].wait())
         state, detail = "CANCELLED", {"note": "compaction cancelled; original context retained"}
         performed = None
@@ -1366,19 +1376,28 @@ class Runtime:
                 performed = job.result()
                 detail = {k: performed[k] for k in ("before_tokens", "after_tokens", "requests", "usage")}
                 detail["applied"] = performed["history"] is not None
+                detail.update(configured_threshold_tokens=threshold,
+                              effective_threshold_tokens=effective_threshold,
+                              reviewed_input_capacity_tokens=input_capacity)
                 state = "SUCCEEDED"
                 if performed["history"] is not None:
                     clean = self._scrub(performed["history"], run_model.settings.api_key)
                     self._emit(conversation_id, run_id, "context.compacted", {
-                        "operation_id": operation_id, **identity, "threshold_tokens": threshold,
+                        "operation_id": operation_id, **identity, "threshold_tokens": effective_threshold,
+                        "configured_threshold_tokens": threshold,
+                        "reviewed_input_capacity_tokens": input_capacity,
                         "before_tokens": performed["before_tokens"], "after_tokens": performed["after_tokens"],
                         "history": clean, "scientific_verification": "unverified_summary"})
                     history[:] = clean
             except Exception as exc:
-                state, detail = "FAILED", {"error": {"code": "COMPACTION_FAILED",
-                    "message": type(exc).__name__}, "note": "original context retained"}
+                code = exc.code if isinstance(exc, ProviderError) else "COMPACTION_FAILED"
+                state, detail = "FAILED", {"error": {"code": code, "message": type(exc).__name__},
+                    "configured_threshold_tokens": threshold,
+                    "effective_threshold_tokens": effective_threshold,
+                    "reviewed_input_capacity_tokens": input_capacity,
+                    "note": "original context retained"}
                 self._emit(conversation_id, run_id, "notice", {"source": "host",
-                    "code": "COMPACTION_FAILED", "text": "Context compaction failed; original context retained."})
+                    "code": code, "text": "Context compaction failed; original context retained."})
         finally:
             cancelled.cancel()
             if not job.done():
@@ -1403,6 +1422,15 @@ class Runtime:
                                     compaction_tokens, compaction_keep_tokens, parent_operation_id,
                                     budget_pool, provider_id)
         self._check_cancel(run_id)
+        window = self.settings.verified_model_window(run_model.settings)
+        input_capacity = window.usable_input(run_model.settings.max_tokens) if window is not None else None
+        if input_capacity is not None:
+            estimate = context_tokens(history, instructions, specs)
+            if estimate > input_capacity:
+                self._emit(conversation_id, run_id, "notice", {"source": "host",
+                    "code": "CONTEXT_WINDOW_ESTIMATE_EXCEEDED",
+                    "text": "Estimated request exceeds the reviewed input window. The provider determines actual acceptance; original records remain available.",
+                    "estimated_input_tokens": estimate, "reviewed_input_capacity_tokens": input_capacity})
         reservation = None
         if budget_pool is not None:
             reservation = budget_pool.reserve(instructions, history, specs, parent_operation_id is not None,

@@ -19,10 +19,11 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.tools import RunContext, ToolDefinition
 from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimits
-from pydantic_ai_harness.compaction import SummarizingCompaction, estimate_context_tokens
+from pydantic_ai_harness.compaction import SummarizingCompaction, estimate_context_tokens, estimate_token_count
 
 from .settings import ModelSettings, SUBAGENT_EFFORT_LEVELS
 
@@ -104,13 +105,49 @@ def _messages(history: Sequence[dict[str, Any]], instructions: str) -> list[Mode
     return messages
 
 
+def _request_context_tokens(messages: Sequence[ModelMessage],
+                            parameters: ModelRequestParameters) -> int:
+    # Direct API tools are not deferred capability reveals. The SDK's historical
+    # usage anchor may already count earlier schemas, but an unanchored estimate
+    # must explicitly include all CURRENT tool definitions, including new ones.
+    definitions = [{"name": t.name, "description": t.description,
+                    "parameters": t.parameters_json_schema}
+                   for t in (*parameters.function_tools, *parameters.output_tools)]
+    extra = [ModelRequest(parts=[UserPromptPart(json.dumps(definitions, ensure_ascii=False))])] if definitions else []
+    # SDK Agent (used only by the summarizer) can carry its system instructions
+    # separately in parameters. Count them if present, conservatively.
+    if parameters.instruction_parts:
+        extra.append(ModelRequest(parts=[UserPromptPart(
+            "\n".join(str(p.content) for p in parameters.instruction_parts))]))
+    fresh = estimate_token_count([*messages, *extra])
+    anchored = estimate_context_tokens(messages, model_request_parameters=parameters)
+    return max(fresh, anchored)
+
+
 def context_tokens(history: Sequence[dict[str, Any]], instructions: str,
                    tools: Sequence[ToolSpec]) -> int:
     parameters = ModelRequestParameters(function_tools=[
         ToolDefinition(name=t.name, description=t.description, parameters_json_schema=t.schema)
         for t in tools])
-    return estimate_context_tokens(_messages(history, instructions),
-                                   model_request_parameters=parameters)
+    return _request_context_tokens(_messages(history, instructions), parameters)
+
+
+class _SummaryWindowGuard(WrapperModel):
+    """Check the actual formatted summarization request, not the old transcript size.
+
+    Reuse the SDK wrapper and normal summarizer; never dispatch tools, change
+    configured output tokens, or create a second research loop here.
+    """
+    def __init__(self, model, input_capacity: int):
+        super().__init__(model)
+        self.input_capacity = input_capacity
+
+    async def request(self, messages, model_settings, model_request_parameters):
+        estimated = _request_context_tokens(messages, model_request_parameters)
+        if estimated > self.input_capacity:
+            raise ProviderError("COMPACTION_INPUT_TOO_LARGE",
+                                "Estimated summary input exceeds the reviewed provider input window; original context retained.")
+        return await super().request(messages, model_settings, model_request_parameters)
 
 
 class ModelClient:
@@ -150,7 +187,8 @@ class ModelClient:
 
     async def compact_history(self, history: Sequence[dict[str, Any]], instructions: str,
                               tools: Sequence[ToolSpec], threshold: int,
-                              keep_tokens: int | None = None) -> dict[str, Any]:
+                              keep_tokens: int | None = None, *,
+                              input_capacity: int | None = None) -> dict[str, Any]:
         """Reuse the upstream Pydantic AI summarizer, not an Agent research runner.
 
         Its internal text-only call has no scientific tools. The host keeps the
@@ -167,8 +205,9 @@ class ModelClient:
             model_settings["max_tokens"] = settings.max_tokens
         if settings.reasoning_effort is not None:
             model_settings["openai_reasoning_effort"] = settings.reasoning_effort
+        summary_model = _SummaryWindowGuard(model, input_capacity) if input_capacity is not None else model
         compact = SummarizingCompaction(
-            model=model, max_tokens=threshold,
+            model=summary_model, max_tokens=threshold,
             keep_tokens=keep_tokens if keep_tokens is not None else threshold // 2,
             tool_return_max_chars=None, preserve_first_user_message=True,
             preserve_loaded_capabilities=False, receipts=False,
