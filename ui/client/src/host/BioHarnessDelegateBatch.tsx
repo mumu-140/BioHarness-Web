@@ -12,6 +12,7 @@ type BatchContextValue = {
   conversationId: string;
   batches: Map<string, DelegateBatch>;
   connected: boolean;
+  lastRecordedAt?: string;
   inspect: (runId: string, operationId: string) => void;
 };
 const BatchContext = createContext<BatchContextValue | null>(null);
@@ -26,7 +27,7 @@ export function DelegateBatchProvider({ conversationId, service, workspace, requ
     ? projectDelegateBatches(events, conversationId, { service, workspace, requestId })
     : new Map<string, DelegateBatch>(), [conversationId, service, workspace, requestId, events]);
   const value = conversationId && service && workspace
-    ? { conversationId, batches, connected, inspect } : null;
+    ? { conversationId, batches, connected, inspect, lastRecordedAt: events[events.length - 1]?.at } : null;
   return <BatchContext.Provider value={value}>{children}</BatchContext.Provider>;
 }
 
@@ -36,11 +37,11 @@ export function DelegateBatchMessage({ message, children }: { message: TMessage;
     message.conversationId === context?.conversationId && !message.isCreatedByUser
     ? context.batches.get(message.messageId) : undefined;
   if (!context || !batch) return <>{children}</>;
-  return <DelegateBatchCard batch={batch} connected={context.connected} inspect={context.inspect} />;
+  return <DelegateBatchCard batch={batch} connected={context.connected} lastRecordedAt={context.lastRecordedAt} inspect={context.inspect} />;
 }
 
-export function DelegateBatchCard({ batch, connected, inspect }: {
-  batch: DelegateBatch; connected: boolean; inspect: BatchContextValue['inspect'];
+export function DelegateBatchCard({ batch, connected, lastRecordedAt, inspect }: {
+  batch: DelegateBatch; connected: boolean; lastRecordedAt?: string; inspect: BatchContextValue['inspect'];
 }) {
   const { zh, tr } = useBhText();
   const counts = new Map<string, number>();
@@ -60,9 +61,12 @@ export function DelegateBatchCard({ batch, connected, inspect }: {
           {duration !== null ? `${duration.toFixed(1)} s · ` : ''}
           {reported.length ? tr(`已报告 ${tokens} tokens`, `${tokens} reported tokens`) : tr('用量未记录', 'Usage not recorded')}
         </span>
+        {!connected && <span className="text-text-tertiary" data-testid="bh-chat-batch-stale">
+          {tr('连接中断；显示已记录状态', 'Disconnected; recorded status only')}
+          {lastRecordedAt && Number.isFinite(Date.parse(lastRecordedAt)) ? ` · ${new Date(lastRecordedAt).toLocaleTimeString()}` : ''}
+        </span>}
         <ChevronDown className="h-3.5 w-3.5 shrink-0 group-open:rotate-180" aria-hidden="true" />
       </summary>
-      {!connected && <p className="text-text-tertiary mt-2">{tr('连接中断；显示已记录状态', 'Disconnected; recorded status only')}</p>}
       <div className="mt-2 space-y-2">
         {batch.children.map((child) => (
           <div key={child.operationId} className="border-border-light space-y-1 border-t pt-2"

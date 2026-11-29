@@ -482,8 +482,11 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
                 </span>
               </div>
 
-              {firstPageQuery.isError && allLoadedItems.length > 0 && (
-                <p role="alert" className="text-xs">Execution refresh unavailable; showing last loaded observations.</p>
+              {(firstPageQuery.isError || !executionLog.connected) && allLoadedItems.length > 0 && (
+                <p role="status" className="text-xs" data-testid="bh-exec-stale">
+                  {tr('执行记录当前未实时确认；显示上次确认记录。', 'Execution observations not currently live; showing last confirmed records.')}
+                  {pagesQuery.dataUpdatedAt ? ` · ${new Date(pagesQuery.dataUpdatedAt).toLocaleTimeString()}` : ''}
+                </p>
               )}
               {firstPageQuery.isLoading ? (
                 <div className="text-text-secondary flex items-center gap-2 py-6 text-sm">

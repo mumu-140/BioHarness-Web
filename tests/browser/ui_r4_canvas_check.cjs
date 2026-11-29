@@ -53,14 +53,71 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     await page.keyboard.press('Escape');
     console.log('PASS actual Web delegation appears on the same canvas; icon opens brief without selecting a scientific step');
 
-    let state;
-    for (let i = 0; i < 140; i++) {
-      const res = await page.request.get(convoPath, { headers });
-      state = await res.json();
-      if (state.active_run === null) break;
-      await page.waitForTimeout(200);
+    // Terminate the actual SSE response in the fixture, not the backend run.
+    const getState = async () => {
+      const response = await fetch(convoPath, { headers });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const getOperations = async () => {
+      const rows = [];
+      let before = null;
+      for (let i = 0; i < 20; i++) {
+        const response = await fetch(convoPath + '/invocations?limit=25' +
+          (before ? '&before=' + encodeURIComponent(before) : ''), { headers });
+        assert.equal(response.status, 200);
+        const data = await response.json();
+        rows.push(...data.items);
+        before = data.next_before;
+        if (!before) return rows;
+      }
+      throw new Error('fixture invocation pagination exceeded bounds');
+    };
+    const beforeOffline = await getOperations();
+    const activeChild = beforeOffline.find(row => row.kind === 'subagent' && row.state === 'STARTED' &&
+      row.input?.task === 'Canvas: slow review');
+    assert.ok(activeChild, 'expected actual running slow child before disconnect');
+    assert.equal((await getState()).active_run?.id, activeChild.run_id);
+    const activeIcon = strip.getByTestId('bh-delegate-icon-' + activeChild.id);
+    await activeIcon.waitFor();
+    await strip.getByTestId('bh-delegate-stale').waitFor({ state: 'hidden' });
+    const cutStream = async (cut) => {
+      const response = await fetch(base + '/__fixture__/conversation-stream?cut=' + (cut ? '1' : '0'),
+        { method: 'POST', headers });
+      assert.equal(response.status, 204);
+    };
+    await cutStream(true);
+    try {
+      const stale = strip.getByTestId('bh-delegate-stale');
+      await stale.waitFor({ timeout: 15000 });
+      assert.match(await stale.innerText(), /Last confirmed records.*\d{1,2}:\d{2}/);
+      assert.equal((await getState()).active_run?.id, activeChild.run_id);
+      let state;
+      for (let i = 0; i < 240; i++) {
+        state = await getState();
+        if (state.active_run === null) break;
+        await page.waitForTimeout(250);
+      }
+      assert.equal(state.active_run, null, 'backend did not settle during browser disconnect');
+      const observed = await getOperations();
+      assert.equal(observed.filter(row => row.kind === 'delegation').length, 1);
+      assert.equal(observed.filter(row => row.kind === 'subagent').length, 4);
+      assert.ok(observed.every(row => row.run_id === activeChild.run_id));
+      assert.equal(observed.find(row => row.id === activeChild.id)?.state, 'SUCCEEDED');
+      assert.equal(observed.filter(row => row.kind === 'core' && row.name === 'science_submit').length, 1);
+      assert.ok(observed.every(row => row.state !== 'STARTED'));
+      assert.match(await activeIcon.getAttribute('aria-label'), /Running|Started/i);
+    } finally {
+      await cutStream(false);
     }
-    assert.equal(state.active_run, null);
+    await strip.getByTestId('bh-delegate-stale').waitFor({ state: 'hidden', timeout: 30000 });
+    await strip.getByRole('button', { name: /Subagent.*Succeeded.*Canvas: slow review/i }).waitFor({ timeout: 30000 }).catch(async () => {
+      // The settled child may move into the bounded overflow after its status changes.
+      await strip.getByTestId('bh-delegate-overflow').click();
+      await page.getByTestId('bh-delegate-brief-' + activeChild.id).getByText('Succeeded', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+    });
+    console.log('PASS real Chromium SSE disconnect retains last confirmed state; same active child settles during stream loss and reconnect refreshes without duplicate dispatch');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await canvas.waitFor();
     await strip.waitFor();
@@ -79,6 +136,22 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     await page.keyboard.press('Escape');
     console.log('PASS completed run reloads actual children; bounded three-icon strip plus overflow; real Core version absent');
 
+    // Use native React Flow controls and a real pan gesture; no fake graph state.
+    const viewportTransform = () => canvas.locator('.react-flow__viewport').evaluate(el => el.style.transform);
+    const initialTransform = await viewportTransform();
+    const zoomIn = canvas.locator('.react-flow__controls-zoomin');
+    const zoomOut = canvas.locator('.react-flow__controls-zoomout');
+    await (await zoomIn.isEnabled() ? zoomIn : zoomOut).click();
+    await page.waitForTimeout(350);
+    const pane = await canvas.locator('.react-flow__pane').boundingBox();
+    assert.ok(pane);
+    await page.mouse.move(pane.x + 35, pane.y + pane.height - 90);
+    await page.mouse.down();
+    await page.mouse.move(pane.x + 102, pane.y + pane.height - 53, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(350);
+    const savedTransform = await viewportTransform();
+    assert.notEqual(savedTransform, initialTransform);
     const success = strip.getByRole('button', { name: /Subagent.*Succeeded/i }).first();
     await success.waitFor();
     const op = (await success.getAttribute('data-testid')).replace('bh-delegate-icon-', '');
@@ -91,6 +164,12 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     await page.getByTestId('bh-delegate-report').getByText(/not independently scientifically verified/i).waitFor();
     await page.getByTestId('bh-delegate-report').getByText(/Canvas: .* candidate\./).first().waitFor({ timeout: 15000 });
     console.log('PASS exact operation drill-down and verified candidate retrieval');
+    await page.goBack();
+    await canvas.waitFor();
+    await page.waitForFunction(expected => document.querySelector('.react-flow__viewport')?.style.transform === expected,
+      savedTransform, { timeout: 15000 });
+    assert.equal(await viewportTransform(), savedTransform);
+    console.log('PASS native canvas pan and zoom restored exactly after returning from execution details');
 
     await page.goto(chat);
     await batchCard.first().waitFor({ timeout: 30000 });

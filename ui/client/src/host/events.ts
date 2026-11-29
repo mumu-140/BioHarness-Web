@@ -80,6 +80,7 @@ export function useBioHarnessConversationEvents(
       if (service) {
         void queryClient.invalidateQueries({ queryKey: bhKeys.invocations(service, workspace, conversationId) }, { cancelRefetch: false });
         void queryClient.invalidateQueries({ queryKey: bhKeys.modules(service, workspace, conversationId) }, { cancelRefetch: false });
+        void queryClient.invalidateQueries({ queryKey: bhKeys.conversation(service, workspace, conversationId) }, { cancelRefetch: false });
       }
       setScoped((prev) => {
         if (prev.ownerKey !== ownerKey) {
@@ -119,6 +120,12 @@ export function useBioHarnessConversationEvents(
         return;
       }
       processedRef.current = { ownerKey, seq: 0 };
+      if (service) {
+        void queryClient.invalidateQueries({ queryKey: bhKeys.invocations(service, workspace, conversationId) });
+        void queryClient.invalidateQueries({ queryKey: bhKeys.modules(service, workspace, conversationId) });
+        void queryClient.invalidateQueries({ queryKey: bhKeys.conversation(service, workspace, conversationId) });
+        void queryClient.invalidateQueries({ queryKey: bhKeys.viewRoot(service, workspace) });
+      }
       setScoped((prev) => {
         if (prev.ownerKey !== ownerKey) {
           return prev;

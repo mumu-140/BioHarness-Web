@@ -23,6 +23,7 @@ import '@xyflow/react/dist/style.css';
 import dagre from '@dagrejs/dagre';
 import type { PlanStep, StepProgress } from './bioharness';
 import type { CanvasDelegate, DelegateCanvasProjection } from './delegateCanvas';
+import { readCanvasViewport, rememberCanvasViewport } from './canvasViewport';
 import { DelegateIconStrip, RequestDelegateStrip, type InspectDelegate } from './BioHarnessDelegateIcons';
 import { isDark, useTheme } from '@librechat/client';
 import { cn } from '~/utils';
@@ -181,6 +182,7 @@ export function layoutPlanGraph(
 export interface CanvasExecutionView {
   projection: DelegateCanvasProjection;
   stale: boolean;
+  lastConfirmedAt?: number;
   hasOlder: boolean;
   loadingOlder: boolean;
   unavailable: boolean;
@@ -196,6 +198,7 @@ export interface BioHarnessPlanGraphProps {
   onSelectStep: (stepId: string) => void;
   fullscreen: boolean;
   execution?: CanvasExecutionView;
+  viewportKey?: string | null;
 }
 
 const BioHarnessPlanGraph = memo(function BioHarnessPlanGraph({
@@ -206,7 +209,9 @@ const BioHarnessPlanGraph = memo(function BioHarnessPlanGraph({
   onSelectStep,
   fullscreen,
   execution,
+  viewportKey = null,
 }: BioHarnessPlanGraphProps) {
+  const initialViewport = useMemo(() => readCanvasViewport(viewportKey), [viewportKey]);
   const { theme } = useTheme();
   const dark = isDark(theme);
   const onSelectRef = useRef(onSelectStep);
@@ -239,8 +244,10 @@ const BioHarnessPlanGraph = memo(function BioHarnessPlanGraph({
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={true}
-        fitView
+        defaultViewport={initialViewport}
+        fitView={!initialViewport}
         fitViewOptions={{ padding: 0.2 }}
+        onMoveEnd={(_event, viewport) => rememberCanvasViewport(viewportKey, viewport)}
         proOptions={{ hideAttribution: true }}
         onNodeClick={(_event, node) => onSelectStep(node.id)}
       >
@@ -250,6 +257,7 @@ const BioHarnessPlanGraph = memo(function BioHarnessPlanGraph({
           <Panel position="top-right" className="max-w-[calc(100%-16px)]">
             <RequestDelegateStrip agents={execution.projection.requestLevel}
               count={execution.projection.count} stale={execution.stale}
+              lastConfirmedAt={execution.lastConfirmedAt}
               hasOlder={execution.hasOlder} loadingOlder={execution.loadingOlder}
               unavailable={execution.unavailable} onLoadOlder={execution.onLoadOlder}
               onInspect={execution.onInspect} />

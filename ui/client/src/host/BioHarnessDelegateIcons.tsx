@@ -139,9 +139,9 @@ export function DelegateIconStrip({ children: agents, onInspect, stale }: {
   );
 }
 
-export function RequestDelegateStrip({ agents, count, stale, hasOlder, loadingOlder, unavailable,
+export function RequestDelegateStrip({ agents, count, stale, lastConfirmedAt, hasOlder, loadingOlder, unavailable,
   onLoadOlder, onInspect }: {
-  agents: CanvasDelegate[]; count: number; stale: boolean; hasOlder: boolean;
+  agents: CanvasDelegate[]; count: number; stale: boolean; lastConfirmedAt?: number; hasOlder: boolean;
   loadingOlder: boolean; unavailable: boolean; onLoadOlder: () => void; onInspect: InspectDelegate;
 }) {
   const { tr } = useBhText();
@@ -158,7 +158,10 @@ export function RequestDelegateStrip({ agents, count, stale, hasOlder, loadingOl
         </>
       )}
       {count > 0 && <p className="text-text-tertiary text-[10px]">{tr(`已加载 ${count} 个子任务`, `${count} loaded subagents`)}</p>}
-      {stale && count > 0 && <p className="text-text-tertiary text-[10px]">{tr('上次确认记录', 'Last confirmed records')}</p>}
+      {stale && count > 0 && <p className="text-text-tertiary text-[10px]" data-testid="bh-delegate-stale">
+        {tr('上次确认记录', 'Last confirmed records')}
+        {lastConfirmedAt ? ` · ${new Date(lastConfirmedAt).toLocaleTimeString()}` : ''}
+      </p>}
       {unavailable && <p className="text-text-secondary text-[10px]" role="status">{tr('执行记录当前不可用', 'Execution observations unavailable')}</p>}
       {hasOlder && <Button type="button" variant="outline" size="sm" className="h-6 text-[10px]"
         disabled={loadingOlder} onClick={onLoadOlder}>{tr('加载较早记录', 'Load older records')}</Button>}

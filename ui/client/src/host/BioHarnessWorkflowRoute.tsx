@@ -33,6 +33,7 @@ import BioHarnessRequestHeader from './BioHarnessRequestHeader';
 import { ScientificReviewCard } from './BioHarnessDomainRenderers';
 import BioHarnessPlanGraph, { type CanvasExecutionView } from './BioHarnessPlanGraph';
 import { projectDelegateCanvas } from './delegateCanvas';
+import { canvasViewportKey } from './canvasViewport';
 import { DelegateIconStrip, RequestDelegateStrip } from './BioHarnessDelegateIcons';
 
 const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
@@ -168,6 +169,7 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
   const stepSubmissions = (routesQuery.routesData?.attempts ?? []).filter(
     (a) => a.request_id === selectedRequestId && a.step_id === activeStepId);
   const currentVersion = nowData?.plan_version;
+  const viewportKey = canvasViewportKey(service, workspace, selectedRequestId, resolvedConversationId, currentVersion, steps);
   const executionItems = useMemo(() => loadedInvocations(observationQuery.data?.pages), [observationQuery.data]);
   // Use a confirmed owner snapshot, not an earlier plan shown while disconnected.
   const linkVersion = confirmedNow && !isStale && !nowQuery.isError && executionLog.connected &&
@@ -178,6 +180,7 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
   const execution: CanvasExecutionView | undefined = showExecution && hasExecutionObservations &&
     runtimeEnabled && resolvedConversationId ? {
     projection, stale: observationQuery.isError || !executionLog.connected,
+    lastConfirmedAt: observationQuery.dataUpdatedAt || undefined,
     unavailable: observationQuery.isError, hasOlder: Boolean(observationQuery.hasNextPage),
     loadingOlder: observationQuery.isFetchingNextPage,
     onLoadOlder: () => { if (!observationQuery.isFetching) void observationQuery.fetchNextPage(); },
@@ -703,6 +706,8 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
 
               {viewMode === 'graph' ? (
                 <BioHarnessPlanGraph
+                  key={viewportKey ?? 'unbound'}
+                  viewportKey={viewportKey}
                   steps={steps}
                   progressSteps={progressSteps}
                   currentStepId={nowData.step?.id ?? null}
@@ -715,7 +720,7 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
                 <>
                 {execution && (
                   <RequestDelegateStrip agents={projection.requestLevel} count={projection.count}
-                    stale={execution.stale} hasOlder={execution.hasOlder}
+                    stale={execution.stale} lastConfirmedAt={execution.lastConfirmedAt} hasOlder={execution.hasOlder}
                     loadingOlder={execution.loadingOlder} unavailable={execution.unavailable}
                     onLoadOlder={execution.onLoadOlder} onInspect={execution.onInspect} />
                 )}
