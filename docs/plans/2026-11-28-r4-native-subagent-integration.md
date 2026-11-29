@@ -215,8 +215,8 @@ git show f9fa23857bb710b989ee46f5f8b79e39b287c355:docs/plans/2026-11-28-r4-nativ
 | P0 已修复源码 | `domain_modules.py`、`api.py` | 删除旧 4 MiB 文献/统计 JSON 拒绝、文献结果保存和下载清单裁剪、100 文件发现提前结束及固定分页终止；新增完整文件身份核对和超过旧阈值的端到端模块适配测试。完整工作区文件枚举和用户请求参数不再受 Web 数字配额阻断；原文件授权及符号链接防护保持不变 |
 | P1 已修复源码 | `domain_modules.py` | Statistics 上游成功退出但无明确科学验证状态时标记 `UNVERIFIED`，不伪造 `PASS`；Ledger `SUCCEEDED` 仅说明技术调用完成。模块原生验证算法仍由 Modules 拥有 |
 | P1 已修复源码 | `model_config.py` / UI | 只允许真实已实现的 OpenAI-compatible Chat Completions 配置进入运行；原生 Anthropic/Gemini 未实现，旧配置保留可检查但作为不可运行；不伪装模型发现，也不引入第二套 Provider 框架 |
-| P2 已修复文案 | `runtime.py` / UI | `standard/concise/thorough` 保留旧标识兼容，显式说明运行语义一致；续接提示不再承诺“深度扩展”增加轮次或上下文容量 |
+| P2 已修复并部署 | `runtime.py` / UI | 只公开标准科研运行这一有效方案，前端隐藏唯一选项而非展示三个同义下拉；`concise/thorough` 仅作为旧 API 请求兼容入口保留，历史 Ledger 不改写；恢复任务只保留真正可用的 Core 续接操作，不再宣称“深度预算” |
 | 验收待继续 | Web 产品 | 本轮最新候选 Linux 后端 271/271、公共契约 75/75、顶层 14/14 通过（互不重叠合计 360/360），独立 Node.js 24.22.3 的前端 TypeScript --noEmit 通过、宿主 Jest 13 suites / 59 tests 通过、全套 npm/Vite 构建通过；**真实浏览器 Chromium、真实 Provider 长程父子执行、实际 Core owner-confirmed step version 与独立科研 Eval 尚未执行本轮最终验收**。历史阶段测试不冒充这些开放项目的证明 |
-| 已切换、独立科研验收未完 | Web 生产 | 2026-11-29 经明确授权，在不改变私有端口、凭据、Core/Modules 挂载和 Web Ledger 的前提下，将独立 Compose 服务从 R2 `6de1b15` 切换到 `4da431e`；保留旧版发布包/配置以便回滚。现有工作区 5 会话、6 已完成运行、120 操作、276 事件切换前后相同。正式接口、静态资源与认证烟测通过；真实科研质量、Chromium 完整端到端和 Eval 仍开放。未推送 GitHub |
+| 已部署、独立科学验收未完 | Web 生产 | 私有服务从 R2 `6de1b15` 经 `4da431e` 切换至 `bb9a427`，沿用既有私有端口、身份认证、Core/Modules 挂载与原 Ledger，保留此前发布包与可精确回滚的配置。正式 HTTP 登录、版本化静态资源及唯一标准策略的 API 验收通过；原有科学执行记录未迁移或删除。Chromium 完整端到端、真实长程模型科研价值及独立 Eval 仍开放。未推送 GitHub |
 
 **分工：** 以上清单是 Web 自身适配/产品和验收工作；Core、Modules、Eval 各自拥有科学权威、专业能力、独立验证，不在本文件建立跨仓库任务执行指令。
