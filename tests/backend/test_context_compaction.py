@@ -22,6 +22,10 @@ async def test_upstream_compaction_checkpoint_preserves_raw_conversation(tmp_pat
     seen = []
     def summarize(messages, info):
         assert not info.function_tools
+        prompt = str(messages)
+        for term in ("denominator", "subgroup", "provenance", "counterevidence",
+                     "superseded decisions", "statistical method", "source references"):
+            assert term in prompt  # Actual upstream request, not merely local settings
         seen.append(messages)
         return ModelResponse(parts=[TextPart("Prior observations retained; uncertainty remains.")])
     model = ModelClient(ModelSettings("http://127.0.0.1:1", "fixture-secret", "fixture"),
@@ -230,11 +234,97 @@ async def test_compaction_checkpoint_reattaches_exact_tool_refs_and_reopens_ledg
         restored = resumed._history(cid)
         assert resumed._referenced_tool_records(restored) == [ref]
         next_run = reopened.start_run(cid)
-        selector = subagents.ToolReturnSelector(run_id=run, operation_id=op,
-            sha256=ref["sha256"], characters=ref["characters"])
-        page = resumed._read_tool_return(convo, ws, next_run, selector)
-        assert page["next_offset"] is None
-        assert json.loads(page["json_excerpt"]) == output
+        selector = subagents.ToolReturnSelector(
+            run_id=run, operation_id=op, sha256=ref["sha256"],
+            characters=subagents.MAX_RECORDED_TOOL_PAGE_CHARS)
+        excerpts = []
+        while True:
+            page = resumed._read_tool_return(convo, ws, next_run, selector)
+            excerpts.append(page["json_excerpt"])
+            if page["next_offset"] is None:
+                break
+            selector = selector.model_copy(update={"offset": page["next_offset"]})
+        assert len(excerpts) >= 2
+        assert json.loads("".join(excerpts)) == output
         reopened.end_run(next_run, "FINISHED")
+    finally:
+        reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_two_compactions_recover_exact_source_without_new_scientific_claims(tmp_path):
+    """Host pointers survive repeated lossy summaries; raw numerical records remain exact."""
+    from bioharness_web import subagents
+    from bioharness_web.settings import Workspace
+
+    summary_calls = []
+    def summarize(messages, info):
+        assert not info.function_tools
+        summary_calls.append(messages)
+        # A model is allowed to omit scientific details; this is NOT evidence.
+        return ModelResponse(parts=[TextPart("Earlier observations are unverified summaries.")])
+
+    ws = Workspace("pilot", tmp_path, (tmp_path,))
+    route = ModelSettings("http://127.0.0.1:1", "fixture-secret", "fixture")
+    settings = Settings("fixture", {"pilot": ws}, "fixture-access-token")
+    model = ModelClient(route, _model=FunctionModel(summarize))
+    path = tmp_path / "ledger.sqlite3"
+    book = Ledger(path)
+    try:
+        convo = book.create_conversation("pilot", "sci-fixture")
+        cid = convo["id"]
+        run = book.start_run(cid)
+        rt = Runtime(settings, book, None, model, None)
+        rt._cancels[run] = asyncio.Event()
+        book.append(cid, run, "user.message", {"text": "Exact original scientific question"})
+        op = book.start_operation(run, "tool", "fixture_observation")
+        source = {"text": "44 of 98 (44.9%) within charophyte TF families",
+                  "rows": ["evidence row %d" % i for i in range(6000)]}
+        ref = {"run_id": run, "operation_id": op,
+               "sha256": subagents.digest(source),
+               "characters": len(subagents.canonical_bytes(source).decode("utf-8")),
+               "tool": "fixture_observation", "state": "SUCCEEDED"}
+        rt._finish_operation(op, "SUCCEEDED", {"output": source,
+            "recorded_output_sha256": ref["sha256"], "recorded_output_status": "complete"})
+        book.append(cid, run, "context.tool_references", {
+            "parent_operation_id": None, "references": [ref]})
+        authoritative = book.events(cid)
+        for cycle in (1, 2):
+            for i in range(12):
+                book.append(cid, run, "assistant.text", {
+                    "text": ("Working observation %d/%d " % (cycle, i)) * 220})
+                book.append(cid, run, "user.message", {"text": "Continue; retain source context."})
+            history = rt._history(cid)
+            assert rt._referenced_tool_records(history) == [ref]
+            await rt._compact_context(cid, run, history, "Current Core instruction",
+                [subagents.TOOL_RETURN_READ_SPEC], model, 2000, 150, None, None, None)
+            assert sum(e["type"] == "context.compacted" for e in book.events(cid)) == cycle
+            assert rt._referenced_tool_records(history) == [ref]
+            assert rt._history(cid) == history
+            assert "Exact original scientific question" in str(history)
+        assert len(summary_calls) == 2
+        assert book.events(cid)[:len(authoritative)] == authoritative
+        book.end_run(run, "FINISHED")
+    finally:
+        book.close()
+
+    reopened = Ledger(path)
+    try:
+        resumed = Runtime(settings, reopened, None, model, None)
+        history = resumed._history(cid)
+        assert resumed._referenced_tool_records(history) == [ref]
+        resumed_run = reopened.start_run(cid)
+        selector = subagents.ToolReturnSelector(run_id=run, operation_id=op,
+            sha256=ref["sha256"], characters=subagents.MAX_RECORDED_TOOL_PAGE_CHARS)
+        pages = []
+        while True:
+            page = resumed._read_tool_return(convo, ws, resumed_run, selector)
+            pages.append(page["json_excerpt"])
+            if page["next_offset"] is None:
+                break
+            selector = selector.model_copy(update={"offset": page["next_offset"]})
+        assert len(pages) > 1
+        assert json.loads("".join(pages)) == source
+        reopened.end_run(resumed_run, "FINISHED")
     finally:
         reopened.close()

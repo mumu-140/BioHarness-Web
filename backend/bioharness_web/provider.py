@@ -212,11 +212,15 @@ class ModelClient:
             tool_return_max_chars=None, preserve_first_user_message=True,
             preserve_loaded_capabilities=False, receipts=False,
             model_settings=model_settings, retries=0,
-            instructions=("Summarize previous conversation context, never execute scientific work. "
-                          "Preserve exact quantitative results, operation IDs, evidence references, "
-                          "negative findings, uncertainty, user constraints and unresolved work. "
-                          "Separate user instructions, tool observations, and model claims. "
-                          "A summary is not new evidence or scientific authority."))
+            instructions=("Summarize prior conversation context without executing scientific work. "
+                          "Organize: research objective; current constraints and superseded decisions; "
+                          "data and provenance; methods and parameters; quantitative findings; "
+                          "counterevidence and limitations; execution and artifacts; unresolved work. "
+                          "Preserve exact measurements, numerator, denominator, subgroup, units, "
+                          "comparator, sample size, statistical method, conditions and source references. "
+                          "Keep tool observations distinct from hypotheses, user instructions and "
+                          "model claims. Do not invent missing numbers, evidence or validation; "
+                          "a summary is never scientific authority."))
         result = await compact.compact(messages, ctx)
         changed = result != messages
         # Historical provider usage describes the old, uncompressed prefix.
