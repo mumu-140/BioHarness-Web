@@ -96,6 +96,7 @@ A Memory candidate is not proof that a task used it. A retrieved item is not pro
 
 ## Engineering workflow
 
+- **Mandatory testing contract:** Read [tests/README.md](tests/README.md) before any Web test, benchmark or live-provider acceptance. Do not introduce test-imposed resource quotas, artificial time/byte/token/request/turn caps, automatic cancellations or truncated scientific results. Soft thresholds can only observe and warn; never change execution or verdict. This applies to OFF/ON/AUTO, independent of a historical bounded pilot.
 - Read this file, README.md, docs/architecture.md and the active V2 plan before implementation.
 - The V2 plan is the single active product roadmap. Update it in place; do not create competing TODO lists or duplicate architecture plans.
 - Existing V1 code and data contracts may be fully refactored. No V1 API, database projection, page layout or deployment compatibility is required unless a later decision identifies a real consumer.
@@ -105,5 +106,5 @@ A Memory candidate is not proof that a task used it. A retrieved item is not pro
 - Binary/document and structured-table previews are authenticated, bounded evidence reads using the same exact anchor and file custody checks as text previews. Never expose arbitrary paths/URLs, label unverifiable live bytes as a recorded version, or treat sampled rows as a full dataset.
 - Keep Core and Modules changes in their own repositories. A Web task must not silently expand into Core schema changes or module-domain implementation.
 - Keep the existing W0 audit and prior Git commits as historical evidence. Record material decisions and remaining work in the sole roadmap; no parallel TODO, new scientific gate or generic infrastructure merely to satisfy an audit.
-- Test public Core/Module contracts with isolated fixtures and bounded real acceptance in the authorized Linux environment. Separate UI tests, runtime contract tests and scientific-quality evaluation.
+- Test public Core/Module contracts with isolated fixtures and resource-unrestricted real acceptance in the authorized Linux environment. No artificial cutoff, timeout or truncation in evaluation; record provider/physical failures separately. Separate UI tests, runtime contract tests and scientific-quality evaluation.
 - Report what is implemented, what was actually tested and what remains unverified as separate facts.

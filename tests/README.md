@@ -1,0 +1,46 @@
+> **强制最高规则｜禁止任何人为资源硬限制、自动截断或人为中止。** BioHarness-Web 的测试、真实模型验收及科研对照，不得施加自行设定的请求次数、Token/成本预算、模型轮次、子任务数、并发数、字符/字节数、模型输出长度或墙钟时间等硬上限；不得达到某个自定阈值就拒绝模型/工具请求、自动取消任务、截取或丢弃数据。**即使需要观测资源，也只能使用不影响执行与数据的软阈值（告警/监测）。任何软阈值触发都不能影响任务、结果或 PASS/FAIL 判定。**
+
+# BioHarness-Web 测试与验收规范
+
+本文件仅约束 **BioHarness-Web** 的测试与验收入口，不修改 Core/Modules/Eval 的职责。它是测试执行规范，不是另一份产品路线图；唯一产品路线仍在 `docs/plans/2026-11-25-research-workspace-v2.md`，R4.1 的实施与验收证据仍记录在既有 R4.1 计划。
+
+## 1. 无人为配额，无静默截断
+
+- **默认无限额。** 不在测试脚本、fixture、模型适配器、API 测试参数、环境变量、CI 命令或运行监视器中添加人工的 `max_requests`、`token_budget`、`max_parent_turns`、`max_child_turns`、`max_children`、`max_concurrency`、`parent_output_tokens`、`child_output_tokens`、`max_tokens`、`timeout_seconds`、`max_bytes`、`time.sleep` 截止判断、`timeout`/自动 kill 等资源切断机制。模型响应由服务商真实能力决定，不用测试层人为缩小。
+- **软阈值只能用于观测。** 可记录模型实际用量、请求次数、耗时、字节数、缓存命中、产物体量，并按可选的软阈值显示告警；不得因此抛异常、取消、截断、降低输出上限、改变模型、跳过剩余步骤或把测试标为失败。
+- **不得截断科学信息。** 不使用隐形的 `[:N]`、`max_chars`、前 N 行、固定报告条数、前 N 个结果、JSON 片段替代完整证据。只有有原始全量记录和可核验分页恢复机制时，UI/模型可以显示明确标记的分页/预览；分页不能代替全量验收。完整原始来源/结果应有已验证的读取路径。
+- **保留真实边界。** 供应商自身的上下文/输出窗口、API 错误与网络故障不是 Web 测试可人为抹去的限制；访问控制、工作区隔离、凭据保密、数据完整性、操作授权和用户显式取消必须保留。真实物理/供应商限制或操作者中断需按来源如实记录，不得伪装成科研失败或成功。
+- **不得靠预算替代终止判定。** 实际停止由 Core 公共科学状态、用户显式取消或真实不可恢复的技术错误决定；任何测试工具的软警告都不参与停止或判分。中间状态和自然结束状态必须分别记录。
+
+## 2. 真实模型对照的执行规则
+
+1. 在获授权 Linux 隔离工作区运行，冻结输入与 SHA-256；OFF、ON、AUTO 使用同一问题、数据、模型与可比的设置。不访问生产、私有科研数据或 Core 私有状态。
+2. 使用配置好的 API 密钥（仅内存读取，禁止打印/复制）；Direct Pydantic AI 的测试入口不得擅自指定输出 Token 或请求超时，不得注入 `SubagentLimits` 配额，不得构造累计传输字节/Token 的抛异常护栏。
+3. 等待真实 Web run 自然结束，监控和告警不中断任务。不因基准耗时更长或请求较多而判负；需要停止时由操作者显式终止并将试验列为 **人工中止 / 未完成**，不计作性能对比。
+4. 分别验收科学结果与执行完整性：`Core.phase`、`Web.run_state`、模型真实 `finish_reason`、工具调用、独立数值与来源核查、Ledger 重连及是否重复执行。Core `DELIVERED` 但 Web `INTERRUPTED` 必须明确列出，不得合并为成功。
+5. 只有成对、同条件、自然完成的结果才能用于质量、成本、速度或委派效益比较；不完整请求、网关缺失容量信息、软阈值提醒与待续接任务均标为未验证/不可比较，不靠放宽安全与来源验证标准刷 PASS。
+6. 旧测试中出现人为硬上限的结果只作为**有边界的历史诊断**保留，不能引用为“无限额默认策略已通过真实验收”。修正测试时保留原始记录和版本，不原地覆盖。
+
+## 3. 可复现入口与验收
+
+- 项目内 P5 真实模型入口：`tests/live/p5_provider_comparison.py`。`tests/live/fixtures/plantgrowth_question.txt` 是公开 PlantGrowth 的冻结 30 行输入，不是为了限制资源而抽样；文件 SHA-256 为 `bfbe0f55768ee942fcc42654d12332d89bdc71e9a0cb14ac49e8a9f1eeb02363`。同一隔离运行目录中原样放入 `question.txt`，分别选择 `off`、`on`；每次运行创建自己的新目录和完整记录。
+- 运行前核查默认 `Settings/SubagentLimits` 资源字段为 `None`（500K 自动压缩作为上下文管理策略，不是任务终止配额），并核查响应输出上限为 `None`。真实服务商模型容量未知时不得猜测。
+- 开发回归和独立科学 Eval 是不同验收层次。科学正确性只能由独立检查支持；测试脚本无配额不等于已经证明运行正确。
+- 发现其他测试中遗留的硬超时、截断和隐式配额，应在相关修复范围内清理或明确标为未修复的规范违例；不能据此降低上述强制规则。
+
+### Linux 独立真实模型验收（需要实际授权、已配置的 API）
+
+```bash
+# 在 fwq10 等获授权 Linux 上；目录必须在 Web Git 仓库之外。
+# 先指定已获授权、容量可监测且持久保存证据的 Linux 隔离测试父目录。
+: "${BH_WEB_TEST_RUNS_ROOT:?Set authorized Linux isolated test-run parent directory}"
+RUN_ROOT=$(mktemp -d "$BH_WEB_TEST_RUNS_ROOT/bh-web-p5-unlimited.XXXXXX")
+install -m 600 tests/live/fixtures/plantgrowth_question.txt "$RUN_ROOT/question.txt"
+# 运行时没有人为请求次数、Token、输出长度、墙钟或字节停止阈值。
+python -B tests/live/p5_provider_comparison.py "$RUN_ROOT" off
+python -B tests/live/p5_provider_comparison.py "$RUN_ROOT" on
+```
+
+结果分别写入 `$RUN_ROOT/off/` 与 `$RUN_ROOT/on/`，不能覆盖原试验。脚本使用服务器端已有模型凭据；不能从 Mac/Windows 运行。只在具备监看和显式停止条件的获授权测试窗口启动实际模型调用。可选 `--warn-requests`、`--warn-tokens`、`--warn-seconds` 是**纯软告警**，不会修改请求、取消任务或触发自动退出。
+
+离线规范回归：`python -B -m pytest -q -p no:cacheprovider tests/test_p5_live_policy.py`。若已有测试含人工截止/截断，应在该测试对应修复中处理；**禁止**将其输出作为无限额正式验收。

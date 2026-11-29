@@ -30,6 +30,7 @@ Core 决定科学进程，Modules 提供专业能力，Web 的技术账本只记
 |---|---|
 | `backend/bioharness_web/` | 唯一 Web 后端 |
 | `ui/` | 固定上游应用前端、必要 UI packages、BioHarness host 适配和依赖锁 |
+| [`tests/README.md`](tests/README.md) | **测试最高规则：禁止人为资源硬限制与截断；软阈值仅监测告警** |
 | `tests/` | 后端、公共契约和浏览器回归 |
 | [AGENTS.md](AGENTS.md) | 开发、职责及安全规则 |
 | [架构](docs/architecture.md) | 当前架构、接口与交互边界 |

@@ -1,0 +1,37 @@
+Analyze the public R datasets::PlantGrowth data (Dobson, 1983): 30 plant dry-weight measurements in a control and two treatment groups. The measurement unit and treatment identities are not specified here. Treat the two treatment-versus-control contrasts independently, then reconcile them. Report n and arithmetic mean for each of ctrl, trt1, trt2; for each treatment versus ctrl report the signed absolute mean difference and signed percentage difference using the control mean as denominator. Also report the pooled mean of the two treatment groups and explain whether pooling conceals the separate treatment patterns. Show calculation provenance from the supplied rows. Do not infer statistical significance, causal mechanism or experimental design details not supported by this input. Use the provided data, with no external literature or tools required. Give the numbers to at least three decimal places (percentages to two decimal places), a clear result table, and limitations.
+
+Source documentation: https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/PlantGrowth.html
+Source data: https://github.com/vincentarelbundock/Rdatasets/blob/master/csv/datasets/PlantGrowth.csv
+
+Data:
+row,weight,group
+1,4.17,ctrl
+2,5.58,ctrl
+3,5.18,ctrl
+4,6.11,ctrl
+5,4.50,ctrl
+6,4.61,ctrl
+7,5.17,ctrl
+8,4.53,ctrl
+9,5.33,ctrl
+10,5.14,ctrl
+11,4.81,trt1
+12,4.17,trt1
+13,4.41,trt1
+14,3.59,trt1
+15,5.87,trt1
+16,3.83,trt1
+17,6.03,trt1
+18,4.89,trt1
+19,4.32,trt1
+20,4.69,trt1
+21,6.31,trt2
+22,5.12,trt2
+23,5.54,trt2
+24,5.50,trt2
+25,5.37,trt2
+26,5.29,trt2
+27,4.92,trt2
+28,6.15,trt2
+29,5.80,trt2
+30,5.26,trt2
