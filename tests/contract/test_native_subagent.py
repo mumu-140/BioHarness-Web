@@ -172,6 +172,16 @@ def test_report_normalization_and_retry_share_child_budget_and_cannot_dispatch(t
         assert counts == {"fenced": 1, "correctable": 2, "refused correction": 2}
         assert [r["status"] for r in outputs] == ["SUCCEEDED", "SUCCEEDED", "FAILED"]
         assert outputs[0]["report"] == outputs[1]["report"] == json.loads(corrected)
+        for output in outputs[:2]:
+            manifest = output["report_artifact"]
+            assert manifest["scientific_verification"] == "unverified"
+            assert manifest["sha256"] == subagents.digest(output["report"])
+            endpoint = f"{h.url}/{cid}/runs/{manifest['run_id']}/subagents/{manifest['operation_id']}/report"
+            response = h.client.get(endpoint, headers=AUTH, params={
+                "request_id": state["conversation"]["request_id"], "sha256": manifest["sha256"]})
+            assert response.status_code == 200
+            assert response.json() == {"manifest": manifest, "report": output["report"]}
+        assert "report_artifact" not in outputs[2]
         assert outputs[0]["report_validation"] == [{"turn": 1, "status": "accepted", "envelope": "json_fence"}]
         assert outputs[1]["report_validation"] == [
             {"turn": 1, "status": "rejected", "errors": [{"field": "unresolved_questions", "code": "too_long"}]},

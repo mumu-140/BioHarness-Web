@@ -1,10 +1,12 @@
 """Read-only operational projections; no Core state is reconstructed here."""
 from dataclasses import replace
+import json
 
 import pytest
 from fastapi.testclient import TestClient
 
 from bioharness_web.app import create_app
+from bioharness_web import subagents
 from bioharness_web.cli import ToolError
 from bioharness_web.provider import ToolSpec
 from bioharness_web.settings import ModelSettings
@@ -65,6 +67,76 @@ def test_timeline_has_real_identity_bounded_payload_and_no_scientific_inference(
         "candidate": "m1", "use": "not recorded", "execution_verified": False}
     assert "native_session" not in result.text and "scientific_verdict" not in result.text
     assert page["next_before"] is None
+
+
+def test_delegate_report_read_is_exact_even_if_the_aggregate_is_omitted(host):
+    client, runtime, conversation = host
+    ledger = runtime.ledger
+    cid, req = conversation["id"], conversation["request_id"]
+    rid = ledger.start_run(cid)
+    batch = ledger.start_operation(rid, "delegation", subagents.NAME)
+    outputs = []
+    for i in range(13):
+        child = ledger.start_operation(rid, "subagent", "research_delegate", batch)
+        report = subagents.ChildReport.model_validate({
+            "summary": "Candidate " + str(i), "findings": ["x" * 1000] * 5,
+            "evidence_refs": [], "counterevidence": [], "limitations": ["Fixture only."],
+            "unresolved_questions": [],
+        }).model_dump()
+        manifest = subagents.report_manifest(
+            report, service=runtime.settings.service_id, workspace="pilot", request_id=req,
+            conversation_id=cid, run_id=rid, operation_id=child, parent_operation_id=batch,
+            context_sha256=subagents.digest({"fixture": True}), task_sha256=subagents.digest(i),
+            model="fixture", provider_id=None)
+        output = {"report": report, "report_artifact": manifest}
+        runtime._finish_operation(child, "SUCCEEDED", {"output": output})
+        outputs.append(output)
+    runtime._finish_operation(batch, "SUCCEEDED", {"output": outputs})
+    ledger.finish_run_event(rid, "FINISHED", "fixture")
+    page = client.get(url(conversation) + "/invocations", headers=AUTH).json()
+    aggregate = next(x for x in page["items"] if x["id"] == batch)
+    assert aggregate["output"]["omitted"] is True
+    for output in outputs:
+        manifest = output["report_artifact"]
+        endpoint = url(conversation) + f"/runs/{rid}/subagents/{manifest['operation_id']}/report"
+        args = {"request_id": req, "sha256": manifest["sha256"]}
+        response = client.get(endpoint, params=args, headers=AUTH)
+        assert response.status_code == 200
+        assert response.json() == {"manifest": manifest, "report": output["report"]}
+        assert response.headers["cache-control"] == "no-store"
+    assert client.get(endpoint, params=args).status_code == 401
+    assert client.get(endpoint, params={**args, "request_id": "sci-other"}, headers=AUTH).status_code == 404
+    assert client.get(endpoint.replace(rid, "run-other"), params=args, headers=AUTH).status_code == 404
+    assert client.get(endpoint, params={**args, "sha256": "0" * 64}, headers=AUTH).status_code == 409
+    assert client.get(endpoint, params={**args, "sha256": "invalid"}, headers=AUTH).status_code == 422
+    other = ledger.create_conversation("pilot", "sci-other")
+    assert client.get(endpoint.replace(cid, other["id"]), params={**args, "request_id": "sci-other"},
+                      headers=AUTH).status_code == 404
+    # Simulate storage corruption in the fixture only; never return changed bytes under an old hash.
+    target = manifest["operation_id"]
+    ledger._db.execute("UPDATE events SET data=json_set(data, '$.output.report.summary', 'changed') "
+                       "WHERE type='operation.finished' AND json_extract(data, '$.operation_id')=?", (target,))
+    changed = client.get(endpoint, params=args, headers=AUTH)
+    assert changed.status_code == 409 and "DELEGATE_REPORT_CHANGED" in changed.text
+
+
+def test_delegate_report_never_invents_a_manifest_for_failed_or_legacy_records(host):
+    client, runtime, conversation = host
+    cid, req = conversation["id"], conversation["request_id"]
+    rid = runtime.ledger.start_run(cid)
+    batch = runtime.ledger.start_operation(rid, "delegation", subagents.NAME)
+    child = runtime.ledger.start_operation(rid, "subagent", "research_delegate", batch)
+    runtime._finish_operation(child, "SUCCEEDED", {"output": {"report": {"summary": "Legacy candidate."}}})
+    endpoint = url(conversation) + f"/runs/{rid}/subagents/{child}/report"
+    response = client.get(endpoint, params={"request_id": req, "sha256": "0" * 64}, headers=AUTH)
+    assert response.status_code == 409 and "DELEGATE_REPORT_UNAVAILABLE" in response.text
+    failed = runtime.ledger.start_operation(rid, "subagent", "research_delegate", batch)
+    runtime._finish_operation(failed, "FAILED", {"output": {"report": None}})
+    response = client.get(endpoint.replace(child, failed),
+                          params={"request_id": req, "sha256": "0" * 64}, headers=AUTH)
+    assert response.status_code == 409 and "DELEGATE_REPORT_UNAVAILABLE" in response.text
+    runtime._finish_operation(batch, "SUCCEEDED", {})
+    runtime.ledger.finish_run_event(rid, "FINISHED", "fixture")
 
 
 def test_pagination_does_not_join_other_operations_or_conversations(host):

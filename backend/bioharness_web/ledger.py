@@ -96,10 +96,10 @@ def new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(8)}"
 
 
-def bounded(value: Any) -> Any:
+def bounded(value: Any, max_chars: int = MAX_EVENT_CHARS) -> Any:
     """`value`, or a marked stand-in when its JSON form is too long to keep."""
     text = json.dumps(value, ensure_ascii=False, default=str)
-    if len(text) <= MAX_EVENT_CHARS:
+    if len(text) <= max_chars:
         return value
     return {"omitted": True, "characters": len(text), "head": text[:2000]}
 
@@ -653,7 +653,8 @@ class Ledger:
         }
 
     # ---- events ----------------------------------------------------------
-    def invocation_page(self, conversation_id: str, before: int | None, limit: int) -> dict:
+    def invocation_page(self, conversation_id: str, before: int | None, limit: int, *,
+                        run_id: str | None = None, operation_id: str | None = None) -> dict:
         """Newest operations first, with only their own observed start/end payloads.
 
         Read rows and events in one SQLite snapshot. Rowid is a stable pagination
@@ -669,8 +670,9 @@ class Ledger:
             " AND json_extract(e.data, '$.operation_id') = o.id ORDER BY e.seq DESC LIMIT 1) AS finished "
             "FROM operations o JOIN runs r ON r.id = o.run_id "
             "WHERE r.conversation_id = ? AND (? IS NULL OR o.rowid < ?) "
+            "AND (? IS NULL OR o.run_id = ?) AND (? IS NULL OR o.id = ?) "
             "ORDER BY o.rowid DESC LIMIT ?",
-            conversation_id, before, before, limit + 1)
+            conversation_id, before, before, run_id, run_id, operation_id, operation_id, limit + 1)
         more = len(rows) > limit
         items = []
         for row in rows[:limit]:
@@ -681,8 +683,13 @@ class Ledger:
                 "input": started.get("input"), "output": finished.get("output"),
                 "error": finished.get("error"), "note": finished.get("note"),
                 "initiator": started.get("initiator"),
-                "details": {key: value for key, value in finished.items() if key not in {
-                    "operation_id", "kind", "name", "server", "state", "output", "error", "note"}},
+                "details": {
+                    **{key: started[key] for key in ("request_id", "context_sha256", "task_sha256",
+                       "step_link", "reviewed_contract_sha256", "model", "provider_id", "reasoning_effort")
+                       if key in started},
+                    **{key: value for key, value in finished.items() if key not in {
+                        "operation_id", "kind", "name", "server", "state", "output", "error", "note"}},
+                },
             })
         return {"items": items, "next_before": items[-1]["cursor"] if more else None}
 

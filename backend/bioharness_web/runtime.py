@@ -20,7 +20,7 @@ from typing import Any
 from . import inputs, mcp_tools, subagents
 from .cli import ToolError
 from .core import MODEL_TOOLS, MUTATING, CoreHost
-from .ledger import Ledger, RunActive
+from .ledger import Ledger, RunActive, bounded
 from .provider import ModelClient, ProviderError, ToolCall, ToolSpec
 from .settings import ModelSettings, Settings, SubagentLimits, Workspace
 
@@ -234,6 +234,39 @@ class Runtime:
             "note": "Observed technical operations only; not scientific validation. "
                     "Missing or omitted payloads remain unknown. Refetch for live changes.",
             **page})
+
+    def delegate_report(self, workspace_id: str, conversation_id: str, request_id: str,
+                        run_id: str, operation_id: str, sha256: str) -> dict:
+        """Read one recorded candidate, without following model-supplied paths or URLs."""
+        conversation = self._conversation(workspace_id, conversation_id)
+        missing = RuntimeRefusal("DELEGATE_REPORT_NOT_FOUND", "No report at this identity.", 404)
+        if conversation["request_id"] != request_id:
+            raise missing
+        rows = self.ledger.invocation_page(conversation_id, None, 1,
+                                          run_id=run_id, operation_id=operation_id)["items"]
+        if not rows or rows[0]["kind"] != "subagent":
+            raise missing
+        row = rows[0]
+        output = row.get("output")
+        if row["state"] != "SUCCEEDED" or not isinstance(output, dict):
+            raise RuntimeRefusal("DELEGATE_REPORT_UNAVAILABLE", "No complete recorded candidate report.")
+        manifest, report = output.get("report_artifact"), output.get("report")
+        if not isinstance(manifest, dict) or not isinstance(report, dict):
+            raise RuntimeRefusal("DELEGATE_REPORT_UNAVAILABLE", "No complete recorded candidate manifest.")
+        identity = {"service": self.settings.service_id, "workspace": workspace_id,
+                    "request_id": request_id, "conversation_id": conversation_id,
+                    "run_id": run_id, "operation_id": operation_id,
+                    "parent_operation_id": row["parent_operation_id"]}
+        if any(manifest.get(k) != v for k, v in identity.items()):
+            raise missing
+        if (manifest.get("sha256") != sha256 or subagents.digest(report) != sha256
+                or manifest.get("bytes") != len(subagents.canonical_bytes(report))):
+            raise RuntimeRefusal("DELEGATE_REPORT_CHANGED", "Recorded report does not match the requested hash.")
+        payload = {"manifest": manifest, "report": report}
+        cleaned = self._cleaner(self._workspace(conversation))(payload)
+        if cleaned != payload:
+            raise RuntimeRefusal("DELEGATE_REPORT_REDACTED", "Current redaction prevents returning this exact report.")
+        return payload
 
     def modules(self, workspace_id: str, conversation_id: str) -> dict:
         conversation = self._conversation(workspace_id, conversation_id)
@@ -863,6 +896,11 @@ class Runtime:
         context = {k: fresh[k] for k in ("request_id", "question", "original_task_text",
                    "mainline", "phase", "action", "step", "instruction", "plan_version")
                    if k in fresh}
+        context["provenance"] = {
+            "source": "science_now", "authority": "core",
+            "scientific_verification": "not_independently_verified",
+            "assigned_task": "parent_proposal",
+        }
         plan = fresh.get("plan")
         if isinstance(plan, dict):
             context["plan_context"] = {k: plan[k] for k in ("objective", "limits", "question_type", "requirements")
@@ -904,6 +942,13 @@ class Runtime:
                     "operation_id": child_id, "parent_operation_id": batch_id,
                     "kind": "subagent", "name": "research_delegate", "initiator": "host",
                     "task_sha256": subagents.digest({"context": context, "task": task_data}),
+                    "context_sha256": subagents.digest(context),
+                    "request_id": conversation["request_id"],
+                    **({"step_link": {"request_id": conversation["request_id"],
+                                      "step_id": fresh["step"]["id"],
+                                      "plan_version": fresh["plan_version"],
+                                      "source": "science_now"}}
+                       if type(fresh.get("plan_version")) is int and fresh["plan_version"] > 0 else {}),
                     "input": task_data, "allowed_tools": sorted(allowed),
                     "model": child_model.settings.name, "provider_id": delegation.provider_id,
                     "reasoning_effort": delegation.effort_snapshot()})
@@ -1071,10 +1116,21 @@ class Runtime:
             observed = {"operation_id": child_id, "status": state, "reason": reason,
                         "report": report or None}
             if validation_attempts:
-                observed["report_validation"] = validation_attempts
+                observed["report_validation"] = bounded(validation_attempts, 12_000)
+                observed["report_validation_count"] = len(validation_attempts)
             if not report and last_text:
                 observed["unstructured_output"] = last_text[:subagents.MAX_CHILD_RESULT_CHARS]
                 observed["output_truncated"] = len(last_text) > subagents.MAX_CHILD_RESULT_CHARS
+            # Keep the bounded candidate in its existing independent terminal event.
+            # A large batch's aggregate preview may be omitted, never its individual report.
+            if report and state == "SUCCEEDED":
+                observed["report_artifact"] = subagents.report_manifest(
+                    report, service=self.settings.service_id, workspace=workspace.id,
+                    request_id=conversation["request_id"], conversation_id=conversation_id,
+                    run_id=run_id, operation_id=child_id, parent_operation_id=batch_id,
+                    context_sha256=subagents.digest(context),
+                    task_sha256=subagents.digest({"context": context, "task": task}),
+                    model=child_model.settings.name, provider_id=provider_id)
             observed["report_sha256"] = subagents.digest(observed)
             self._finish_operation(child_id, state, {"output": observed})
         return observed
@@ -1301,6 +1357,8 @@ class Runtime:
         operation_id = self.ledger.start_operation(run_id, "tool", call.name, parent_operation_id)
         self._emit(conversation_id, run_id, "operation.started", {
             "operation_id": operation_id, "kind": "tool", "name": call.name, "server": server,
+            **({"reviewed_contract_sha256": subagents.fingerprint(_spec)}
+               if parent_operation_id is not None else {}),
             "parent_operation_id": parent_operation_id, "initiator": "model", "input": redact(arguments)})
         state, detail = "UNKNOWN", {}
         result: Any

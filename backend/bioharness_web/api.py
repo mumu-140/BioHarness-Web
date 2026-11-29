@@ -354,6 +354,17 @@ def create_runtime_router(
         except RuntimeRefusal as error:
             raise _refusal(error) from None
 
+    @router.get("/{conversation_id}/runs/{run_id}/subagents/{operation_id}/report")
+    def delegate_report(workspace_id: str, conversation_id: str, run_id: str, operation_id: str,
+                        request_id: str = Query(..., min_length=1, max_length=256),
+                        sha256: str = Query(..., pattern=r"^[0-9a-f]{64}$")):
+        workspace_exists(workspace_id)
+        try:
+            return runtime.delegate_report(workspace_id, conversation_id, request_id,
+                                           run_id, operation_id, sha256)
+        except RuntimeRefusal as error:
+            raise _refusal(error) from None
+
     @router.post("/{conversation_id}/runs", status_code=202)
     async def new_run(workspace_id: str, conversation_id: str, body: NewRun):
         workspace_exists(workspace_id)

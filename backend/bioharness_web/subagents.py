@@ -149,9 +149,29 @@ def fingerprint(spec: ToolSpec) -> str:
                    "destructive_hint": spec.destructive_hint})
 
 
+def canonical_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
 def digest(value: Any) -> str:
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                                    separators=(",", ":")).encode("utf-8")).hexdigest()
+    return hashlib.sha256(canonical_bytes(value)).hexdigest()
+
+
+def report_manifest(report: dict, *, service: str, workspace: str, request_id: str,
+                    conversation_id: str, run_id: str, operation_id: str,
+                    parent_operation_id: str, context_sha256: str, task_sha256: str,
+                    model: str, provider_id: str | None) -> dict:
+    """Identity of a bounded, redacted candidate in its existing operation event."""
+    return {
+        "kind": "delegate_candidate_report", "media_type": "application/json",
+        "service": service, "workspace": workspace, "request_id": request_id,
+        "conversation_id": conversation_id, "run_id": run_id, "operation_id": operation_id,
+        "parent_operation_id": parent_operation_id,
+        "context_sha256": context_sha256, "task_sha256": task_sha256,
+        "model": model, "provider_id": provider_id,
+        "sha256": digest(report), "bytes": len(canonical_bytes(report)),
+        "validation": "schema_validated", "scientific_verification": "unverified",
+    }
 
 
 @dataclass(frozen=True)
