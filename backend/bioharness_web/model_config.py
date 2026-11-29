@@ -258,7 +258,9 @@ class ModelConfigStore:
                     "has_api_key": bool(key.strip()),
                     "api_key_masked": mask_api_key(key),
                     "models": list(p.get("models") or []),
-                    "enabled": bool(p.get("enabled", True)),
+                    # Keep legacy native profiles visible but non-runnable.
+                    "enabled": bool(p.get("enabled", True))
+                               and p.get("protocol", "openai-compatible") == "openai-compatible",
                     "source": p.get("source", "user"),
                 }
             )
@@ -285,7 +287,7 @@ class ModelConfigStore:
         chat_pid = str(chat_slot.get("provider_id") or "")
         chat_model = str(chat_slot.get("model") or "").strip()
         for p in self._state.get("providers", []):
-            if not p.get("enabled", True):
+            if not p.get("enabled", True) or p.get("protocol", "openai-compatible") != "openai-compatible":
                 continue
             base_url = str(p.get("base_url") or "").strip()
             api_key = str(p.get("api_key") or "").strip()
@@ -326,6 +328,9 @@ class ModelConfigStore:
                 422,
                 {"origin": "web", "code": "MODEL_PROVIDER_UNAVAILABLE", "message": f"模型服务商 {pid} 未启用或不存在。"},
             )
+        if provider.get("protocol", "openai-compatible") != "openai-compatible":
+            raise HTTPException(422, {"origin": "web", "code": "MODEL_PROTOCOL_UNSUPPORTED",
+                "message": "此服务商是未实现的原生协议，不能使用 OpenAI-compatible 模型调用器。"})
         base_url = str(provider.get("base_url") or "").strip()
         api_key = str(provider.get("api_key") or "").strip()
         if not base_url or not api_key:
@@ -364,7 +369,7 @@ class ModelConfigStore:
             (p for p in self._state.get("providers", []) if p.get("id") == pid and p.get("enabled", True)),
             None,
         )
-        if not provider:
+        if not provider or provider.get("protocol", "openai-compatible") != "openai-compatible":
             return None
         base_url = str(provider.get("base_url") or "").strip()
         api_key = str(provider.get("api_key") or "").strip()
@@ -386,6 +391,9 @@ class ModelConfigStore:
             if provider_id
             else None
         )
+        if existing is not None and existing.get("protocol", "openai-compatible") != "openai-compatible":
+            raise HTTPException(422, {"origin": "web", "code": "MODEL_PROTOCOL_UNSUPPORTED",
+                "message": "原生协议未实现，不能以 OpenAI-compatible /models 查询代替。"})
         resolved_url = (base_url or (existing or {}).get("base_url") or "").strip()
         resolved_key = (
             api_key.strip()
@@ -411,6 +419,12 @@ class ModelConfigStore:
                 )
             seen_ids.add(item.id)
             prev = existing_by_id.get(item.id)
+            if item.protocol != "openai-compatible":
+                # Only preserve old native profiles if disabled, so a historic
+                # record can remain inspectable without pretending to be usable.
+                if prev is None or prev.get("protocol") != item.protocol or item.enabled:
+                    raise HTTPException(422, {"origin": "web", "code": "MODEL_PROTOCOL_UNSUPPORTED",
+                        "message": "当前仅支持 OpenAI-compatible；原生 Anthropic/Gemini 尚未实现。"})
             if item.clear_api_key:
                 key = ""
             elif item.api_key is not None and item.api_key.strip():
@@ -430,6 +444,11 @@ class ModelConfigStore:
                     "source": (prev or {}).get("source", "user"),
                 }
             )
+        selected_chat_pid = body.slots.chat.provider_id
+        selected_chat = next((p for p in next_providers if p["id"] == selected_chat_pid), None)
+        if selected_chat is not None and selected_chat["protocol"] != "openai-compatible":
+            raise HTTPException(422, {"origin": "web", "code": "MODEL_PROTOCOL_UNSUPPORTED",
+                "message": "默认科研对话不能绑定未实现原生协议的服务商。"})
         limits = self.subagent_limits().model_dump()
         if body.subagent_limits is not None:
             limits.update(body.subagent_limits.model_dump(exclude_unset=True))

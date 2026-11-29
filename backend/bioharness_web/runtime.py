@@ -31,10 +31,10 @@ def run_strategies(settings: Settings) -> list[dict[str, Any]]:
     return [{"id": ident, "label": zh, "label_en": en,
              "max_turns": settings.max_model_turns_per_run,
              "context_chars": settings.model_context_chars,
-             "description": "科研完成由 Core 决定；资源阈值仅作监测告警，不会中断执行。"}
-            for ident, zh, en in (("standard", "标准", "Standard"),
-                                   ("concise", "快速紧凑", "Concise"),
-                                   ("thorough", "深度扩展", "Thorough"))]
+             "description": "三种历史标识当前执行语义相同；Core 决定科研进程，资源阈值只用于软告警。"}
+            for ident, zh, en in (("standard", "标准科研运行", "Standard scientific run"),
+                                   ("concise", "旧兼容：等同标准", "Legacy concise (identical to standard)"),
+                                   ("thorough", "旧兼容：等同标准", "Legacy thorough (identical to standard)"))]
 
 
 def resolve_strategy_budget(settings: Settings, strategy_id: str | None) -> dict[str, Any]:

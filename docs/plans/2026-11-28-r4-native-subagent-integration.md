@@ -210,13 +210,13 @@ git show f9fa23857bb710b989ee46f5f8b79e39b287c355:docs/plans/2026-11-28-r4-nativ
 
 ## 8. 本轮待修与发布前验收
 
-| 优先级 | 所属 | 仍需处理（当前源码审计结论） |
+| 优先级 | 所属 | 本轮独立 Web 修复候选与剩余要求（2026-11-29） |
 |---|---|---|
-| P0 | `domain_modules.py` | 旧 4 MiB artifact/report bundle 硬拒绝与 100 文件发现提前结束；不得丢失或强制截断可授权科研结果，必须提供完整读取或可继续分页 |
-| P1 | `domain_modules.py` | Statistics 结构化状态缺失时不能自行标记 `PASS`；技术调用成功与模块科学验证必须区分 |
-| P1 | `model_config.py` / `provider.py` | UI 可选 Anthropic/Gemini 原生协议与实际 OpenAI-compatible 调用的差异必须诚实处理，未经原生实现和验收不得声称支持 |
-| P2 | `runtime.py` / UI | standard/concise/thorough 策略真实语义应明示；无效果的选项合并或说明，不另增第二个科学调度器 |
-| 验收 | Web 产品 | 完整前端构建/类型/浏览器、真实 Provider 长程父子执行、完整文件与来源恢复、实际 Core owner-confirmed step version 和独立科研 Eval |
-| 发布 | Web 生产 | 保留目前 R2 的独立运行记录；审批新的部署、重启、回滚和授权之后才能切换 |
+| P0 已修复源码 | `domain_modules.py`、`api.py` | 删除旧 4 MiB 文献/统计 JSON 拒绝、文献结果保存和下载清单裁剪、100 文件发现提前结束及固定分页终止；新增完整文件身份核对和超过旧阈值的端到端模块适配测试。完整工作区文件枚举和用户请求参数不再受 Web 数字配额阻断；原文件授权及符号链接防护保持不变 |
+| P1 已修复源码 | `domain_modules.py` | Statistics 上游成功退出但无明确科学验证状态时标记 `UNVERIFIED`，不伪造 `PASS`；Ledger `SUCCEEDED` 仅说明技术调用完成。模块原生验证算法仍由 Modules 拥有 |
+| P1 已修复源码 | `model_config.py` / UI | 只允许真实已实现的 OpenAI-compatible Chat Completions 配置进入运行；原生 Anthropic/Gemini 未实现，旧配置保留可检查但作为不可运行；不伪装模型发现，也不引入第二套 Provider 框架 |
+| P2 已修复文案 | `runtime.py` / UI | `standard/concise/thorough` 保留旧标识兼容，显式说明运行语义一致；续接提示不再承诺“深度扩展”增加轮次或上下文容量 |
+| 验收待继续 | Web 产品 | 本轮最新候选 Linux 后端 271/271、公共契约 75/75、顶层 14/14 通过（互不重叠合计 360/360），独立 Node.js 24.22.3 的前端 TypeScript --noEmit 通过、宿主 Jest 13 suites / 59 tests 通过、全套 npm/Vite 构建通过；**真实浏览器 Chromium、真实 Provider 长程父子执行、实际 Core owner-confirmed step version 与独立科研 Eval 尚未执行本轮最终验收**。历史阶段测试不冒充这些开放项目的证明 |
+| 发布待审批 | Web 生产 | R2 的独立服务继续运行；开发源码集成、生产部署、真实科研质量分别验收；不自动推送 GitHub 或切换运行服务 |
 
 **分工：** 以上清单是 Web 自身适配/产品和验收工作；Core、Modules、Eval 各自拥有科学权威、专业能力、独立验证，不在本文件建立跨仓库任务执行指令。

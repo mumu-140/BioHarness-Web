@@ -349,3 +349,71 @@ def test_inflight_run_keeps_model_snapshot_across_reconfigure(tmp_path: Path):
     finally:
         srv_a.shutdown()
         srv_b.shutdown()
+
+
+def test_native_protocol_cannot_be_enabled_without_native_provider_implementation(tmp_path: Path):
+    """Old protocol labels are metadata, not an implicit OpenAI adapter."""
+    import json
+    import pytest
+    from fastapi import HTTPException
+    from bioharness_web.model_config import ModelConfigStore, UpdateModelConfigBody
+
+    app, client, headers, cfg_path = _make_app(tmp_path)
+    with client:
+        initial = client.get("/api/settings/models", headers=headers).json()
+        native = {
+            "id": "native-old", "name": "Stored native endpoint",
+            "protocol": "anthropic", "base_url": "https://api.anthropic.com",
+            "models": ["claude-labeled"], "api_key": "fixture-credential",
+            "enabled": True,
+        }
+        attempted = client.put("/api/settings/models", headers=headers, json={
+            "providers": [native], "slots": initial["slots"],
+        })
+        assert attempted.status_code == 422
+        assert attempted.json()["detail"]["code"] == "MODEL_PROTOCOL_UNSUPPORTED"
+        assert not cfg_path.exists()
+
+        env_provider = {
+            "id": "env-default", "name": "OpenAI fixture",
+            "protocol": "openai-compatible", "base_url": "http://127.0.0.1:9999/v1",
+            "models": ["env/default-model"], "enabled": True,
+        }
+        assert client.put("/api/settings/models", headers=headers,
+                          json={"providers": [env_provider], "slots": initial["slots"]}).status_code == 200
+
+    old_data = json.loads(cfg_path.read_text())
+    native.pop("api_key")  # inject legacy persisted data WITHOUT credentials in output views
+    old_data["providers"][0]["protocol"] = "gemini"
+    old_data["providers"][0]["enabled"] = True
+    cfg_path.write_text(json.dumps(old_data))
+    restored = ModelConfigStore(app.state.runtime.settings)
+    public = restored.public_view("env/default-model")
+    assert public["providers"][0]["protocol"] == "gemini"
+    assert public["providers"][0]["enabled"] is False
+    assert "api_key" not in public["providers"][0]
+    assert restored.resolve_chat_settings() is None
+    assert restored.available_models() == []
+    with pytest.raises(HTTPException) as refusal:
+        restored.resolve_model_override("env-default", "env/default-model")
+    assert refusal.value.detail["code"] == "MODEL_PROTOCOL_UNSUPPORTED"
+    with pytest.raises(HTTPException) as refusal:
+        restored.resolve_provider_credentials("env-default", None, None)
+    assert refusal.value.detail["code"] == "MODEL_PROTOCOL_UNSUPPORTED"
+    assert json.loads(cfg_path.read_text())["providers"][0]["enabled"] is True
+
+    # Explicitly disabling a historic profile keeps the old label recoverable
+    # without letting this inert profile become an active model provider.
+    slots = public["slots"]
+    slots["chat"]["provider_id"] = None
+    slots["chat"]["model"] = ""
+    restored.update(UpdateModelConfigBody.model_validate({
+        "providers": [{
+            "id": "env-default", "name": "Stored legacy",
+            "protocol": "gemini", "base_url": "https://example.invalid",
+            "enabled": False, "models": ["env/default-model"],
+        }],
+        "slots": slots,
+    }))
+    assert json.loads(cfg_path.read_text())["providers"][0]["protocol"] == "gemini"
+    assert restored.available_models() == []

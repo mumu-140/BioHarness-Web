@@ -10,8 +10,6 @@ Strict architectural boundaries:
 """
 from __future__ import annotations
 
-from .settings import current_resource_limits
-
 import hashlib
 import json
 import logging
@@ -34,8 +32,6 @@ from .sources import path_redactor
 
 log = logging.getLogger(__name__)
 
-_MAX_INSPECT_BYTES = 4 * 1024 * 1024
-_MAX_SCAN_FILES = 100
 _PROTEIN_OPS = frozenset({
     "task-review",
     "manifest-review",
@@ -93,7 +89,6 @@ def probe_cli_callable(cmd: str | Sequence[str], probe_args: tuple[str, ...] = (
             env=_child_env() if not isinstance(cmd, str) else None,
             capture_output=True,
             text=True,
-            timeout=5.0,
             check=False,
         )
         ok = proc.returncode == 0
@@ -104,7 +99,7 @@ def probe_cli_callable(cmd: str | Sequence[str], probe_args: tuple[str, ...] = (
             "version_output": out_line[0][:120] if out_line else None,
             "error": None if ok else f"exit={proc.returncode}",
         }
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except OSError as exc:
         return {"installed": True, "callable": False, "version_output": None, "error": str(exc)[:120]}
 
 
@@ -220,24 +215,27 @@ def resolve_workspace_file(workspace: Workspace, rel_path: str) -> Path:
     return resolved
 
 
-def _read_inspection_bytes(workspace: Workspace, path: Path, *, size_code: str = "BUNDLE_TOO_LARGE") -> bytes:
+def _read_inspection_bytes(workspace: Workspace, path: Path) -> bytes:
     fd = evidence._open_checked(workspace, path)
     if fd is None:
         raise DomainModuleError("FILE_UNAVAILABLE", "文件无法在授权范围内安全读取。", 403)
     with os.fdopen(fd, "rb") as fh:
-        if os.fstat(fh.fileno()).st_size > _MAX_INSPECT_BYTES:
-            raise DomainModuleError(size_code, "结构化产物超过 4 MB 在线审阅上限。", 413)
-        data = fh.read(_MAX_INSPECT_BYTES + 1)
-    if len(data) > _MAX_INSPECT_BYTES:
-        raise DomainModuleError(size_code, "结构化产物超过 4 MB 在线审阅上限。", 413)
+        before = os.fstat(fh.fileno())
+        # Full authorized scientific payload; no Web size cutoff or silent preview.
+        data = fh.read()
+        after = os.fstat(fh.fileno())
+    if (len(data) != before.st_size
+            or (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_ctime_ns)
+            != (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns)):
+        raise DomainModuleError("SOURCE_CHANGED_DURING_READ",
+                                "读取科研文件时来源发生变化，拒绝把混合版本当作同一产物。", 409)
     return data
 
 
 def list_workspace_module_files(workspace: Workspace) -> dict[str, list[str]]:
-    """List bounded workspace-relative candidate files (including saved module artifacts)."""
+    """List all authorized workspace-relative module candidates without dropping files."""
     ws_root = workspace.path.resolve()
     buckets: dict[str, list[str]] = {"json": [], "templates": [], "structures": []}
-    total = 0
     for dirpath, dirnames, filenames in os.walk(ws_root, followlinks=False):
         dirnames[:] = sorted(
             d for d in dirnames
@@ -263,9 +261,6 @@ def list_workspace_module_files(workspace: Workspace) -> dict[str, list[str]]:
                 buckets["structures"].append(rel)
             else:
                 continue
-            total += 1
-            if total >= _MAX_SCAN_FILES:
-                return buckets
     return buckets
 
 
@@ -583,9 +578,7 @@ def inspect_literature_artifact(
 ) -> dict[str, Any]:
     """Read and paginate a real bioharness-literature search.json or downloads.json artifact."""
     resolved = resolve_workspace_file(workspace, rel_path)
-    raw = _read_inspection_bytes(workspace, resolved, size_code="ARTIFACT_TOO_LARGE")
-    if len(raw) > _MAX_INSPECT_BYTES:
-        raise DomainModuleError("ARTIFACT_TOO_LARGE", "文献 JSON 文件超过 4 MB 浏览上限。", 413)
+    raw = _read_inspection_bytes(workspace, resolved)
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -609,7 +602,7 @@ def inspect_literature_artifact(
 
     total_items = len(items_all)
     start = max(0, min(offset, total_items))
-    end = min(total_items, start + max(1, min(limit, 100)))
+    end = min(total_items, start + max(1, limit))
     redact = path_redactor(workspace)
 
     return redact({
@@ -650,7 +643,6 @@ def _persist_literature_pdfs(
     out_dir: Path,
     payload: dict[str, Any],
     *,
-    max_upload_bytes: int | None,
     save_output: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Preserve the exact file named by each module-owned download record.
@@ -828,8 +820,8 @@ async def run_literature_cli(
                 (question or "").strip(),
                 "--source", source.strip() or "openalex",
                 "--output", str(out_dir),
-                "--max", str(max(1, min(maximum, 50))),
-                "--iterations", str(max(1, min(iterations, 10))),
+                "--max", str(maximum),
+                "--iterations", str(iterations),
                 "--paperseek", settings.paperseek_cli,
             ]
         else:
@@ -846,7 +838,7 @@ async def run_literature_cli(
         try:
             argv = [*await module_bindings.resolve_cli(settings, workspace, "literature", operation,
                                                        settings.literature_cli), *argv[1:]]
-            payload = await runner.run_json(argv, timeout=current_resource_limits(settings).module_tool_timeout_seconds)
+            payload = await runner.run_json(argv)
             if not isinstance(payload, dict):
                 raise ToolError("TOOL_BAD_OUTPUT", "bioharness-literature did not return a JSON object")
         except ToolError as exc:
@@ -881,16 +873,15 @@ async def run_literature_cli(
             if not out_dir.is_symlink() and art_file.is_file() and not art_file.is_symlink():
                 try:
                     with art_file.open("rb") as fh:
-                        raw = fh.read(_MAX_INSPECT_BYTES + 1)
-                    if len(raw) <= _MAX_INSPECT_BYTES:
-                        parsed = json.loads(raw)
-                        if isinstance(parsed, dict):
-                            raw_downloads = parsed
+                        raw = fh.read()
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        raw_downloads = parsed
                 except (OSError, ValueError):
                     pass
             saved_pdfs, final_payload = _persist_literature_pdfs(
                 workspace, out_dir, raw_downloads,
-                max_upload_bytes=current_resource_limits(settings).max_upload_bytes, save_output=save_output)
+                save_output=save_output)
             retention = final_payload["retention"]
             if retention["status"] == "MANIFEST_UNAVAILABLE":
                 save_note = "模块未返回可核对的下载条目，不能确认 PDF 完整留存。"
@@ -909,9 +900,7 @@ async def run_literature_cli(
             art_file = out_dir / "search.json"
             if not out_dir.is_symlink() and art_file.is_file() and not art_file.is_symlink():
                 with art_file.open("rb") as fh:
-                    art_bytes = fh.read(_MAX_INSPECT_BYTES + 1)
-                if len(art_bytes) > _MAX_INSPECT_BYTES:
-                    raise DomainModuleError("ARTIFACT_TOO_LARGE", "文献检索清单超出在线留存上限。", 413)
+                    art_bytes = fh.read()
             else:
                 art_bytes = (json.dumps(redact(payload), ensure_ascii=False, indent=2) + "\n").encode("utf-8")
             saved_artifact = inputs.save_module_artifact(workspace, "literature", "search.json", art_bytes)
@@ -979,8 +968,6 @@ async def run_statistics_report_binding(
 
     records_abs = resolve_workspace_file(workspace, records_path)
     raw_bytes = _read_inspection_bytes(workspace, records_abs)
-    if len(raw_bytes) > _MAX_INSPECT_BYTES:
-        raise DomainModuleError("BUNDLE_TOO_LARGE", "统计结果包超过 4 MB 上限。", 413)
     try:
         bundle = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -1075,7 +1062,7 @@ async def run_statistics_report_binding(
         try:
             argv = [*await module_bindings.resolve_cli(settings, workspace, "statistics", action,
                                                        settings.statistics_cli), *argv[1:]]
-            stdout, stderr, returncode = await runner.run_raw(argv, timeout=current_resource_limits(settings).tool_timeout_seconds)
+            stdout, stderr, returncode = await runner.run_raw(argv)
         except ToolError as exc:
             if ledger is not None and ledger_ev_id is not None:
                 ledger.finish_module_operation(
@@ -1116,13 +1103,18 @@ async def run_statistics_report_binding(
                 if saved_artifact is None:
                     save_note = "当前工作区未配置可写授权目录（upload_root），渲染报告仅本次预览未落盘。"
 
+            # Exit 0 certifies only a completed invocation, never a
+            # scientifically verified PASS if the owning module omitted status.
+            upstream_status = binding_result.get("status")
+            binding_status = (upstream_status.strip() if isinstance(upstream_status, str)
+                              and upstream_status.strip() else "UNVERIFIED")
             recorded = False
             if ledger is not None and ledger_ev_id is not None:
                 ledger.finish_module_operation(
                     ledger_ev_id,
                     state="SUCCEEDED",
                     output_data=redact({
-                        "status": str(binding_result.get("status") or "PASS"),
+                        "status": binding_status,
                         "action": action,
                         "binding": binding_result,
                         "records": records_list,
@@ -1134,7 +1126,7 @@ async def run_statistics_report_binding(
 
             return redact({
                 **base_resp,
-                "status": str(binding_result.get("status") or "PASS"),
+                "status": binding_status,
                 "template_file": template_path.strip(),
                 "report_file": report_path.strip() if report_path else None,
                 "binding": binding_result,
@@ -1281,7 +1273,7 @@ async def run_protein_methods_cli(
         try:
             argv = [*await module_bindings.resolve_cli(settings, workspace, "protein-methods", operation,
                                                        settings.protein_cli), *argv[1:]]
-            result = await runner.run_json(argv, timeout=current_resource_limits(settings).module_tool_timeout_seconds)
+            result = await runner.run_json(argv)
             if not isinstance(result, dict):
                 raise ToolError("TOOL_BAD_OUTPUT", "bioharness-protein-methods did not return a JSON object")
         except ToolError as exc:

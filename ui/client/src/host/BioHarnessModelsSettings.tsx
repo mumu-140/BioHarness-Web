@@ -529,10 +529,19 @@ export default function BioHarnessModelsSettings() {
                     }
                     className="border-border-medium bg-surface-primary text-text-primary h-10 rounded-lg border px-2.5 text-xs"
                   >
-                    <option value="openai-compatible">openai-compatible</option>
-                    <option value="anthropic">anthropic</option>
-                    <option value="gemini">gemini</option>
+                    <option value="openai-compatible">OpenAI-compatible Chat Completions</option>
+                    {selected.protocol !== 'openai-compatible' && (
+                      <option value={selected.protocol} disabled>
+                        {selected.protocol} (legacy · native protocol not implemented)
+                      </option>
+                    )}
                   </select>
+                  {selected.protocol !== 'openai-compatible' && (
+                    <span role="alert" className="text-text-destructive text-[11px]">
+                      {tr('旧原生协议尚未实现，不能调用。只有当目标端点确实兼容 OpenAI API 时，才可手动切换。',
+                        'Native legacy protocol is not implemented. Switch only when the endpoint truly supports the OpenAI-compatible API.')}
+                    </span>
+                  )}
                 </label>
               </div>
 
@@ -597,7 +606,7 @@ export default function BioHarnessModelsSettings() {
                   variant="outline"
                   size="sm"
                   data-testid="bh-fetch-models-btn"
-                  disabled={fetchingId === selected.id}
+                  disabled={fetchingId === selected.id || selected.protocol !== 'openai-compatible'}
                   onClick={() => void handleFetchModels(selected)}
                   className="gap-1.5 text-xs"
                 >
@@ -657,8 +666,9 @@ export default function BioHarnessModelsSettings() {
             >
               <option value="">— Select provider —</option>
               {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.id})
+                <option key={p.id} value={p.id}
+                  disabled={!p.enabled || p.protocol !== 'openai-compatible'}>
+                  {p.name} ({p.id}){p.protocol !== 'openai-compatible' ? ' — native protocol unavailable' : ''}
                 </option>
               ))}
             </select>

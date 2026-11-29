@@ -133,16 +133,16 @@ class MemoryReportUseBody(BaseModel):
 
 class LiteratureInspectBody(BaseModel):
     path: str
-    offset: int = Field(default=0, ge=0, le=10000)
-    limit: int = Field(default=25, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=25, ge=1)
 
 
 class LiteratureRunBody(BaseModel):
     operation: Literal["search", "fetch"]
     question: str | None = None
     source: str = "openalex"
-    maximum: int = Field(default=10, ge=1, le=50)
-    iterations: int = Field(default=3, ge=1, le=10)
+    maximum: int = Field(default=10, ge=1)
+    iterations: int = Field(default=3, ge=1)
     search_json_path: str | None = None
     lanes: bool = True
     save_output: bool = True

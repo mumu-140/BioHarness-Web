@@ -703,7 +703,7 @@ def test_correctness_literature_exact_paths_and_partial_retention(tmp_path):
         {"identifier": "missing", "status": "downloaded", "file": "missing/same.pdf"},
         {"identifier": "wrong-digest", "status": "downloaded", "file": "a/same.pdf", "sha256": "0" * 64},
     ]}
-    saved, result = domain_modules._persist_literature_pdfs(ws, output, payload, max_upload_bytes=100)
+    saved, result = domain_modules._persist_literature_pdfs(ws, output, payload)
     assert len(saved) == 2 and result["retention"]["status"] == "PARTIAL"
     assert result["retention"]["retained_identifiers"] == 2
     assert result["retention"]["not_retained_identifiers"] == 2
@@ -711,7 +711,7 @@ def test_correctness_literature_exact_paths_and_partial_retention(tmp_path):
     assert result["entries"][2]["file"] is None and result["entries"][3]["file"] is None
     assert result["downloaded_identifiers"] == 4
     assert payload["entries"][2]["file"] == "missing/same.pdf"
-    _, absent = domain_modules._persist_literature_pdfs(ws, output, {"ok": True}, max_upload_bytes=100)
+    _, absent = domain_modules._persist_literature_pdfs(ws, output, {"ok": True})
     assert absent["retention"]["status"] == "MANIFEST_UNAVAILABLE"
 
 

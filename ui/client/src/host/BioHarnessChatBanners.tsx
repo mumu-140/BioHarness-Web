@@ -267,8 +267,8 @@ const BioHarnessChatBanners = memo(function BioHarnessChatBanners({
               </div>
               <p className="mt-0.5 text-[11px] opacity-85">
                 {tr(
-                  '可直接续接当前任务继续执行，或切换至“深度扩展”预算以获得更多轮次与上下文空间。',
-                  'Resume from Core directly, or switch to Thorough budget for additional turns and context.',
+                  '可直接从 Core 续接当前任务；旧版运行策略不增加模型轮次或上下文容量。',
+                  'Resume from Core directly; legacy strategy options do not increase turns or context capacity.',
                 )}
               </p>
             </div>
