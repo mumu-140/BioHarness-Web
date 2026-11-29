@@ -33,6 +33,7 @@ const APPROVED_API: Array<{ method: string; path: RegExp }> = [
   { method: 'GET', path: /^\/api\/workspaces\/[^/]+\/conversations\/[^/]+\/events$/ },
   /* Step 4: Execution records & configured module discovery */
   { method: 'GET', path: /^\/api\/workspaces\/[^/]+\/conversations\/[^/]+\/invocations$/ },
+  { method: 'GET', path: /^\/api\/workspaces\/[^/]+\/conversations\/[^/]+\/runs\/[^/]+\/subagents\/[^/]+\/report$/ },
   { method: 'GET', path: /^\/api\/workspaces\/[^/]+\/conversations\/[^/]+\/modules$/ },
   /* Step 4: Bounded evidence preview, verified content/range stream, and structured table */
   { method: 'GET', path: /^\/api\/workspaces\/[^/]+\/evidence-preview$/ },

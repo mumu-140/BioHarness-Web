@@ -11,6 +11,8 @@ import {
   Controls,
   Handle,
   MarkerType,
+  NodeToolbar,
+  Panel,
   Position,
   ReactFlow,
   type Edge,
@@ -20,6 +22,8 @@ import {
 import '@xyflow/react/dist/style.css';
 import dagre from '@dagrejs/dagre';
 import type { PlanStep, StepProgress } from './bioharness';
+import type { CanvasDelegate, DelegateCanvasProjection } from './delegateCanvas';
+import { DelegateIconStrip, RequestDelegateStrip, type InspectDelegate } from './BioHarnessDelegateIcons';
 import { isDark, useTheme } from '@librechat/client';
 import { cn } from '~/utils';
 
@@ -33,6 +37,9 @@ export interface PlanStepNodeData extends Record<string, unknown> {
   isCurrent: boolean;
   isSelected: boolean;
   onInspect: (stepId: string) => void;
+  delegates?: CanvasDelegate[];
+  inspectDelegate?: InspectDelegate;
+  staleExecution?: boolean;
 }
 
 const STATUS_TONE: Record<string, string> = {
@@ -46,11 +53,12 @@ const STATUS_TONE: Record<string, string> = {
 };
 
 const PlanStepNode = memo(function PlanStepNode({ data }: NodeProps<Node<PlanStepNodeData>>) {
-  const { step, status, attempts, isCurrent, isSelected, onInspect } = data;
+  const { step, status, attempts, isCurrent, isSelected, onInspect, delegates, inspectDelegate, staleExecution } = data;
   const tone = STATUS_TONE[status ?? ''] ?? 'border-border-medium bg-surface-primary';
   const depsCount = step.depends_on?.length ?? 0;
 
   return (
+    <>
     <div
       role="button"
       tabIndex={0}
@@ -90,6 +98,13 @@ const PlanStepNode = memo(function PlanStepNode({ data }: NodeProps<Node<PlanSte
       </div>
       <Handle type="source" position={Position.Right} className="!bg-border-heavy !h-2 !w-2" />
     </div>
+    {delegates?.length && inspectDelegate ? (
+      <NodeToolbar isVisible position={Position.Top} offset={4} className="nodrag nopan"
+        data-testid={`bh-step-delegates-${step.id}`}>
+        <DelegateIconStrip onInspect={inspectDelegate} stale={staleExecution}>{delegates}</DelegateIconStrip>
+      </NodeToolbar>
+    ) : null}
+    </>
   );
 });
 
@@ -163,6 +178,16 @@ export function layoutPlanGraph(
   return { nodes, edges };
 }
 
+export interface CanvasExecutionView {
+  projection: DelegateCanvasProjection;
+  stale: boolean;
+  hasOlder: boolean;
+  loadingOlder: boolean;
+  unavailable: boolean;
+  onLoadOlder: () => void;
+  onInspect: InspectDelegate;
+}
+
 export interface BioHarnessPlanGraphProps {
   steps: PlanStep[];
   progressSteps?: StepProgress[];
@@ -170,6 +195,7 @@ export interface BioHarnessPlanGraphProps {
   selectedStepId: string | null;
   onSelectStep: (stepId: string) => void;
   fullscreen: boolean;
+  execution?: CanvasExecutionView;
 }
 
 const BioHarnessPlanGraph = memo(function BioHarnessPlanGraph({
@@ -179,16 +205,22 @@ const BioHarnessPlanGraph = memo(function BioHarnessPlanGraph({
   selectedStepId,
   onSelectStep,
   fullscreen,
+  execution,
 }: BioHarnessPlanGraphProps) {
   const { theme } = useTheme();
   const dark = isDark(theme);
   const onSelectRef = useRef(onSelectStep);
   onSelectRef.current = onSelectStep;
   const stableSelectStep = useCallback((id: string) => onSelectRef.current(id), []);
-  const { nodes, edges } = useMemo(
+  const { nodes: planNodes, edges } = useMemo(
     () => layoutPlanGraph(steps, progressSteps, currentStepId, selectedStepId, stableSelectStep),
     [steps, progressSteps, currentStepId, selectedStepId, stableSelectStep],
   );
+  // Only decorate existing nodes; scientific DAG geometry and dependencies remain Core-owned.
+  const nodes = useMemo(() => execution ? planNodes.map((node) => ({
+    ...node, data: { ...node.data, delegates: execution.projection.byStep.get(node.id),
+      inspectDelegate: execution.onInspect, staleExecution: execution.stale },
+  })) : planNodes, [planNodes, execution]);
 
   return (
     <div
@@ -214,6 +246,15 @@ const BioHarnessPlanGraph = memo(function BioHarnessPlanGraph({
       >
         <Background gap={18} size={1} />
         <Controls showInteractive={false} />
+        {execution && (
+          <Panel position="top-right" className="max-w-[calc(100%-16px)]">
+            <RequestDelegateStrip agents={execution.projection.requestLevel}
+              count={execution.projection.count} stale={execution.stale}
+              hasOlder={execution.hasOlder} loadingOlder={execution.loadingOlder}
+              unavailable={execution.unavailable} onLoadOlder={execution.onLoadOlder}
+              onInspect={execution.onInspect} />
+          </Panel>
+        )}
       </ReactFlow>
     </div>
   );

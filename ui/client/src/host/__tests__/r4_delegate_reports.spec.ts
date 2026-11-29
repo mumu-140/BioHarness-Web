@@ -35,3 +35,32 @@ it('keeps host reads separate from actual module calls in the inspector', () => 
   expect(formatOpKindLabel('subagent', false)).toBe('Subagent');
   expect(formatOpKindLabel('tool', false)).toBe('Tool');
 });
+
+it('allows the exact read-only report route through the host gate and rejects neighboring writes', async () => {
+  const response = { manifest: anchor, report: {
+    summary: 'Fixture report', findings: [], evidence_refs: [], counterevidence: [],
+    limitations: [], unresolved_questions: [],
+  }};
+  const native = jest.fn().mockResolvedValue({ ok: true, json: async () => response });
+  const original = Object.getOwnPropertyDescriptor(window, 'fetch');
+  Object.defineProperty(window, 'fetch', { configurable: true, writable: true, value: native });
+  try {
+    let api!: typeof import('../bioharness');
+    let gate!: typeof import('../gate');
+    jest.isolateModules(() => {
+      api = require('../bioharness');
+      gate = require('../gate');
+    });
+    await expect(api.fetchDelegateReport(anchor)).resolves.toEqual(response);
+    const called = native.mock.calls[0][0] as URL;
+    expect(called.pathname).toBe('/api/workspaces/ws-a/conversations/c-a/runs/run-a/subagents/op-a/report');
+    expect(called.searchParams.get('request_id')).toBe(anchor.request_id);
+    expect(called.searchParams.get('sha256')).toBe(anchor.sha256);
+    await expect(gate.hostFetch(called.pathname, { method: 'POST' })).rejects.toThrow('host path is not approved');
+    await expect(gate.hostFetch(called.pathname + '/write')).rejects.toThrow('host path is not approved');
+    expect(native).toHaveBeenCalledTimes(1);
+  } finally {
+    if (original) Object.defineProperty(window, 'fetch', original);
+    else Reflect.deleteProperty(window, 'fetch');
+  }
+});

@@ -25,13 +25,15 @@ import {
 import { Button, Spinner, useMediaQuery } from '@librechat/client';
 import type { ContextData, NowData, Snapshot, WorkspaceConversation } from './bioharness';
 import { bhKeys, fetchConversations, fetchView } from './bioharness';
-import { useBioHarnessVersionStream } from './events';
-import { isCurrentPlanAttempt, matchesSnapshot, resolveBoundConversation, useScientificRoutePages } from './scientificViews';
+import { useBioHarnessConversationEvents, useBioHarnessVersionStream } from './events';
+import { isCurrentPlanAttempt, loadedInvocations, matchesSnapshot, resolveBoundConversation, useObservedInvocations, useScientificRoutePages } from './scientificViews';
 import { useBioHarnessWorkspace } from './workspace';
 import { formatPhaseLabel, useBhText } from './i18n';
 import BioHarnessRequestHeader from './BioHarnessRequestHeader';
 import { ScientificReviewCard } from './BioHarnessDomainRenderers';
-import BioHarnessPlanGraph from './BioHarnessPlanGraph';
+import BioHarnessPlanGraph, { type CanvasExecutionView } from './BioHarnessPlanGraph';
+import { projectDelegateCanvas } from './delegateCanvas';
+import { DelegateIconStrip, RequestDelegateStrip } from './BioHarnessDelegateIcons';
 
 const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -46,6 +48,7 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
     openConversation,
     openNewResearch,
     openEvidenceView,
+    openExecutionsView,
     stageTextInConversation,
   } = useBioHarnessWorkspace();
 
@@ -55,6 +58,7 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
   const [viewMode, setViewMode] = useState<'graph' | 'list'>(isSmallScreen ? 'list' : 'graph');
   const [userToggledMode, setUserToggledMode] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [showExecution, setShowExecution] = useState(true);
 
   useEffect(() => {
     if (!fullscreen) {
@@ -96,6 +100,9 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
     !conversationsQuery.isLoading);
 
   useBioHarnessVersionStream(service, workspace, selectedRequestId);
+  const observationQuery = useObservedInvocations(service, workspace, resolvedConversation, runtimeEnabled);
+  const executionLog = useBioHarnessConversationEvents(service, runtimeEnabled ? workspace : null,
+    runtimeEnabled ? resolvedConversationId : null);
 
   const nowQuery = useQuery<Snapshot<NowData>>({
     queryKey: bhKeys.view(service ?? 'svc', workspace ?? '', 'now', {
@@ -161,6 +168,23 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
   const stepSubmissions = (routesQuery.routesData?.attempts ?? []).filter(
     (a) => a.request_id === selectedRequestId && a.step_id === activeStepId);
   const currentVersion = nowData?.plan_version;
+  const executionItems = useMemo(() => loadedInvocations(observationQuery.data?.pages), [observationQuery.data]);
+  // Use a confirmed owner snapshot, not an earlier plan shown while disconnected.
+  const linkVersion = confirmedNow && !isStale && !nowQuery.isError && executionLog.connected &&
+    !observationQuery.isError ? confirmedNow.data?.plan_version : undefined;
+  const projection = useMemo(() => projectDelegateCanvas(executionItems, selectedRequestId,
+    linkVersion, new Set(steps.map((step) => step.id))), [executionItems, selectedRequestId, linkVersion, steps]);
+  const hasExecutionObservations = Boolean(projection.count || observationQuery.hasNextPage || observationQuery.isError);
+  const execution: CanvasExecutionView | undefined = showExecution && hasExecutionObservations &&
+    runtimeEnabled && resolvedConversationId ? {
+    projection, stale: observationQuery.isError || !executionLog.connected,
+    unavailable: observationQuery.isError, hasOlder: Boolean(observationQuery.hasNextPage),
+    loadingOlder: observationQuery.isFetchingNextPage,
+    onLoadOlder: () => { if (!observationQuery.isFetching) void observationQuery.fetchNextPage(); },
+    onInspect: (runId, operationId) => openExecutionsView({
+      requestId: selectedRequestId, conversationId: resolvedConversationId, scopeId, runId, operationId,
+    }),
+  } : undefined;
 
   const openStep = (stepId: string) => {
     setLastSelectedStepId(stepId);
@@ -645,6 +669,13 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
                     </button>
                   </div>
 
+                  {hasExecutionObservations && (
+                    <Button type="button" variant="outline" size="sm"
+                      data-testid="bh-workflow-toggle-execution" aria-pressed={showExecution}
+                      className="text-xs" onClick={() => setShowExecution((v) => !v)}>
+                      {showExecution ? tr('隐藏执行轨迹', 'Hide execution trace') : tr('显示执行轨迹', 'Show execution trace')}
+                    </Button>
+                  )}
                   {viewMode === 'graph' && (
                     <Button
                       type="button"
@@ -678,8 +709,16 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
                   selectedStepId={lastSelectedStepId}
                   onSelectStep={openStep}
                   fullscreen={fullscreen}
+                  execution={execution}
                 />
               ) : (
+                <>
+                {execution && (
+                  <RequestDelegateStrip agents={projection.requestLevel} count={projection.count}
+                    stale={execution.stale} hasOlder={execution.hasOlder}
+                    loadingOlder={execution.loadingOlder} unavailable={execution.unavailable}
+                    onLoadOlder={execution.onLoadOlder} onInspect={execution.onInspect} />
+                )}
                 <ul className="space-y-2" data-testid="bh-plan-list-view">
                   {steps.map((step) => {
                     const prog = progressById.get(step.id);
@@ -712,10 +751,16 @@ const BioHarnessWorkflowRoute = memo(function BioHarnessWorkflowRoute() {
                               : 'None (root step)'}
                           </div>
                         </button>
+                        {execution && (
+                          <DelegateIconStrip onInspect={execution.onInspect} stale={execution.stale}>
+                            {projection.byStep.get(step.id) ?? []}
+                          </DelegateIconStrip>
+                        )}
                       </li>
                     );
                   })}
                 </ul>
+                </>
               )}
             </section>
           )}

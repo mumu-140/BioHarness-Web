@@ -7,20 +7,20 @@
  * independent of whether the Conversation component is mounted.
  */
 import React, { memo, useMemo, useState } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { Activity, ArrowLeft, Cpu, RefreshCw, Search } from 'lucide-react';
 import { Button, Spinner } from '@librechat/client';
 import type {
   InvocationItem,
   DelegateReportResponse,
-  InvocationsResponse,
   ModulesResponse,
   WorkspaceConversation,
 } from './bioharness';
-import { bhKeys, delegateReportAnchor, fetchConversations, fetchDelegateReport, fetchInvocations, fetchModules } from './bioharness';
+import { bhKeys, delegateReportAnchor, fetchConversations, fetchDelegateReport, fetchModules } from './bioharness';
 import { useBioHarnessWorkspace } from './workspace';
 import { formatOpKindLabel, formatOpStateLabel, useBhText } from './i18n';
-import { assertObservationOwner, resolveBoundConversation } from './scientificViews';
+import { assertObservationOwner, loadedInvocations, resolveBoundConversation, useObservedInvocations } from './scientificViews';
 import { useBioHarnessConversationEvents } from './events';
 import BioHarnessRequestHeader from './BioHarnessRequestHeader';
 import { ObservedDomainOutputBanner } from './BioHarnessDomainRenderers';
@@ -96,6 +96,7 @@ function PayloadBlock({ label, value }: { label: string; value: unknown }) {
 
 const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
   const { zh, tr } = useBhText();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { meta, service, workspace, selectedRequestId, linkedConversationId, openCapabilitiesView } =
     useBioHarnessWorkspace();
   const runtimeEnabled = meta?.runtime?.enabled === true;
@@ -113,17 +114,7 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
   const resolvedConversationId = conversation?.id ?? null;
   const identity = JSON.stringify([service, workspace, selectedRequestId, resolvedConversationId]);
   const bindingProblem = Boolean(linkedConversationId && !conversation && !conversationsQuery.isLoading);
-  const pagesQuery = useInfiniteQuery<InvocationsResponse>({
-    queryKey: [...bhKeys.invocations(service ?? 'svc', workspace ?? '', resolvedConversationId ?? ''),
-      conversation?.request_id],
-    queryFn: async ({ pageParam = null }) => assertObservationOwner(
-      await fetchInvocations(workspace!, conversation!.id, { limit: 25, before: pageParam }),
-      service!, workspace!, conversation!),
-    getNextPageParam: (last) => last.next_before ?? undefined,
-    enabled: Boolean(service && workspace && conversation && runtimeEnabled),
-    staleTime: 5_000,
-    refetchOnWindowFocus: false,
-  });
+  const pagesQuery = useObservedInvocations(service, workspace, conversation, runtimeEnabled);
   const firstPageQuery = { ...pagesQuery, data: pagesQuery.data?.pages[0] };
   const pages = pagesQuery.data?.pages ?? [];
   const nextCursor = pagesQuery.hasNextPage ? (pages[pages.length - 1]?.next_before ?? null) : null;
@@ -146,17 +137,22 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
   const [stateFilter, setStateFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [selection, setSelection] = useState<{ identity: string; id: string } | null>(null);
-  const selectedId = selection?.identity === identity ? selection.id : null;
-  const setSelectedId = (id: string | null) => setSelection(id ? { identity, id } : null);
+  const linkedOperation = searchParams.get('op');
+  const linkedRun = searchParams.get('run');
+  const hasLinkedOperation = linkedOperation !== null || linkedRun !== null;
+  const selectedId = hasLinkedOperation ? linkedOperation && linkedRun ? linkedOperation : null
+    : selection?.identity === identity ? selection.id : null;
+  const setSelectedId = (id: string | null) => {
+    setSelection(id ? { identity, id } : null);
+    if (hasLinkedOperation) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('op');
+      next.delete('run');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
-  const allLoadedItems = useMemo(() => {
-    const seen = new Set<string>();
-    return (pagesQuery.data?.pages ?? []).flatMap((p) => p.items).filter((item) => {
-      if (seen.has(item.id)) return false;
-      seen.add(item.id);
-      return true;
-    });
-  }, [pagesQuery.data]);
+  const allLoadedItems = useMemo(() => loadedInvocations(pagesQuery.data?.pages), [pagesQuery.data]);
 
   const filteredItems = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -172,8 +168,9 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
   }, [allLoadedItems, kindFilter, stateFilter, search]);
 
   const selectedItem = useMemo(
-    () => (selectedId ? allLoadedItems.find((item) => item.id === selectedId) ?? null : null),
-    [selectedId, allLoadedItems],
+    () => (selectedId ? allLoadedItems.find((item) => item.id === selectedId &&
+      (!hasLinkedOperation || item.run_id === linkedRun)) ?? null : null),
+    [selectedId, allLoadedItems, hasLinkedOperation, linkedRun],
   );
 
   const reportAnchor = delegateReportAnchor(selectedItem, {
@@ -367,6 +364,14 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
             </section>
           ) : (
             <>
+              {hasLinkedOperation && (
+                <div role="status" className="border-border-light rounded-lg border p-2 text-xs">
+                  {tr('所选执行尚未加载或不属于本会话；不会替换为其他执行记录。', 'Selected execution is not loaded or not bound to this conversation; no substitute is shown.')}
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setSelectedId(null)}>
+                    {tr('返回列表', 'Clear selection')}
+                  </Button>
+                </div>
+              )}
               {/* Header + Refresh */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>

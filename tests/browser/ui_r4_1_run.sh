@@ -36,6 +36,8 @@ for _ in $(seq 1 100); do
 done
 test -s "$WORK/port"
 BASE="http://127.0.0.1:$(cat "$WORK/port")"
+CHECK=ui_r4_1_check.cjs
+if [ "${BHWEB_R4_CANVAS_FIXTURE:-0}" = 1 ]; then CHECK=ui_r4_canvas_check.cjs; fi
 docker run --rm --network host --user "$(id -u):$(id -g)" -e BASE="$BASE" \
-  -v "$REPO/tests/browser/ui_r4_1_check.cjs:/work/check.cjs:ro" \
+  -v "$REPO/tests/browser/$CHECK:/work/check.cjs:ro" \
   --entrypoint node "$IMAGE" /work/check.cjs

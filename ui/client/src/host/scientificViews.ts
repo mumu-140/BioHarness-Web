@@ -1,7 +1,7 @@
 /** Source-backed selection and paging for the adopted scientific views. */
 import { useInfiniteQuery } from '@tanstack/react-query';
-import type { AttemptRecord, RoutesData, Snapshot, WorkspaceConversation } from './bioharness';
-import { bhKeys, fetchView } from './bioharness';
+import type { AttemptRecord, InvocationItem, InvocationsResponse, RoutesData, Snapshot, WorkspaceConversation } from './bioharness';
+import { bhKeys, fetchInvocations, fetchView } from './bioharness';
 
 export function resolveBoundConversation(
   conversations: WorkspaceConversation[] | undefined,
@@ -28,6 +28,33 @@ export function assertObservationOwner<T extends {
     throw new Error('Execution response does not match the selected scientific conversation.');
   }
   return value;
+}
+
+/** The Workflow and Executions views share the same owner-scoped pagination/cache. */
+export function useObservedInvocations(
+  service: string | null, workspace: string | null, conversation: WorkspaceConversation | null,
+  enabled: boolean,
+) {
+  return useInfiniteQuery<InvocationsResponse>({
+    queryKey: [...bhKeys.invocations(service ?? 'svc', workspace ?? '', conversation?.id ?? ''),
+      conversation?.request_id],
+    queryFn: async ({ pageParam = null }) => assertObservationOwner(
+      await fetchInvocations(workspace!, conversation!.id, { limit: 25, before: pageParam }),
+      service!, workspace!, conversation!),
+    getNextPageParam: (last) => last.next_before ?? undefined,
+    enabled: Boolean(service && workspace && conversation && enabled),
+    staleTime: 5_000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function loadedInvocations(pages: InvocationsResponse[] | undefined): InvocationItem[] {
+  const seen = new Set<string>();
+  return (pages ?? []).flatMap((page) => page.items).filter((item) => {
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
 }
 
 export function matchesSnapshot<T>(

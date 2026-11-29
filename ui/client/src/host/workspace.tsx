@@ -56,7 +56,7 @@ export interface BioHarnessWorkspaceContextValue {
   }) => void;
   openWorkflowView: (opts?: { requestId?: string | null; conversationId?: string | null; stepId?: string | null; scopeId?: string | null }) => void;
   openEvidenceView: (opts?: { requestId?: string | null; conversationId?: string | null; anchor?: EvidenceAnchor | null; scopeId?: string | null }) => void;
-  openExecutionsView: (opts?: { requestId?: string | null; conversationId?: string | null; scopeId?: string | null }) => void;
+  openExecutionsView: (opts?: { requestId?: string | null; conversationId?: string | null; scopeId?: string | null; runId?: string; operationId?: string }) => void;
   openCapabilitiesView: (opts?: {
     requestId?: string | null;
     conversationId?: string | null;
@@ -468,7 +468,7 @@ export function BioHarnessWorkspaceProvider({
   );
 
   const openExecutionsView = useCallback(
-    (opts?: { requestId?: string | null; conversationId?: string | null; scopeId?: string | null }) => {
+    (opts?: { requestId?: string | null; conversationId?: string | null; scopeId?: string | null; runId?: string; operationId?: string }) => {
       const next = new URLSearchParams();
       if (workspace) {
         next.set('ws', workspace);
@@ -484,6 +484,10 @@ export function BioHarnessWorkspaceProvider({
       const sc = opts?.scopeId !== undefined ? opts.scopeId : selectedScopeId;
       if (sc) {
         next.set('scope', sc);
+      }
+      if (opts?.runId && opts.operationId) {
+        next.set('run', opts.runId);
+        next.set('op', opts.operationId);
       }
       navigate(`/w/executions?${next.toString()}`);
     },
