@@ -217,6 +217,6 @@ git show f9fa23857bb710b989ee46f5f8b79e39b287c355:docs/plans/2026-11-28-r4-nativ
 | P1 已修复源码 | `model_config.py` / UI | 只允许真实已实现的 OpenAI-compatible Chat Completions 配置进入运行；原生 Anthropic/Gemini 未实现，旧配置保留可检查但作为不可运行；不伪装模型发现，也不引入第二套 Provider 框架 |
 | P2 已修复文案 | `runtime.py` / UI | `standard/concise/thorough` 保留旧标识兼容，显式说明运行语义一致；续接提示不再承诺“深度扩展”增加轮次或上下文容量 |
 | 验收待继续 | Web 产品 | 本轮最新候选 Linux 后端 271/271、公共契约 75/75、顶层 14/14 通过（互不重叠合计 360/360），独立 Node.js 24.22.3 的前端 TypeScript --noEmit 通过、宿主 Jest 13 suites / 59 tests 通过、全套 npm/Vite 构建通过；**真实浏览器 Chromium、真实 Provider 长程父子执行、实际 Core owner-confirmed step version 与独立科研 Eval 尚未执行本轮最终验收**。历史阶段测试不冒充这些开放项目的证明 |
-| 发布待审批 | Web 生产 | R2 的独立服务继续运行；开发源码集成、生产部署、真实科研质量分别验收；不自动推送 GitHub 或切换运行服务 |
+| 已切换、独立科研验收未完 | Web 生产 | 2026-11-29 经明确授权，在不改变私有端口、凭据、Core/Modules 挂载和 Web Ledger 的前提下，将独立 Compose 服务从 R2 `6de1b15` 切换到 `4da431e`；保留旧版发布包/配置以便回滚。现有工作区 5 会话、6 已完成运行、120 操作、276 事件切换前后相同。正式接口、静态资源与认证烟测通过；真实科研质量、Chromium 完整端到端和 Eval 仍开放。未推送 GitHub |
 
 **分工：** 以上清单是 Web 自身适配/产品和验收工作；Core、Modules、Eval 各自拥有科学权威、专业能力、独立验证，不在本文件建立跨仓库任务执行指令。

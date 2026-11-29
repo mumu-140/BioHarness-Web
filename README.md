@@ -2,7 +2,7 @@
 
 BioHarness 的第一方科研工作台。组织研究项目、推进科学问题、查看方法、执行记录、证据与结果。Web 后端直接调用模型 API，不依赖外部 Agent 产品。
 
-**当前状态（2026-11-29，来源版本 `f9fa238`）：** R3 Web 侧已完成隔离工程验收；R4.1 S0–S4 已具备工程实现，最新 Linux 后端/公共契约/顶层配置累计 **354/354 通过**，S5 的真实科研价值、完整前端重验、真实 Core owner-confirmed 版本绑定及独立 Eval **尚未完成**。最新修复源码与正式生产不是同一版本；私有生产仍为已验收的 **R2 `6de1b15`**，合并源码不等于发布。唯一前端为 `ui/`（LibreChat + dsh-context），原自研 UI 退役；专业能力与 Memory/Scientific Review 的外部验收仍以 Modules 公开合同为准。
+**当前状态（2026-11-29，已部署 Web 源码版本 `4da431e`）：** R3 Web-owned 工程验收与 R4.1 S0–S4 实现已完成；Linux 后端/契约/顶层测试 **360/360 通过**，宿主 Jest **59/59**、TypeScript 与独立 Node 24 全前端构建通过。私有 Linux Web 已从 R2 `6de1b15` 切换到 `4da431e`，保留旧版作为回滚入口，现有 Ledger/工作区/身份认证未迁移。真实 Chromium 浏览器端到端、模型 ON/OFF 科研效用、Core owner-confirmed 版本绑定和独立 Eval **尚未完成新部署验收**。唯一前端为 `ui/`（LibreChat + dsh-context）；科学权威仍归 Core，专业能力归 Modules。
 
 ## 系统职责
 

@@ -1,6 +1,6 @@
 # Deployment Principles
 
-**Status (2026-11-29):** The private Linux service still runs the accepted **R2 `6de1b15`** release. Newer R3/R4.1 source and isolated engineering checks exist, but **that source is not the deployed service**. Web source integration and Git mainline updates never authorize a production cutover; inspect the immutable release manifest, active runs, authentication, exact public Core/Module versions and rollback before any separately approved switch.
+**Status (2026-11-29):** Authorized private Linux Web cutover completed from verified R2 release `6de1b15` to source `4da431e` on the unchanged private loopback endpoint. R2 runtime container was retired; its immutable release and exact old Compose/settings remain available for rollback. The new release has a pinned wheel, Python environment and source-hashed adopted UI. Pre/post-cutover private HTTP authentication, static integrity, preserved ledger, health and separate Core/Module mounts were verified. **This is an engineering deployment, not scientific-quality, full browser, real provider or independent Eval acceptance.** The active private operator handoff and precise rollback receipt are outside this public repository.
 
 ## 1. Deployment shape
 
