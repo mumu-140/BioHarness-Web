@@ -324,6 +324,9 @@ class Runtime:
 
     def _recorded_tool_page(self, row: dict, workspace: Workspace,
                             arguments: subagents.ReadRecord, characters: int) -> dict:
+        if characters < 1 or characters > subagents.MAX_RECORDED_TOOL_PAGE_CHARS:
+            raise RuntimeRefusal("DELEGATE_READ_ARGUMENTS_INVALID",
+                                 "Recorded tool-return page size is outside supported bounds.")
         detail = row["details"]
         if (row["kind"] != "tool" or row["state"] == "STARTED"
                 or detail.get("recorded_output_status") != "complete"):

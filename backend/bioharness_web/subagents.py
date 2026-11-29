@@ -23,6 +23,7 @@ READ_TOOL_RETURN = "read_recorded_tool_return"
 HOST_READ_TOOLS = READ_TOOLS | {READ_TOOL_RETURN}
 HOST_TOOLS = HOST_READ_TOOLS | {NAME}
 MAX_CHILD_RESULT_CHARS = 6000
+MAX_RECORDED_TOOL_PAGE_CHARS = 16000  # transport page, not a limit on retained source data
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -186,13 +187,13 @@ class ReadRecord(BaseModel):
 class ToolReturnSelector(ReadRecord):
     run_id: str = Field(min_length=1, max_length=128)
     # A read page, not a resource cap on the original tool return.
-    characters: int = Field(default=4000, gt=0)
+    characters: int = Field(default=4000, gt=0, le=MAX_RECORDED_TOOL_PAGE_CHARS)
 
 
 TOOL_RETURN_READ_SPEC = ToolSpec(
     READ_TOOL_RETURN,
     "Read a recorded tool return referenced in this conversation by exact run_id, operation_id "
-    "and sha256. Use offset and characters to choose the JSON page; next_offset is the continuation. "
+    "and sha256. Use offset and up to 16000 characters per JSON page; next_offset is the continuation. "
     "Do not re-execute the tool to recover its result. This is a recorded observation, not "
     "independent scientific validation. A delegate can read only its own recorded returns.",
     ToolReturnSelector.model_json_schema(), read_only_hint=True)

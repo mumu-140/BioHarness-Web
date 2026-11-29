@@ -329,9 +329,23 @@ def test_exact_recorded_tool_read_scope_and_content(host):
     first = runtime._read_tool_return(conversation, ws, rid, selector)
     assert first["json_excerpt"] == subagents.canonical_bytes(output).decode("utf-8")[:1500]
     assert first["next_offset"] == 1500
-    second = runtime._read_tool_return(conversation, ws, rid, selector.model_copy(update={"offset": 1500, "characters": 999999}))
-    assert second["next_offset"] is None
-    assert first["json_excerpt"] + second["json_excerpt"] == subagents.canonical_bytes(output).decode("utf-8")
+    serialized = subagents.canonical_bytes(output).decode("utf-8")
+    chunks = [first["json_excerpt"]]
+    offset = first["next_offset"]
+    while offset is not None:
+        page = runtime._read_tool_return(conversation, ws, rid, selector.model_copy(
+            update={"offset": offset, "characters": subagents.MAX_RECORDED_TOOL_PAGE_CHARS}))
+        chunks.append(page["json_excerpt"])
+        assert len(page["json_excerpt"]) <= subagents.MAX_RECORDED_TOOL_PAGE_CHARS
+        offset = page["next_offset"]
+    assert len(chunks) >= 2
+    assert "".join(chunks) == serialized
+    with pytest.raises(ValueError, match="less than or equal"):
+        subagents.ToolReturnSelector(run_id=rid, operation_id=ordinary, sha256=sha,
+                                     characters=subagents.MAX_RECORDED_TOOL_PAGE_CHARS + 1)
+    with pytest.raises(RuntimeRefusal, match="page size"):
+        runtime._read_tool_return(conversation, ws, rid, selector.model_copy(
+            update={"characters": subagents.MAX_RECORDED_TOOL_PAGE_CHARS + 1}))
     own = selector.model_copy(update={"operation_id": child})
     assert runtime._read_tool_return(conversation, ws, rid, own, left)["sha256"] == sha
     for denied in (selector, selector.model_copy(update={"operation_id": sibling})):

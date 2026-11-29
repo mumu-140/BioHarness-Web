@@ -504,3 +504,5 @@ require P2/P3/P4 verification. Actual endpoint capacity metadata and Web
 editing/inspection, full backend/browser regression and real S5 remain open.
 No new dependency, UI, Core/Modules/Eval, external CC/Codex, main merge or
 production changes.
+
+**P2 bounded read-page follow-up (2026-11-29).** An exact recorded tool return remains complete in the existing Ledger; the read-only `read_recorded_tool_return` selector now accepts 1-16000 JSON characters per request (4000 default), with `next_offset` for lossless subsequent pages. Explicitly reject oversized page requests at both Pydantic schema and host read seams; do not cap or alter the original stored result. Existing direct Core/Module authority and child isolation are unchanged. In this isolated Linux branch, pre-fix current-source backend context/invocation/native suite 37/37 passed; post-fix exact-scope, multi-page reconstruction and parent/child integration 3/3 passed. Full-source/backend+browser and real Provider scientific acceptance remain separate and open; no production, main, Core, Modules or Eval modification.
