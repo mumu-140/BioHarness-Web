@@ -1,6 +1,6 @@
 # R4.1 — Native Subagent 产品接入与可视化
 
-**状态：S0 基线已集成；S1 默认强度真实 Web 子任务已通过，显式 low/high 仍待完整真实端点验收；S2 隔离工程验收完成，已合并 main；S3 工程与限定真实 Provider 读取验收通过；S4 Web 产品呈现及视口恢复、活动子任务 SSE 重连的隔离验收完成；S5 集中工程验收通过，新增真实 Provider/独立科研质量仍待验证；真实 Core owner-confirmed 版本与 S5 科研验收保持独立，2026-11-29。** 本文是 [唯一产品路线 §17.6](2026-11-25-research-workspace-v2.md) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。R3 收尾后直接接入，不再另起架构、计划或前端。源码验收不等于产品验收、功能启用或生产部署。
+**状态（2026-11-30，当前私有部署源码 bb9a427）：S0–S5 源码集成与工程验收完成；最终 Linux 后端/契约/顶层测试 360/360、Jest 59/59、TypeScript 与 Node 24/Vite 构建通过。R4.1 已随当前 Web 版本部署，但服务级 Subagent 授权关闭；显式 low/high 真实 Provider、完整 Chromium、长程父子科研任务、真实 ON/OFF 效用、Core owner-confirmed 版本正向关联及独立 Eval 仍未验收。本文是 [唯一 V2 产品路线 §17.6](2026-11-25-research-workspace-v2.md#176-native-subagent-delegation-and-optional-external-research-swarm) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。源码与工程验收不等于功能已启用或科研质量已验证。
 
 ## 1. 当前基线与直接接入条件
 
@@ -175,8 +175,8 @@ model_override 为 null 表示继承父 Run；指定时复用已有 ModelOverrid
 - [ ] **S1 — OFF/ON/AUTO、子模型、effort 的完整真实路由验收**：三态、子模型、服务授权及 run 快照的工程合同已覆盖；默认努力等级的限定真实子任务有历史证据；显式 low/high 对现行真实路由的完整报告验收仍未关闭。服务不可用与明确 OFF 不得静默委派。
 - [x] **S2 — 非阻断资源观测与父子恢复（工程）**：计量和软告警不能阻止调用、截断输出或取消任务。父子 Operation、Ledger、取消的真实结果与 UNKNOWN 恢复维持安全权限和准确身份；旧硬预算验收口径已废止。
 - [x] **S3 — 候选报告和工具结果的来源读取（工程 + 限定真实调用）**：使用现有 Ledger、已授权精确读取及 Core request 归属；仅已核实的 owner-confirmed plan version 才连接真实步骤；历史 source/response 保留，不通过截断冒充全量。
-- [x] **S4 — UI 委派呈现（历史隔离工程验收）**：聊天中的真实批次、Executions 层级、Workflow 的 Request-level fallback、SSE 重连及视口恢复具有该阶段证据；**最新无限额候选的 TypeScript/Jest/Vite/Chromium 未重新完成全影响链验证**。
-- [ ] **S5 — 最终产品、真实科研质量和发布验收**：2026-11-29 最新候选 Linux 后端 266/266、公共契约 75/75、顶层 13/13，共 354/354 工程测试通过。仍需前端全链检查、真实模型长程/显式 effort/ON-OFF 对照、真实 Core plan-version 正向绑定、独立 Eval 及生产切换审批。工程测试不等于科研质量。
+- [x] **S4 — UI 委派呈现（工程实现）：聊天中的真实批次、Executions 层级、Workflow 的 Request-level fallback、SSE 重连及视口恢复具有隔离验收证据；最新 bb9a427 的 TypeScript、Jest 和 Vite 全构建通过，但最新源码未重新执行完整 Chromium 浏览器验收。
+- [ ] **S5 — 最终产品、真实科研质量和发布验收：当前部署源码 bb9a427 的 Linux 后端 271/271、公共契约 75/75、顶层 14/14，共 360/360；宿主 Jest 13 suites / 59 tests、TypeScript noEmit、Node 24/Vite 全构建均通过。私有生产切换已完成；仍需最新源码完整 Chromium、真实模型长程/显式 effort/ON-OFF 对照、真实 Core plan-version 正向绑定和独立 Eval。工程测试与部署成功不等于科研质量。
 
 最新源头：`f9fa23857bb710b989ee46f5f8b79e39b287c355`。原 R4.1 大量逐批提交、失败及修复明细保留在该提交的 Git 历史正文，**不再作为活动 TODO**。
 R4 的其余 Artifacts/Comparison、真实远程执行恢复和 Desktop 目标由 [唯一 V2 产品路线 §17.3](2026-11-25-research-workspace-v2.md#173-phased-v3-roadmap-r1r4-and-continuous-real-project-acceptance) 统筹，不在本文另建路线。

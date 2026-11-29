@@ -1,5 +1,7 @@
 # R3 — 科研能力接入与产品化实施方案
 
+**历史阶段记录说明（2026-11-29）：** 本文保留 R3 阶段当时的源码验收、外部 Module 缺口和未部署状态，不代表当前生产版本。R3 源码后续整合进 R4.1，并随 Web 私有版本 bb9a427 部署；当前版本、生产状态和仍待完成的科研验收以 [唯一 V2 路线](2026-11-25-research-workspace-v2.md) 与 [R4.1 从属清单](2026-11-28-r4-native-subagent-integration.md) 为准。Module 所有者的能力缺口仍需独立核验。
+
 **状态（2026-11-28）：R3.1–R3.5 Web 实现、独立审查修复与隔离产品验收完成；上游模块接口、真实模型科学验证及 R3 生产切换均单独待完成。**
 
 **上级唯一索引：** [V2/V3 主路线 §17.3](2026-11-25-research-workspace-v2.md#173-phased-v3-roadmap-r1r4-and-continuous-real-project-acceptance)。

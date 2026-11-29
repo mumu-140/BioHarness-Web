@@ -2,7 +2,7 @@
 
 BioHarness 的第一方科研工作台。组织研究项目、推进科学问题、查看方法、执行记录、证据与结果。Web 后端直接调用模型 API，不依赖外部 Agent 产品。
 
-**当前状态（2026-11-29，私有已部署 Web 源码 `bb9a427`）：** R3 Web-owned 和 R4.1 S0–S4 工程实现已有独立验证；当前来源的 Linux 后端/契约/顶层测试 **360/360 通过**，宿主 Jest **59/59**、TypeScript 与独立 Node 24 全 Vite 构建通过。正式 Web 由 R2 `6de1b15` 经 `4da431e` 升级至 `bb9a427`，保留旧版以便回滚，保持既有 Ledger、工作区和身份认证。**已清除无作用的旧 `concise/thorough` 下拉选项**：Web 只展示真实的标准科研运行，旧 API 标识仍可接收但不会恢复人为资源硬限制。真实 Chromium 端到端、模型 ON/OFF 科研效用、Core owner-confirmed 版本绑定及独立 Eval **仍未完成最新部署验收**。科学权威属于 Core，方法和知识属于 Modules。
+**当前状态（2026-11-30，私有已部署 Web 源码 bb9a427）：R3 Web-owned 与 R4.1 S0–S5 工程实现已有独立验证；当前来源的 Linux 后端/契约/顶层测试 360/360 通过，宿主 Jest 59/59、TypeScript 与独立 Node 24 全 Vite 构建通过。正式 Web 由 R2 6de1b15 经 4da431e 升级至 bb9a427，保留旧版以便回滚，保持既有 Ledger、工作区和身份认证。已清除无作用的旧 concise/thorough 下拉选项；Web 只展示标准科研运行，旧 API 标识仍可接收但不会恢复人为资源硬限制。真实 Chromium 端到端、模型 ON/OFF 科研效用、Core owner-confirmed 版本绑定及独立 Eval 仍未完成最新部署验收。科学权威属于 Core，方法和知识属于 Modules。
 
 ## 系统职责
 
@@ -22,7 +22,7 @@ Core 决定科学进程，Modules 提供专业能力，Web 的技术账本只记
 - React Flow/Dagre 科研计划、rc-tree 导航，Request 与 Scope 证据历史分离。
 - 分页可追溯、身份核验的 AG Grid Community 表格、自托管 PDF.js、Monaco、图片及静态 HTML 预览；区分历史、未验证、截断和不可用内容。
 - R3 已接入 Memory 检索与来源展开、Skills/Resources/Documents、Literature/Statistics/Protein Methods 等公开能力。Memory Curator 审核发布、DEEP 公开检索与 Scientific Review 原生模型 API 仍归 Modules，详见 [R3 外部模块缺口](docs/plans/2026-11-28-r3-product-integration.md#5-外部模块能力缺口清单与验收条件)。
-- R4.1 Subagent 原生委派、真实批次/执行轨迹和画布恢复已进入工程验收阶段；R4 其余多路线成果比较、真实远程计算恢复及 Desktop 仍按唯一 V2 路线推进。源码合并不意味着真实科研质量已验证。
+- R4.1 原生委派、真实批次/执行轨迹和画布恢复已完成源码集成及工程验收；是否实际可用仍取决于服务级授权和已核实的工具能力，当前私有部署的子 Agent 开关关闭。R4 其余多路线成果比较、真实远程计算恢复及 Desktop 仍按唯一 V2 路线推进。源码合并和工程测试不等于真实科研质量验收。
 
 ## 仓库入口
 

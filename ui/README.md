@@ -2,7 +2,7 @@
 
 This directory is the LibreChat frontend adopted as the application foundation
 (roadmap §17.4–17.5), built without LibreChat's API server, database, Agent/Assistants/MCP
-services or telemetry. This is the sole application frontend after R2 source acceptance. The retired custom frontend is retained in Git history. Production cutover requires separate approval.
+services or telemetry. This is the sole application frontend after R2 source acceptance. The retired custom frontend is retained in Git history. The current private deployment and release identity are recorded in the V2 roadmap; any future production cutover requires separate approval.
 
 ## Origin
 
