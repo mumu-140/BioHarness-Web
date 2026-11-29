@@ -118,8 +118,10 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
         assert end["shared_budget"]["reserved_tokens"] == 0
         assert all(r["report_sha256"] == subagents.digest({k: v for k, v in r.items()
                                                          if k != "report_sha256"}) for r in end["output"])
-        assert [e["data"]["text"] for e in events if e["type"] == "assistant.text"] == [
-            "Parent delivered the fixture."]
+        assert [e["data"]["text"] for e in events if e["type"] == "assistant.text"] == []
+        assert len([q for q in h.provider.requests
+                    if "You are a bounded research delegate" not in
+                    q["messages"][0]["content"]]) == 4
         # Parent receives only batch output, never the children's individual messages.
         parent_requests = [q for q in h.provider.requests if "You are a bounded research delegate" not in
                            q["messages"][0]["content"]]
@@ -232,12 +234,55 @@ def test_configured_batch_exceeds_former_four_child_cap(tmp_path):
         parents = [q for q in h.provider.requests if "You are a bounded research delegate" not in
                    q["messages"][0]["content"]]
         spec = next(t for t in parents[1]["tools"] if t["function"]["name"] == subagents.NAME)
-        assert spec["function"]["parameters"]["properties"]["tasks"]["maxItems"] == 5
-        assert subagents.NAME not in names(parents[2]["tools"])
+        assert "maxItems" not in spec["function"]["parameters"]["properties"]["tasks"]
+        # Soft resource thresholds do not hide an authorized delegation tool.
+        assert subagents.NAME in names(parents[2]["tools"])
         ended = next(e["data"] for e in events if e["type"] == "operation.finished" and
                      e["data"].get("kind") == "delegation")
         assert len(ended["output"]) == 5
         assert all(r["status"] == "SUCCEEDED" for r in ended["output"])
+
+
+def test_configured_resource_thresholds_do_not_stop_autonomous_delegation(tmp_path):
+    parent = Script(tool("science_plan", {"plan": PLAN}),
+                    tool(subagents.NAME, batch("first", "second")),
+                    tool("science_submit", SUBMIT), tool("science_deliver", DELIVER))
+    def answer(messages, tools):
+        if "You are a bounded research delegate" in messages[0]["content"]:
+            return {"text": report("Complete scientific candidate, not ground truth.")}
+        return parent(messages, tools)
+    with Harness(tmp_path, answer, subagents_enabled=True) as h:
+        saved = h.client.put("/api/settings/models", headers=AUTH, json={
+            "providers": [{"id": "env-default", "name": "Parent",
+                           "base_url": h.provider.base_url, "models": ["fake-model"]}],
+            "slots": {"chat": {"provider_id": "env-default", "model": "fake-model"}},
+            "subagent_limits": {
+                "max_concurrency": 1, "max_children": 1, "max_requests": 1,
+                "max_parent_turns": 1, "max_child_turns": 1, "token_budget": 1,
+                "timeout_seconds": 0.001, "parent_output_tokens": 1,
+                "child_output_tokens": 1, "report_max_chars": 1,
+            },
+        })
+        assert saved.status_code == 200
+        cid = h.post(text=QUESTION, subagents={"mode": "on"}).json()["conversation"]["id"]
+        state = h.wait(cid)
+        events = h.events(cid)
+        assert finished(events)[-1]["state"] == "FINISHED"
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        batch_end = next(e["data"] for e in events if e["type"] == "operation.finished"
+                         and e["data"].get("kind") == "delegation")
+        assert len(batch_end["output"]) == 2
+        assert all(x["status"] == "SUCCEEDED" for x in batch_end["output"])
+        assert batch_end["shared_budget"]["resource_policy"] == "soft_observation_only"
+        assert batch_end["shared_budget"]["soft_thresholds_exceeded"]
+        run_start = next(e["data"] for e in events if e["type"] == "run.started")
+        assert run_start["subagents"]["limits"]["token_budget"] == 1
+        assert run_start["resource_policy"] == "soft_observation_only"
+        assert len([q for q in h.provider.requests if
+                    "You are a bounded research delegate" not in
+                    q["messages"][0]["content"]]) == 4
+        assert all(req.get("max_tokens") is None and req.get("max_completion_tokens") is None
+                   for req in h.provider.requests)
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http-hub"])
@@ -520,12 +565,16 @@ def test_off_does_not_offer_or_dispatch_even_when_server_allows_delegation(tmp_p
         events = h.events(conversation_id)
         assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
         assert not operations(events, "delegation") and not operations(events, "subagent")
-        assert next(e["data"]["subagents"] for e in events if e["type"] == "run.started") == {"mode": "off"}
+        run_start = next(e["data"] for e in events if e["type"] == "run.started")
+        assert run_start["subagents"]["mode"] == "off"
+        assert run_start["resource_policy"] == "soft_observation_only"
+        assert run_start["subagents"]["limits"]["token_budget"] is None
+        assert run_start["resource_limits_origin"] in ("settings_defaults", "resolved_run_configuration")
         for request in h.provider.requests:
             assert subagents.NAME not in names(request.get("tools", []))
             assert request.get("max_tokens") is None and request.get("max_completion_tokens") is None
         tool_result = json.loads(h.provider.requests[2]["messages"][-1]["content"])
-        assert "not available" in tool_result["host_error"]
+        assert "not authorized" in tool_result["host_error"]
 
 
 def test_unavailable_mode_refused_before_intake_and_on_resume(tmp_path):
@@ -629,8 +678,8 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
             assert start["limits"]["token_budget"] == 40_000_000
             assert start["limits"]["child_output_tokens"] == 16384
             offered = next(t for t in h.provider.requests[1]["tools"] if t["function"]["name"] == subagents.NAME)
-            assert offered["function"]["parameters"]["properties"]["tasks"]["maxItems"] == 12
-            assert child.requests[0].get("max_completion_tokens", child.requests[0].get("max_tokens")) == 16384
+            assert "maxItems" not in offered["function"]["parameters"]["properties"]["tasks"]
+            assert child.requests[0].get("max_completion_tokens", child.requests[0].get("max_tokens")) is None
             assert h.client.get("/api/settings/models", headers=AUTH).json()["subagent_limits"]["token_budget"] == 1
             expected = {"requested": effort, "effective": None, "provider_reported": None}
             if effort != "default":

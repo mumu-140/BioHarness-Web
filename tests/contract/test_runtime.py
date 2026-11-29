@@ -82,14 +82,14 @@ class Harness:
     def conversation(self, conversation_id):
         return self.client.get(f"{self.url}/{conversation_id}", headers=AUTH).json()
 
-    def wait(self, conversation_id, seconds=60):
-        deadline = time.time() + seconds
-        while time.time() < deadline:
+    def wait(self, conversation_id):
+        # Do not turn a human-chosen wall clock into a scientific/task cutoff.
+        # The run terminates only from its actual recorded state or user cancellation.
+        while True:
             state = self.conversation(conversation_id)
             if state["active_run"] is None:
                 return state
             time.sleep(0.1)
-        raise AssertionError("the run did not end in time")
 
     def events(self, conversation_id):
         return self.client.app.state.runtime.ledger.events(conversation_id)
@@ -135,10 +135,13 @@ def test_a_question_goes_through_core_from_intake_to_delivery(tmp_path):
                 if e["type"] == "operation.started" and e["data"]["kind"] == "core"] == [
             "host", "model", "model", "model", "host"]
         assert [e["data"]["text"] for e in events if e["type"] == "user.message"] == [QUESTION]
-        assert [e["data"]["text"] for e in events if e["type"] == "assistant.text"] == [
-            "Delivered: a count table lists counts per feature and sample."]
-        # Core, asked through its stop hook, let the turn end once the request was delivered
-        assert operations(events, "hook") == [("stop", "SUCCEEDED")]
+        # Delivery is verified by the public Core state without paying for a
+        # redundant final assistant turn or invoking the stop hook.
+        assert [e["data"]["text"] for e in events if e["type"] == "assistant.text"] == []
+        assert operations(events, "hook") == []
+        assert len(h.provider.requests) == 3
+        assert any(e["data"].get("code") == "CORE_DELIVERY_CONFIRMED"
+                   for e in events if e["type"] == "notice")
 
         # the model named another request for the submission; the conversation's own was used
         submitted = [e["data"]["input"] for e in events
@@ -322,15 +325,86 @@ def test_a_second_run_cannot_start_while_one_is_in_progress(tmp_path):
         assert [e for e in events if e["type"] == "user.message"][0]["data"]["text"] == QUESTION
 
 
-def test_a_model_that_never_acts_stops_at_the_technical_limit(tmp_path):
-    chatter = lambda messages, tools: tool("science_now", {})
-    with Harness(tmp_path, chatter, max_model_turns_per_run=3) as h:
+def test_explicit_turn_threshold_only_warns_and_core_delivery_finishes(tmp_path):
+    # A legacy setting of 3 turns must not stop eight valid model/Core turns.
+    script = Script(*([tool("science_now", {})] * 5),
+                    tool("science_plan", {"plan": PLAN}),
+                    tool("science_submit", SUBMIT),
+                    tool("science_deliver", DELIVER))
+    with Harness(tmp_path, script, max_model_turns_per_run=3) as h:
         conversation_id = h.post(text=QUESTION).json()["conversation"]["id"]
         state = h.wait(conversation_id)
         events = h.events(conversation_id)
-        assert finished(events) == [{"state": "INTERRUPTED", "reason": "technical turn limit reached"}]
+        assert finished(events) == [{"state": "FINISHED", "reason": "the turn ended"}]
+        assert len(h.provider.requests) == 8
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        notices = [e["data"] for e in events if e["type"] == "notice" and
+                   e["data"].get("code") == "SOFT_TURN_THRESHOLD_OBSERVED"]
+        assert len(notices) == 1
+        assert notices[0]["configured_turns"] == 3
+        assert notices[0]["action"] == "record_only"
+
+
+def test_refused_science_deliver_does_not_false_finish_the_run(tmp_path):
+    script = Script(tool("science_deliver", DELIVER),
+                    tool("science_plan", {"plan": PLAN}),
+                    tool("science_submit", SUBMIT),
+                    tool("science_deliver", DELIVER))
+    with Harness(tmp_path, script) as h:
+        cid = h.post(text=QUESTION).json()["conversation"]["id"]
+        state = h.wait(cid)
+        events = h.events(cid)
+        assert operations(events, "core").count(("science_deliver", "REFUSED")) == 1
+        assert operations(events, "core").count(("science_deliver", "SUCCEEDED")) == 1
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        assert finished(events)[-1]["state"] == "FINISHED"
+        assert len(h.provider.requests) == 4
+        assert len([e for e in events if e["type"] == "notice" and
+                    e["data"].get("code") == "CORE_DELIVERY_CONFIRMED"]) == 1
+
+
+def test_off_mode_explicit_resource_thresholds_warn_without_interrupting(tmp_path):
+    script = Script(tool("science_plan", {"plan": PLAN}),
+                    tool("science_submit", SUBMIT),
+                    tool("science_deliver", DELIVER))
+    with Harness(tmp_path, script, subagent_token_budget=1,
+                 max_model_turns_per_run=1) as h:
+        cid = h.post(text=QUESTION, subagents={"mode": "off"}).json()["conversation"]["id"]
+        state = h.wait(cid)
+        events = h.events(cid)
+        start = next(e["data"] for e in events if e["type"] == "run.started")
+        assert start["resource_policy"] == "soft_observation_only"
+        assert start["subagents"]["mode"] == "off"
+        assert start["subagents"]["limits"]["token_budget"] == 1
+        assert start["subagents"]["limits"]["max_parent_turns"] == 1
+        assert start["resource_limits_origin"] == "resolved_run_configuration"
         assert len(h.provider.requests) == 3
-        assert h.now(state["conversation"]["request_id"])["phase"] == "NEEDS_PLAN"
+        model_ops = [e["data"] for e in events if e["type"] == "operation.finished"
+                     and e["data"].get("kind") == "model"]
+        assert len(model_ops) == 3
+        assert all(e["state"] == "SUCCEEDED" for e in model_ops)
+        assert all(e["shared_budget"]["resource_policy"] == "soft_observation_only"
+                   for e in model_ops)
+        assert any(e["shared_budget"]["soft_thresholds_exceeded"] for e in model_ops)
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        assert finished(events) == [{"state": "FINISHED", "reason": "the turn ended"}]
+
+
+def test_core_delivery_skips_same_turn_later_actions_without_guessing(tmp_path):
+    response = {"tool_calls": [
+        {"name": "science_deliver", "arguments": DELIVER},
+        {"name": "science_now", "arguments": {}},
+    ]}
+    script = Script(tool("science_plan", {"plan": PLAN}),
+                    tool("science_submit", SUBMIT), response)
+    with Harness(tmp_path, script) as h:
+        cid = h.post(text=QUESTION).json()["conversation"]["id"]
+        state = h.wait(cid)
+        events = h.events(cid)
+        assert finished(events)[-1]["state"] == "FINISHED"
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        assert operations(events, "core").count(("science_now", "SUCCEEDED")) == 1
+        assert len(h.provider.requests) == 3
 
 
 # ---- an answer that never arrives ------------------------------------------------
@@ -683,17 +757,29 @@ def test_the_services_own_credentials_are_removed_wherever_they_are_echoed(tmp_p
         assert h.now(state["conversation"]["request_id"])["question"] == f"Fixture question mentioning {TOKEN}?"
 
 
-def test_old_tool_results_of_a_run_are_dropped_before_the_request_grows_without_bound(tmp_path):
-    chatter = lambda messages, tools: tool("science_now", {})
-    with Harness(tmp_path, chatter, max_model_turns_per_run=6, model_context_chars=30_000) as h:
+def test_prior_tool_results_remain_intact_after_soft_history_threshold(tmp_path):
+    # This fixture must finish by Core delivery, not by a made-up six-turn cap.
+    # Historical tool returns remain in the Ledger and model context until the
+    # reviewed compaction policy actually applies, never removed by soft chars.
+    script = Script(*([tool("science_now", {})] * 6),
+                    tool("science_plan", {"plan": PLAN}),
+                    tool("science_submit", SUBMIT),
+                    tool("science_deliver", DELIVER))
+    with Harness(tmp_path, script, max_model_turns_per_run=3, model_context_chars=100) as h:
         conversation_id = h.post(text=QUESTION).json()["conversation"]["id"]
-        h.wait(conversation_id)
+        state = h.wait(conversation_id)
+        events = h.events(conversation_id)
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        assert finished(events)[-1]["state"] == "FINISHED"
+        assert len(h.provider.requests) == 9  # six reads + plan, submit, deliver
         last = h.provider.requests[-1]["messages"]
         results = [json.loads(m["content"]) for m in last if m["role"] == "tool"]
-        assert len(results) == 5 and results[0].get("omitted_by_host") is True
-        assert results[-1].get("phase") == "NEEDS_PLAN"  # the most recent result is intact
-        assert '"phase": "NEEDS_PLAN"' in last[0]["content"]  # and Core's state is always given in full
-        assert max(len(json.dumps(r["messages"][1:])) for r in h.provider.requests) < 60_000
+        assert len(results) == 8
+        assert all(r.get("omitted_by_host") is not True for r in results)
+        assert sum(r.get("phase") == "NEEDS_PLAN" for r in results) == 6
+        assert events[-1]["type"] == "run.finished"
+        assert any(e["data"].get("code") == "SOFT_TURN_THRESHOLD_OBSERVED"
+                   for e in events if e["type"] == "notice")
 
 
 # ---- the event stream -------------------------------------------------------------
@@ -781,13 +867,17 @@ def test_a_model_that_only_talks_is_not_reported_as_finished_while_core_expects_
         conversation_id = h.post(text=QUESTION).json()["conversation"]["id"]
         state = h.wait(conversation_id)
         events = h.events(conversation_id)
-        # Core asked twice to continue, in its own words, and the model was shown them
-        assert [e["data"]["source"] for e in events if e["type"] == "notice"] == ["core", "core", "host"]
+        # Core's first refusal is shown to the model. A second identical
+        # non-action against the unchanged Core phase is a technical
+        # MODEL_NO_PROGRESS outcome, never scientific completion or quota use.
+        notices = [e["data"] for e in events if e["type"] == "notice"]
+        assert [e["source"] for e in notices] == ["core", "host"]
+        assert notices[-1]["code"] == "MODEL_NO_PROGRESS"
         assert h.provider.requests[1]["messages"][-1]["content"].startswith(
             "[Notice from the BioHarness host, not from the user]\nBioHarness Core:\nBioHarness Core still expects")
-        assert len(h.provider.requests) == 3
+        assert len(h.provider.requests) == 2
         assert finished(events) == [{"state": "INTERRUPTED",
-                                     "reason": "the model stopped while Core still expects work"}]
+                                     "reason": "model repeated a non-action while Core required work"}]
         assert h.now(state["conversation"]["request_id"])["phase"] == "NEEDS_PLAN"
 
 

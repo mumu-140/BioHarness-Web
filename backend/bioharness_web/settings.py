@@ -20,9 +20,10 @@ SUBAGENT_EFFORT_LEVELS = ("low", "high")
 
 
 class SubagentLimits(BaseModel):
-    """Optional user-authorized limits. None means no host-imposed resource quota.
+    """Optional resource observations, never an automatic task-stop authority.
 
-    Snapshot at admission; the Core scientific completion contract is unchanged.
+    None means no threshold. Values are preserved for run audit and soft warnings;
+    scientific completion remains exclusively Core's decision.
     """
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     max_concurrency: int | None = Field(default=None, ge=1)

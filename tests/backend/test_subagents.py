@@ -29,15 +29,39 @@ def test_step_link_requires_explicit_public_core_version_and_matching_request():
 
 
 def test_shared_reservations_and_unknown_usage():
-    pool = BudgetPool(SubagentLimits(max_requests=6, token_budget=10000, parent_reserve_percent=20), 1000)
+    # All operator thresholds are warnings. Usage estimates are in tokens, not bytes.
+    pool = BudgetPool(SubagentLimits(max_requests=2, token_budget=50, parent_reserve_percent=20), 1000)
     a = pool.reserve("a", [], [], True)
     b = pool.reserve("b", [], [], True)
-    assert a and b
-    assert pool.reserve("c", [], [], True) is None
+    c = pool.reserve("c", [], [], True)
+    assert a and b and c and pool.requests == 3
+    before = pool.observed()
+    assert before["resource_policy"] == "soft_observation_only"
+    assert {warning["metric"] for warning in before["soft_thresholds_exceeded"]} == {
+        "model_requests", "reported_or_estimated_tokens"}
+    assert all(warning["action"] == "record_only" for warning in before["soft_thresholds_exceeded"])
     pool.settle(a, {"input_tokens": 50, "output_tokens": 50})
     pool.settle(b, None)
-    assert pool.reserved == 0 and pool.unknown == b.tokens and pool.charged == b.tokens + 100
-    assert pool.reserve("x" * 20000, [], [], False) is None
+    pool.settle(c, {"input_tokens": 15, "output_tokens": 5})
+    assert pool.reserved == 0 and pool.unknown == b.tokens
+    assert pool.charged == b.tokens + 120
+    # A long request may exceed the advisory estimate and must still be admitted.
+    assert pool.reserve("x" * 20000, [], [], False) is not None
+
+
+def test_budget_estimate_uses_model_context_tokens_not_utf8_bytes():
+    from bioharness_web.provider import context_tokens
+    message = "科研中文子任务 " * 500
+    pool = BudgetPool(SubagentLimits(token_budget=1, max_requests=1), None)
+    reservation = pool.reserve(message, [], [], False)
+    assert reservation.tokens == context_tokens([], message, [])
+    assert reservation.tokens > 0
+    assert reservation.tokens != len(message.encode("utf-8"))
+    assert pool.reserve(message, [], [], True) is not None
+    pool.settle(reservation, {"input_tokens": 1, "output_tokens": 1})
+    observed = pool.observed()
+    assert observed["reported_input_tokens"] == 1
+    assert observed["soft_thresholds_exceeded"]
 
 
 def test_configurable_budget_and_capacity_account_for_parent_request_and_usage():
@@ -45,9 +69,9 @@ def test_configurable_budget_and_capacity_account_for_parent_request_and_usage()
                             parent_reserve_requests=2, parent_reserve_percent=0,
                             token_budget=50_000_000, timeout_seconds=7200)
     pool = BudgetPool(limits, 1000)
-    assert pool.batch_capacity(pending_parent_requests=1) == 11
+    assert pool.batch_capacity(pending_parent_requests=1) is None
     parent = pool.reserve("parent", [], [], False, provider_id="parent", model="a")
-    assert parent and pool.batch_capacity() == 11
+    assert parent and pool.batch_capacity() is None
     child = pool.reserve("child", [], [], True, provider_id="child", model="b")
     assert child
     pool.settle(parent, {"input_tokens": 100, "output_tokens": 50})
@@ -65,16 +89,13 @@ def test_configurable_budget_and_capacity_account_for_parent_request_and_usage()
         SubagentLimits(token_budget=-1)
 
 
-def test_task_contract_rejects_model_supplied_identity_and_unbounded_batch():
+def test_task_contract_rejects_model_supplied_identity_without_batch_cap():
     t = {"task": "inspect", "deliverable": "report", "check": "sources"}
     with pytest.raises(ValidationError):
         Delegation.model_validate({"tasks": [{**t, "request_id": "forged"}]})
-    with pytest.raises(ValidationError):
-        Delegation.model_validate({"tasks": [t] * 5}, context={"max_tasks": 4})
-    assert len(Delegation.model_validate({"tasks": [t] * 12}, context={"max_tasks": 12}).tasks) == 12
-    assert spec_for_batch(12).schema["properties"]["tasks"]["maxItems"] == 12
-    with pytest.raises(ValidationError):
-        Delegation.model_validate({"tasks": [t] * 13}, context={"max_tasks": 12})
+    assert len(Delegation.model_validate({"tasks": [t] * 13},
+                                         context={"max_tasks": 4}).tasks) == 13
+    assert "maxItems" not in spec_for_batch(4).schema["properties"]["tasks"]
 
 
 def test_child_report_prompt_uses_the_actual_validation_schema():
@@ -87,8 +108,8 @@ def test_child_report_prompt_uses_the_actual_validation_schema():
     ChildReport.model_validate_json(json.dumps(valid))
     large = {**valid, "unresolved_questions": ["Unknown"] * 50, "findings": ["x" * 9000]}
     assert parse_child_report(json.dumps(large))[0] == large
-    with pytest.raises(ReportFormatError):
-        parse_child_report(json.dumps(large), SubagentLimits(report_max_unresolved_questions=4))
+    assert parse_child_report(
+        json.dumps(large), SubagentLimits(report_max_unresolved_questions=4))[0] == large
 
 
 REPORT = {"summary": "表达量: 17 vs 23", "findings": ["A \"quoted\" value"],
@@ -113,8 +134,8 @@ def test_report_normalization_preserves_all_fields(wrap):
 @pytest.mark.parametrize("case,code", [
     ("duplicate", "duplicate_key"), ("partial", "invalid_json"), ("prose", "invalid_json"),
     ("multiple", "invalid_json"), ("array", "expected_object"), ("nan", "non_json_constant"),
-    ("extra", "extra_forbidden"), ("missing", "missing"), ("overfull", "too_long"),
-    ("wrong_type", "list_type"), ("blank", "invalid_json"), ("oversize", "report_too_long"),
+    ("extra", "extra_forbidden"), ("missing", "missing"),
+    ("wrong_type", "list_type"), ("blank", "invalid_json"),
 ])
 def test_report_rejects_ambiguous_or_lossy_repairs(case, code):
     raw = json.dumps(REPORT)
@@ -146,8 +167,15 @@ def test_report_rejects_ambiguous_or_lossy_repairs(case, code):
         parse_child_report(raw, SubagentLimits(report_max_unresolved_questions=4, report_max_chars=MAX_CHILD_RESULT_CHARS))
     assert code in [e["code"] for e in exc.value.errors]
     assert "private-untrusted" not in report_retry_notice(exc.value.errors)
-    if case == "overfull":
-        assert exc.value.errors == [{"code": "too_long", "field": "unresolved_questions"}]
+
+
+def test_report_size_thresholds_do_not_reject_full_candidate():
+    raw = json.dumps({**REPORT, "unresolved_questions": ["complete"] * 25,
+                      "findings": ["science observations " * 2000]})
+    report, _ = parse_child_report(
+        raw, SubagentLimits(report_max_unresolved_questions=4, report_max_chars=100))
+    assert len(report["unresolved_questions"]) == 25
+    assert len(report["findings"][0]) > 100
 
 
 def test_config_defaults_off_and_validates_reviewed_tool_identity(tmp_path):
