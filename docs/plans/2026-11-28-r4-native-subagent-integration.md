@@ -320,3 +320,87 @@ browser advanced settings acceptance, real-provider long-context behavior,
 external Core/Modules limits, and deployment remain open. S5 must be revalidated
 after this policy change. No new real-provider request, Core/Modules/Eval
 modification, main merge, or production deployment.
+
+### V0.2 owner-approved context and delegation refinement (2026-11-29)
+
+The preceding resource policy record is historical evidence. This section
+supersedes conflicting resource/compaction/delegation decisions above and is
+the sole active refinement checklist inside R4.1 before S5 acceptance. Owner
+approved the 500K proposal and proactive delegation after independent Gemini
+review. The review's proposed fixed 20K preview, 80% window and 30–40% retention
+values are not approved hard resource limits; simulated cache/retention claims
+are hypotheses, not validation.
+
+- [ ] P0 — Re-establish the changed-source engineering baseline. Preserve prior
+  receipts (6bf1dfe's earlier full run 323 passed/8 failed, started before
+  subsequent test corrections); fix remaining actual failures, not merely lower
+  assertions. Audit the pinned package's actual exports and direct-call behavior,
+  context/usage reconstruction, optional limits and saved-settings compatibility.
+- [ ] P1 — Default 500000-token trigger; explicit user values and disabled
+  compaction remain unchanged. Proactive delegation in the existing host tool
+  description/instruction seam, including single independently executable
+  multi-step technical work, without forced agents or splitting dependent
+  mutations. AUTO recommended when the operator enables the feature; OFF and
+  service-disable remain valid. Verify mode selection, real parent/child
+  behavior and actual granted tool set. Adapt to verified route/model windows
+  at each model request (including mid-turn and model downshift), accounting for
+  request overhead and provider output semantics, not model-name guesses or
+  a blanket 80% heuristic. Unknown endpoint capacity remains unknown.
+- [ ] P2 — Before large tool returns inflate model context, preserve their exact
+  full recorded content or controlled immutable/version-verified file reference.
+  Reuse the existing Ledger and report/evidence read paths; extend only proven
+  gaps with exact owner/run/operation/hash checks and readable slicing.
+  No duplicate scientific execution to recover history. No arbitrary data
+  limits, implicit overwrite or copying huge datasets into SQLite by default.
+  Existing reviewed read-only delegate tools remain read-only; separately
+  verify any already-authorized execution adapters before exposing writes.
+- [ ] P3 — Reuse official ClearToolResults/TieredCompaction/FallbackCompaction
+  only if direct invocation preserves all necessary call/return identities,
+  source-backed recovery handles and previous checkpoint on failure. Do not
+  enable destructive default clearing, path-only deduplication or per-turn LLM
+  relevance judges. Optimize the existing summarizer using anchored incremental
+  scientific sections: research objectives; current constraints and superseded
+  decisions; data and provenance; methods; exact quantitative findings;
+  evidence/counterevidence/limitations; execution/artifacts; unresolved work.
+  All numbers retain units, denominator/group/method/conditions and source.
+  Use no fabricated sources, fixed report counts or scientific approval gate.
+  Core current state/authorized tools and relevant Memory recall are current
+  inputs after compaction, not authority reconstructed from summary. Preserve
+  original user messages and raw observations, do not reassert superseded
+  instructions. Automatic tail retention should respond to actual window and
+  safe message boundaries, not a mandatory fixed fraction or message quota.
+- [ ] P4 — Verify checkpoint span and tail replay, failure/recovery, multiple
+  compactions, active child identity, cancellation, model switch and complete
+  source recovery. Reuse the existing folded Settings and execution views,
+  with actual context estimates versus provider-reported usage and compaction
+  receipts. Never present raw observations or summaries as scientific proof.
+- [ ] P5 — S5 final source regression, live tasks, then independent Eval.
+  Separate 256K/500K, ordinary/scientific compaction, and passive/proactive
+  delegation contrasts. Test simple tasks, serial isolated work, independent
+  parallel work and shared mutable resources, repeated compaction, exact numeric
+  and evidence recall, decision supersession and no duplicate execution.
+  Record actual total usage/cache/time, completion and correctness, without
+  artificial experiment-imposed quotas. Separate official benchmark version
+  validation, live endpoint capability and scientific outcome from fixtures.
+  Do not merge/deploy or modify Core, Modules or Eval in this refinement.
+
+**Ownership:** This is a Web host change. Claude Code and Codex retain their own
+native context compaction and subagent tooling when connected directly to BH.
+CC uses applicable agent descriptions and instructions; Codex can follow
+explicit user/AGENTS.md/skill requests. BH supplies the same five public Core
+calls and configured Modules, not a second delegation service. A native child
+must not mutate the parent's active Core request or exceed inherited scope.
+Do not change external host global settings from this Web task.
+Sources: [CC subagents](https://code.claude.com/docs/en/sub-agents),
+[Codex subagents](https://developers.openai.com/codex/subagents),
+[Pydantic compaction](https://pydantic.dev/docs/ai/harness/compaction/),
+[Factory anchored summaries](https://factory.com/news/compressing-context),
+[Lost in the Middle](https://aclanthology.org/2024.tacl-1.9/).
+
+**P0 pinned API inspection:** existing verified 0.75.0 wheel with slim 2.75.0
+exports SummarizingCompaction, TieredCompaction, FallbackCompaction,
+ClampOversizedMessages, ClearToolResults, resolve_context_window,
+estimate_context_tokens, ReportContextUsage, TranscriptHandleProvider,
+pin and reinject_pinned. Export presence does not prove compatible standalone
+composition or full record recovery; retain Direct and test each selected
+primitive at its actual host seam.

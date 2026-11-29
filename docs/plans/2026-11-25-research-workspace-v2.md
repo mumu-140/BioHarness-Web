@@ -489,12 +489,27 @@ Old `frontend/` and superseded browser scripts are absent from the source tree; 
 This is the single active BioHarness-Web roadmap index (V2 delivery through V3 R1–R4). Keep stage status and cross-stage decisions here; the linked R3 and R4.1 detailed implementation plans each own only their respective subordinate checklist and acceptance summaries. No duplicated checklist, competing roadmap, repeated architecture plan or run-log document. Keep stable rules in AGENTS.md and architecture in docs/architecture.md.
 
 
-**R4.1 resource policy correction (2026-11-29).** The owner superseded the previous
-mandatory resource budgets: Web runtime resource quotas must be optional,
-unlimited by default, configurable in the existing collapsed advanced model
-settings, and independent of scientific completion. Automatic context compaction
-at 256000 estimated tokens is the explicit exception, using the fixed official
-Pydantic AI companion summarizer. Retain raw observations and authoritative
-Core context. See the existing R4.1 implementation plan for the isolated
-candidate and evidence. S5 engineering and scientific acceptance are reopened
-for the changed source; do not inherit previous full-regression acceptance.
+**R4.1 resource and context policy V0.2 (owner approved, 2026-11-29).** This
+decision supersedes earlier mandatory resource quotas, 256K context defaults and
+passive delegation guidance in this roadmap and its historical acceptance
+records. Web resource quotas are optional and unlimited by default. Default
+automatic compaction trigger is 500000 tokens, configurable or disabled; actual
+verified endpoint/model capacity and output requirements govern earlier
+compaction, with no guessed capacity or universal fixed window fraction.
+Prefer proactive model-selected delegation of independent or context-intensive
+work, including serial technical tasks; no forced minimum/maximum delegation.
+AUTO is the suggested default when the service's delegation capability is
+enabled; explicit OFF remains authoritative. Preserve reviewed tool permissions,
+one child layer and parent-only Core mutations; installation or write execution
+requires already authorized tools, never new ambient shell access.
+
+Reuse pinned Pydantic AI Direct and its official compaction companion, exact
+ledger/report references and existing UI/Settings. Large-result referencing
+precedes optional lossless context-view cleanup and anchored scientific
+summarization. Raw records and artifacts remain retrievable; summaries are
+derived context only. Core/Modules/Eval are unchanged. CC/Codex use their own
+native delegation and compression; BH integration does not invoke Web's
+runtime on their behalf. External host guidance may recommend proactive
+delegation without adding a Core tool or scientific gate. The existing R4.1
+implementation plan owns the only detailed V0.2 checklist and acceptance.
+S5 engineering and scientific acceptance remain reopened; no production switch.
