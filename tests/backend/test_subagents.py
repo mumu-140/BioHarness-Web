@@ -116,11 +116,10 @@ def test_reviewed_fingerprint_covers_readonly_attestation():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["destructive", "schema", "missing"])
 async def test_delegate_rechecks_tool_contract_in_call_session(monkeypatch, change):
-    from types import SimpleNamespace
     from bioharness_web import mcp_tools
     from bioharness_web.cli import ToolError
     from bioharness_web.provider import ToolSpec
-    from mcp.types import Tool, ToolAnnotations
+    from mcp.types import ListToolsResult, Tool, ToolAnnotations
 
     reviewed = ToolSpec("candidate", "Read a candidate.", {"type": "object"},
                         read_only_hint=True)
@@ -138,7 +137,7 @@ async def test_delegate_rechecks_tool_contract_in_call_session(monkeypatch, chan
                         inputSchema={"type": "object"} if change != "schema"
                         else {"type": "object", "properties": {"path": {"type": "string"}}},
                         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=change == "destructive"))
-            return SimpleNamespace(tools=[] if change == "missing" else [tool])
+            return ListToolsResult(tools=[] if change == "missing" else [tool])
 
         async def call_tool(self, *args):
             calls.append(args)
