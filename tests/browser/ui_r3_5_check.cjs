@@ -96,16 +96,19 @@ async function waitForFile(p, timeoutMs = 20000) {
     await page.getByTestId('bh-tree-scope-motif-eval').waitFor({ timeout: 35000 });
     check('3. Nested sub-project motif-eval created under PPGR in research tree', true);
 
-    // 4. Keyboard navigation across primary tabs (ArrowRight -> Workflow -> Evidence -> Conversation)
-    await page.getByTestId('bh-tab-conversation').focus();
-    await page.keyboard.press('ArrowRight');
+    // 4. Keyboard navigation across primary tabs. Wait for the destination route's
+    // selected header, not just the URL (which can change before the old header unmounts).
+    const selectedTab = (id) => page.locator('[data-testid="bh-tab-' + id + '"][aria-selected="true"]');
+    const originalChat = new URL(page.url());
+    await selectedTab('conversation').press('ArrowRight');
     await page.waitForURL(/\/w\/workflow/, { timeout: 10000 });
-    await page.getByTestId('bh-tab-workflow').focus();
-    await page.keyboard.press('ArrowRight');
+    await page.getByTestId('bh-workflow-route').waitFor({ timeout: 10000 });
+    await selectedTab('workflow').press('ArrowRight');
     await page.waitForURL(/\/w\/evidence/, { timeout: 10000 });
-    await page.getByTestId('bh-tab-evidence').focus();
-    await page.keyboard.press('Home');
-    await page.waitForURL(/\/c\//, { timeout: 10000 });
+    await page.getByTestId('bh-evidence-route').waitFor({ timeout: 10000 });
+    await selectedTab('evidence').press('Home');
+    await page.waitForURL(url => url.pathname === originalChat.pathname &&
+      url.searchParams.get('ws') === originalChat.searchParams.get('ws'), { timeout: 10000 });
     check('4. Keyboard ArrowRight & Home navigate Conversation/Workflow/Evidence cleanly', true);
 
     // 5. Open Memory & Capabilities -> Memory recall + T3 + feedback + Skills/Docs
@@ -206,6 +209,15 @@ async function waitForFile(p, timeoutMs = 20000) {
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByTestId('bh-sidebar').waitFor({ timeout: 20000 });
+    // Returning from the mobile viewport may leave the existing sidebar collapsed.
+    // Reveal it using its real user-facing control before inspecting restored data.
+    const openSidebar = page.getByTestId('open-sidebar-button');
+    if (await openSidebar.isVisible()) await openSidebar.click();
+    // The shell can mount before the authoritative scope tree and conversation queries settle.
+    // Require both original persisted projects and the original conversation text.
+    await page.getByTestId('bh-tree-scope-PPGR').waitFor({ timeout: 20000 });
+    await page.getByTestId('bh-tree-scope-motif-eval').waitFor({ timeout: 20000 });
+    await page.getByTestId('bh-conversations-section').getByText('分析 PPGR', { exact: false }).first().waitFor({ timeout: 20000 });
     const treeAfterRestart = await page.getByTestId('bh-research-tree').innerText();
     const convosAfterRestart = await page.getByTestId('bh-conversations-section').innerText();
     check('12. After server restart & reload, projects (PPGR/motif-eval) and readable conversation history persist',
