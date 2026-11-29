@@ -12,7 +12,7 @@ from bioharness_web.settings import ModelSettings, Settings, SubagentLimits
 
 def test_default_resource_policy_has_no_quota():
     values = SubagentLimits().model_dump()
-    assert values.pop("context_compaction_tokens") == 256_000
+    assert values.pop("context_compaction_tokens") == 500_000
     assert all(value is None for value in values.values())
 
 

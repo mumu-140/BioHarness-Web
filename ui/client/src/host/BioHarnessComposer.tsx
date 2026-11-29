@@ -131,7 +131,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
   const modelSelectValue = selectedModelOverride
     ? `${selectedModelOverride.provider_id}::${selectedModelOverride.model}`
     : '';
-  const subagentMode = subagentOptions?.mode ?? 'off';
+  const subagentMode = subagentOptions?.mode ?? subagentCapability?.default_mode ?? 'off';
   const displayedSubagentMode = activeRunId ? activeSubagentMode : subagentMode;
   const childModel = subagentOptions?.model_override;
   const childModelIndex = availableModels.findIndex(

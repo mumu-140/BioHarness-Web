@@ -157,9 +157,14 @@ def spec_for_batch(capacity: int | None) -> ToolSpec:
     if capacity is not None:
         schema["properties"]["tasks"]["maxItems"] = capacity
     return ToolSpec(NAME,
-        "Delegate a batch of independent, bounded investigations of the current Core step. "
-        "Use only when independent work benefits from delegation; do simple and sequential work yourself. "
-        "Returns after all children settle, including partial failures. Children cannot change Core or delegate.",
+        "Proactively delegate independently executable work within the current Core step, "
+        "including context-intensive multi-step work that must run serially. "
+        "Useful for literature and source checks, data exploration, computations, troubleshooting, "
+        "and independent verification using authorized child tools. "
+        "Do not delegate trivial calls, split tightly dependent decisions, or invent permissions. "
+        "Supply the question, current constraints, inputs, deliverable and check. "
+        "A batch may contain one task. Returns candidate reports after all children settle, "
+        "including partial failures. Children cannot change Core or delegate.",
         schema)
 
 

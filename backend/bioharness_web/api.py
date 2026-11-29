@@ -485,7 +485,7 @@ def create_router(
                         "subagents": {
                             "available": settings.subagents_enabled,
                             "unavailable_reason": None if settings.subagents_enabled else "SERVICE_DISABLED",
-                            "default_mode": "off",
+                            "default_mode": "auto" if settings.subagents_enabled else "off",
                             "modes": ["off", "on", "auto"] if settings.subagents_enabled else ["off"],
                             "reasoning_efforts": ["inherit", "default", *active_efforts] if settings.subagents_enabled else [],
                         },

@@ -13,7 +13,7 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     await page.goto(base + '/c/new?ws=pilot');
     const entry = page.getByTestId('bh-subagents-trigger');
     await entry.waitFor();
-    assert.match(await entry.innerText(), /Off/);
+    assert.match(await entry.innerText(), /Auto/);
     await entry.focus();
     await page.keyboard.press('Enter');
     const mode = page.getByRole('combobox', { name: 'Delegation mode' });
@@ -61,11 +61,14 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     console.log('PASS Resume carries new AUTO selection for the same conversation');
     await page.goto(base + '/c/new?ws=secondary');
     await entry.waitFor();
-    assert.match(await entry.innerText(), /Off/);
+    assert.match(await entry.innerText(), /Auto/);
+    await entry.click();
+    await mode.selectOption('off');
+    await page.keyboard.press('Escape');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await entry.waitFor();
     assert.match(await entry.innerText(), /Off/);
-    console.log('PASS separate workspace remains OFF on navigation and reload');
+    console.log('PASS separate workspace uses AUTO default and preserves explicit OFF on reload');
     // Route-context isolation tests use synthetic identifiers. No new scientific
     // request is submitted by these navigation-only checks.
     for (const [key, first, second] of [
@@ -74,17 +77,17 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     ]) {
       await page.goto(base + '/c/new?ws=pilot&' + key + '=' + first);
       await entry.waitFor();
-      assert.match(await entry.innerText(), /Off/);
+      assert.match(await entry.innerText(), /Auto/);
       await entry.click();
       await mode.selectOption('on');
       await page.getByRole('combobox', { name: 'Reasoning effort' }).selectOption('low');
       await page.keyboard.press('Escape');
       await page.goto(base + '/c/new?ws=pilot&' + key + '=' + second);
       await entry.waitFor();
-      assert.match(await entry.innerText(), /Off/);
+      assert.match(await entry.innerText(), /Auto/);
       await page.reload({ waitUntil: 'domcontentloaded' });
       await entry.waitFor();
-      assert.match(await entry.innerText(), /Off/);
+      assert.match(await entry.innerText(), /Auto/);
       await page.goto(base + '/c/new?ws=pilot&' + key + '=' + first);
       await entry.waitFor();
       assert.match(await entry.innerText(), /On/);
@@ -98,8 +101,11 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     await page.getByTestId('bh-subagent-limits').waitFor();
     await page.getByTestId('bh-subagent-limits').locator('summary').click();
     const limit = key => page.getByTestId('bh-subagent-limit-' + key);
+    assert.equal(await limit('context_compaction_tokens').inputValue(), '500000');
+    assert.equal(await limit('token_budget').inputValue(), '');
+    assert.equal(await limit('max_concurrency').inputValue(), '');
     const configured = { max_concurrency: 12, token_budget: 50000000, timeout_seconds: 7200,
-      child_output_tokens: 32768, parent_reserve_percent: 0 };
+      child_output_tokens: 32768, parent_reserve_percent: 0, context_compaction_tokens: 450000 };
     const defaults = {};
     for (const [key, value] of Object.entries(configured)) {
       defaults[key] = await limit(key).inputValue();

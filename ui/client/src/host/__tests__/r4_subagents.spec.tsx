@@ -15,12 +15,14 @@ const capability: SubagentCapability = {
   modes: ['off', 'on', 'auto'], reasoning_efforts: ['inherit', 'default'],
 };
 
-function Composer({ enabled, activeRunId = null, activeSubagentMode }: {
+function Composer({ enabled, initialMode = 'off', autoDefault = false, activeRunId = null, activeSubagentMode }: {
   enabled: boolean;
+  initialMode?: SubagentOptions['mode'] | null;
+  autoDefault?: boolean;
   activeRunId?: string | null;
   activeSubagentMode?: SubagentOptions['mode'];
 }) {
-  const [options, setOptions] = React.useState<SubagentOptions>({ mode: 'off' });
+  const [options, setOptions] = React.useState<SubagentOptions | undefined>(initialMode === null ? undefined : { mode: initialMode });
   return (
     <BioHarnessComposer
       textAreaRef={{ current: null }}
@@ -42,7 +44,7 @@ function Composer({ enabled, activeRunId = null, activeSubagentMode }: {
         { provider_id: 'child', provider_name: 'Fixture provider', model: 'fixture-child', reasoning_efforts: ['low', 'high'] },
         { provider_id: 'other', provider_name: 'Other provider', model: 'unverified-child' },
       ]}
-      subagentCapability={enabled ? capability : {
+      subagentCapability={enabled ? { ...capability, default_mode: autoDefault ? 'auto' : 'off' } : {
         available: false, unavailable_reason: 'SERVICE_DISABLED', default_mode: 'off',
         modes: ['off'], reasoning_efforts: [],
       }}
@@ -52,7 +54,15 @@ function Composer({ enabled, activeRunId = null, activeSubagentMode }: {
   );
 }
 
-it('defaults off, exposes authorized child choices, and clears them when turned off', () => {
+it('uses the advertised AUTO default but honors an explicit OFF selection', () => {
+  render(<Composer enabled initialMode={null} autoDefault />);
+  fireEvent.click(screen.getByRole('button', { name: 'Subagents · Auto' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Delegation mode' }), { target: { value: 'off' } });
+  expect(screen.getByRole('button', { name: 'Subagents · Off' })).toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: 'Subagent model' })).not.toBeInTheDocument();
+});
+
+it('honors explicit off, exposes authorized child choices, and clears them when turned off', () => {
   render(<Composer enabled />);
   fireEvent.click(screen.getByRole('button', { name: 'Subagents · Off' }));
   fireEvent.change(screen.getByRole('combobox', { name: 'Delegation mode' }), { target: { value: 'auto' } });

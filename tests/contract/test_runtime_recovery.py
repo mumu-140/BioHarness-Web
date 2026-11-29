@@ -120,6 +120,8 @@ def test_context_omission_does_not_recommend_replaying_side_effects():
     history = [{"role": "tool", "id": "call-1", "name": "science_submit",
                 "result": {"host_error": "outcome unknown", "large": "x" * 5000}}]
     Runtime._fit(host, history, 0)
+    assert history[0]["result"]["large"] == "x" * 5000
+    Runtime._fit(host, history, 0, 1024)  # an explicitly configured presentation bound
     omitted = history[0]["result"]
     assert omitted["omitted_by_host"] is True
     assert "call the tool again" not in omitted["note"]

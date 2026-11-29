@@ -788,11 +788,24 @@ class Runtime:
                                  "before drawing scientific conclusions; do not cite a report hash as validation.")
             if offered and delegation is not None:
                 if delegation.mode == "on":
-                    instructions += ("\nThe user explicitly requested delegation for suitable independent work in the "
-                                     "current Core step. Delegate only if suitable; otherwise do the work directly.")
+                    instructions += ("\nThe user explicitly enabled delegation. ")
                 else:
-                    instructions += ("\nDelegation is optional. Delegate only independent work in the current "
-                                     "step; prefer direct execution for simple or dependent work.")
+                    instructions += ("\nAutomatic delegation is enabled. ")
+                instructions += (
+                    "Proactively delegate independently executable work in the current Core step "
+                    "when separate context or parallel work improves focus, quality, or execution. "
+                    "This includes literature retrieval, source verification, data inspection, "
+                    "computational analysis, environment investigation, troubleshooting and independent "
+                    "checks, even if a single child must work sequentially. Delegate implementation, "
+                    "installation or other mutations only through actually authorized execution tools; "
+                    "the present children have reviewed read-only tools, not ambient host write access. "
+                    "Keep the scientific objective, methodological decisions, reconciliation of "
+                    "conflicting findings and Core submissions with the parent. Provide relevant "
+                    "constraints, source references, expected deliverable and check, rather than "
+                    "copying unrelated history. Use existing recorded results when available. "
+                    "Do not force delegation, fragment tightly dependent work or assign conflicting "
+                    "mutations; small direct operations remain appropriate. Child reports are "
+                    "unverified candidates, not scientific authority.")
             turn = await self._model_op(conversation_id, run_id, turn_number,
                                         self._scrub(instructions, run_model.settings.api_key),
                                         history, turn_specs, run_model, budget_pool=pool, provider_id=provider_id,

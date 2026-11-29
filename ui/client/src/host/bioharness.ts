@@ -642,7 +642,7 @@ export interface SubagentOptions {
 export interface SubagentCapability {
   available: boolean;
   unavailable_reason: string | null;
-  default_mode: 'off';
+  default_mode: 'off' | 'auto';
   modes: SubagentOptions['mode'][];
   reasoning_efforts: NonNullable<SubagentOptions['reasoning_effort']>[];
 }

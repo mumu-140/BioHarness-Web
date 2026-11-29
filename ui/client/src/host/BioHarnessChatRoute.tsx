@@ -56,6 +56,7 @@ import BioHarnessRequestHeader from './BioHarnessRequestHeader';
 import { DelegateBatchProvider } from './BioHarnessDelegateBatch';
 
 const EMPTY_FILES = new Map();
+const DEFAULT_AUTO_SUBAGENTS: SubagentOptions = { mode: 'auto' };
 const noop = () => undefined;
 
 const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
@@ -170,7 +171,13 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     contextKey: string;
     options: SubagentOptions;
   }>();
-  const subagentOptions = subagentSelection?.contextKey === contextKey ? subagentSelection.options : undefined;
+  // Missing preference and explicit OFF are distinct now that the service can
+  // recommend AUTO. Only explicit choices are saved in the ordinary draft.
+  const explicitSubagentOptions = subagentSelection?.contextKey === contextKey
+    ? subagentSelection.options : undefined;
+  const subagentOptions = explicitSubagentOptions ??
+    (meta?.runtime?.subagents?.available && meta.runtime.subagents.default_mode === 'auto'
+      ? DEFAULT_AUTO_SUBAGENTS : undefined);
   const contextKeyRef = useOperationContextRef(JSON.stringify([contextKey, scopeIntent]));
   const continuationKey =
     activeConversationId ??
@@ -262,14 +269,14 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       modelOverride: selectedModelOverride,
       strategy: selectedStrategy,
       attachedInputs,
-      subagents: subagentOptions ?? null,
+      subagents: explicitSubagentOptions ?? null,
     });
   }, [
     contextKey,
     continuationKey,
     selectedModelOverride,
     selectedStrategy,
-    subagentOptions,
+    explicitSubagentOptions,
     attachedInputs,
     setContinuationDraft,
   ]);

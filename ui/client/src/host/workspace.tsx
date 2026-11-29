@@ -151,7 +151,7 @@ function writeStoredContinuation(
     if (
       !draft ||
       (!draft.modelOverride && draft.strategy === 'standard' && draft.attachedInputs.length === 0 &&
-        (!draft.subagents || draft.subagents.mode === 'off'))
+        !draft.subagents)
     ) {
       window.sessionStorage.removeItem(CONT_PREFIX + storageKey);
     } else {

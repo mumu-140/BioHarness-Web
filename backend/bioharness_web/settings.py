@@ -40,7 +40,7 @@ class SubagentLimits(BaseModel):
     parent_reserve_requests: int | None = Field(default=None, ge=0)
     parent_reserve_percent: int | None = Field(default=None, ge=0, le=100)
     # The only automatic context policy requested by the owner is token based.
-    context_compaction_tokens: int | None = Field(default=256_000, ge=1)
+    context_compaction_tokens: int | None = Field(default=500_000, ge=1)
     context_compaction_keep_tokens: int | None = Field(default=None, ge=0)
     parent_context_chars: int | None = Field(default=None, ge=1)
     tool_timeout_seconds: float | None = Field(default=None, gt=0)

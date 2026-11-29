@@ -125,7 +125,10 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
                            q["messages"][0]["content"]]
         returned = json.loads(parent_requests[2]["messages"][-1]["content"])
         assert returned["context_current"] is True and len(returned["results"]) == 3
-        assert "user explicitly requested delegation" in parent_requests[1]["messages"][0]["content"]
+        instruction = parent_requests[1]["messages"][0]["content"]
+        assert "user explicitly enabled delegation" in instruction
+        assert "Proactively delegate independently executable work" in instruction
+        assert "reviewed read-only tools" in instruction
         assert any("Tool is not authorized for this delegate." in str(q["messages"]) for q in h.provider.requests)
         page = h.client.get(f"{h.url}/{conversation_id}/invocations", headers=AUTH).json()
         assert any(i["kind"] == "subagent" and i["parent_operation_id"] for i in page["items"])
@@ -475,6 +478,38 @@ def test_parent_cancel_awaits_children_and_does_not_submit(tmp_path):
         assert all(o["state"] != "STARTED" for o in ledger.operations(run_id))
 
 
+def test_auto_can_delegate_one_serial_investigation_without_granting_writes(tmp_path):
+    script = Script(tool("science_plan", {"plan": PLAN}),
+                    tool(subagents.NAME, batch("Inspect environment then check dependency versions")),
+                    tool("science_submit", SUBMIT), tool("science_deliver", DELIVER))
+    child_calls = []
+
+    def answer(messages, tools):
+        if "You are a bounded research delegate" in messages[0]["content"]:
+            child_calls.append(names(tools))
+            return {"text": report("Environment inspected; no installation performed")}
+        return script(messages, tools)
+
+    with Harness(tmp_path, answer, subagents_enabled=True) as h:
+        meta = h.client.get("/api/meta", headers=AUTH).json()["runtime"]["subagents"]
+        assert meta["default_mode"] == "auto"
+        created = h.post(text=QUESTION, subagents={"mode": meta["default_mode"]})
+        assert created.status_code == 201
+        cid = created.json()["conversation"]["id"]
+        state = h.wait(cid)
+        events = h.events(cid)
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        assert len(child_calls) == 1 and child_calls == [[]]
+        assert operations(events, "delegation") == [(subagents.NAME, "SUCCEEDED")]
+        parent = [q for q in h.provider.requests
+                  if "You are a bounded research delegate" not in q["messages"][0]["content"]]
+        assert "even if a single child must work sequentially" in parent[1]["messages"][0]["content"]
+        spec = next(t for t in parent[1]["tools"] if t["function"]["name"] == subagents.NAME)
+        assert "A batch may contain one task" in spec["function"]["description"]
+        assert "maxItems" not in spec["function"]["parameters"]["properties"]["tasks"]
+        assert operations(events, "core").count(("science_submit", "SUCCEEDED")) == 1
+
+
 @pytest.mark.parametrize("selection", [{}, {"subagents": {"mode": "off"}}])
 def test_off_does_not_offer_or_dispatch_even_when_server_allows_delegation(tmp_path, selection):
     script = Script(tool("science_plan", {"plan": PLAN}), tool(subagents.NAME, batch("not allowed")),
@@ -581,7 +616,8 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
                 assert "reasoning_effort" not in child.requests[0]
             else:
                 assert child.requests[0]["reasoning_effort"] == effort
-            assert "Delegation is optional" in h.provider.requests[1]["messages"][0]["content"]
+            assert "Automatic delegation is enabled" in h.provider.requests[1]["messages"][0]["content"]
+            assert "even if a single child must work sequentially" in h.provider.requests[1]["messages"][0]["content"]
             assert all(request["model"] == "fake-model" for request in h.provider.requests)
             assert all("reasoning_effort" not in request for request in h.provider.requests)
             assert child_key not in json.dumps(h.provider.requests)

@@ -809,8 +809,20 @@ def test_every_runtime_route_requires_authentication(tmp_path):
         assert len(h.client.get(h.url, headers=AUTH).json()) == before
         assert h.post(text=QUESTION, scope={"id": "x" * 201}).status_code == 422
         assert h.client.get(f"{h.url}/conv-unknown", headers=AUTH).status_code == 404
-        assert h.post(text="x" * 50_001).status_code == 422
         assert h.post(text=QUESTION, scope={"id": "p", "path": "/etc"}).status_code == 422
+
+
+def test_web_accepts_long_message_without_default_resource_quota(tmp_path):
+    # Core may impose its own public input contract; Web must not reject or truncate
+    # the original question at an invented 50K character resource cap.
+    question = "Research input: " + "x" * 50_001
+    with Harness(tmp_path, Script()) as h:
+        response = h.post(text=question)
+        assert response.status_code == 201
+        cid = response.json()["conversation"]["id"]
+        h.wait(cid)
+        original = [e["data"]["text"] for e in h.events(cid) if e["type"] == "user.message"]
+        assert original == [question]
 
 
 def test_the_runtime_routes_do_not_exist_without_a_configured_model(tmp_path):

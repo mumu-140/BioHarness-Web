@@ -404,3 +404,35 @@ estimate_context_tokens, ReportContextUsage, TranscriptHandleProvider,
 pin and reinject_pinned. Export presence does not prove compatible standalone
 composition or full record recovery; retain Direct and test each selected
 primitive at its actual host seam.
+
+**V0.2 P0/P1 first implementation slice (2026-11-29).** On the isolated candidate after 2d2ea1b, default compaction trigger is 500000;
+explicit saved overrides/disabled settings are not overwritten. ON/AUTO parent
+instructions and the existing delegate tool description encourage independent
+or context-intensive work, including one serial multi-step child. Reviewed
+read-only child permissions, Core WORK/DO_STEP admission and parent-only
+mutations are unchanged. The Web composer uses advertised AUTO when the
+operator enables delegation; explicit OFF wins. Existing direct API clients
+omitting delegation options retain OFF (compatibility decision), and service
+activation is unchanged. Browser exposed that the old draft store treated OFF
+as an empty preference and deleted it. Fixed distinction between absent
+preference and explicit OFF in the existing scoped draft store; retain initial
+failed browser receipt. Added tests for single AUTO child, no ambient write
+permission, unchanged Core submission, default long-message acceptance
+without truncating original text, and explicit versus default context bounds.
+
+Isolated Linux receipts: targeted Python 38/38, complete native delegate
+contract 17/17 (overlap with targeted tests, do not sum as unique tests),
+final TypeScript and host Jest 13 suites/59 tests, Vite and Chromium 8/8
+passed. Browser verifies AUTO default, explicit OFF persistence, isolated
+workspace/request/scope choices, model/effort options, 500K setting,
+blank unlimited quotas, configuration update and reset. Browser build and
+host regression match final source; no live provider call. Earlier full
+regression remains historical failure evidence, not current full acceptance.
+P0 and P1 remain open: rerun full backend/affected browser regression,
+audit verified provider window handling including route downshift and
+mid-turn input growth; verify actual model-driven proactive delegation,
+large-result exact reads and authorized execution capabilities before broader
+P2/P3. Retain current half-threshold compaction tail policy only as the
+existing implementation pending P3, not the approved final policy.
+No new dependency, Core/Modules/Eval changes, external CLI configuration,
+main merge or deployment.
