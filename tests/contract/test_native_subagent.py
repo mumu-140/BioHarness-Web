@@ -97,7 +97,9 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
         assert finished(events)[-1]["state"] == "FINISHED"
         assert operations(events, "tool") == [("structured", "SUCCEEDED")]
         assert operations(events, "core").count(("science_submit", "SUCCEEDED")) == 1
-        assert all(offered == ["structured"] for _, _, offered in script.children)
+        assert all(offered == ["structured"] or (task == "invalid" and offered == [])
+                   for task, _, offered in script.children)
+        assert any(task == "invalid" and offered == [] for task, _, offered in script.children)
         assert {c[1]["core_context"]["request_id"] for c in script.children} == {state["conversation"]["request_id"]}
         assert all(c[1]["core_context"]["question"] == QUESTION for c in script.children)
         child_start = [e for e in events if e["type"] == "operation.started" and
@@ -110,6 +112,8 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
                    e["data"].get("kind") == "delegation")
         assert [r["status"] for r in end["output"]] == ["SUCCEEDED", "SUCCEEDED", "FAILED"]
         assert end["output"][2]["unstructured_output"].startswith("Unstructured")
+        assert len(end["output"][2]["report_validation"]) == 12
+        assert all(a["status"] == "rejected" for a in end["output"][2]["report_validation"])
         assert end["shared_budget"]["reserved_tokens"] == 0
         assert all(r["report_sha256"] == subagents.digest({k: v for k, v in r.items()
                                                          if k != "report_sha256"}) for r in end["output"])
@@ -124,6 +128,60 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
         assert any("Tool is not authorized for this delegate." in str(q["messages"]) for q in h.provider.requests)
         page = h.client.get(f"{h.url}/{conversation_id}/invocations", headers=AUTH).json()
         assert any(i["kind"] == "subagent" and i["parent_operation_id"] for i in page["items"])
+
+
+def test_report_normalization_and_retry_share_child_budget_and_cannot_dispatch(tmp_path):
+    parent = Script(tool("science_plan", {"plan": PLAN}),
+                    tool(subagents.NAME, batch("fenced", "correctable", "refused correction")),
+                    tool("science_submit", SUBMIT), tool("science_deliver", DELIVER))
+    counts = {}
+    corrected = report("Original candidate with negative evidence.")
+
+    def answer(messages, tools):
+        if "You are a bounded research delegate" not in messages[0]["content"]:
+            return parent(messages, tools)
+        context = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        task = context["assigned_task"]["task"]
+        counts[task] = counts.get(task, 0) + 1
+        if task == "fenced":
+            return {"text": "```json\n" + corrected + "\n```"}
+        if counts[task] == 1:
+            assert names(tools) == ["structured"]
+            bad = json.loads(corrected)
+            bad["unresolved_questions"] = ["Unknown"] * 5
+            return {"text": json.dumps(bad)}
+        assert tools == []
+        assert "unresolved_questions" in messages[-1]["content"]
+        assert "too_long" in messages[-1]["content"]
+        assert any(m["role"] == "assistant" and "unresolved_questions" in m["content"] for m in messages)
+        if task == "refused correction":
+            return tool("structured", {})
+        return {"text": corrected}
+
+    reviewed = ToolSpec("structured", "Structured fixture result.", {"type": "object", "properties": {}},
+                        read_only_hint=True)
+    with Harness(tmp_path, answer, subagents_enabled=True, mcp_servers={"echo": ECHO},
+                 subagent_tools={"echo/structured": subagents.fingerprint(reviewed)}) as h:
+        cid = h.post(text=QUESTION, subagents={"mode": "on"}).json()["conversation"]["id"]
+        state = h.wait(cid)
+        events = h.events(cid)
+        end = next(e["data"] for e in events if e["type"] == "operation.finished" and
+                   e["data"].get("kind") == "delegation")
+        outputs = end["output"]
+        assert counts == {"fenced": 1, "correctable": 2, "refused correction": 2}
+        assert [r["status"] for r in outputs] == ["SUCCEEDED", "SUCCEEDED", "FAILED"]
+        assert outputs[0]["report"] == outputs[1]["report"] == json.loads(corrected)
+        assert outputs[0]["report_validation"] == [{"turn": 1, "status": "accepted", "envelope": "json_fence"}]
+        assert outputs[1]["report_validation"] == [
+            {"turn": 1, "status": "rejected", "errors": [{"field": "unresolved_questions", "code": "too_long"}]},
+            {"turn": 2, "status": "accepted", "envelope": "json"},
+        ]
+        assert outputs[2]["report_validation"][-1]["errors"] == [{"code": "correction_tool_call"}]
+        assert "unresolved_questions" in outputs[2]["unstructured_output"]
+        assert not operations(events, "tool")
+        assert end["shared_budget"]["model_requests"] == 7  # 2 parent calls and 5 child attempts
+        assert end["shared_budget"]["reserved_tokens"] == 0
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
 
 
 def test_configured_batch_exceeds_former_four_child_cap(tmp_path):

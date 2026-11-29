@@ -979,14 +979,14 @@ class Runtime:
                                   run_model: ModelClient, pool: subagents.BudgetPool,
                                   provider_id: str | None = None) -> dict:
         """Independent bounded history over the same native model and tool dispatch."""
-        from pydantic import ValidationError
-
         conversation_id = conversation["id"]
         redact = self._cleaner(workspace)
         state = "UNKNOWN"
         report: dict[str, Any] = {}
         reason = "No completed report."
         last_text = ""
+        validation_attempts: list[dict[str, Any]] = []
+        correcting_report = False
         history = [{"role": "user", "text": json.dumps({
             "core_context": context, "assigned_task": task}, ensure_ascii=False)}]
         instructions = subagents.CHILD_INSTRUCTIONS
@@ -1002,18 +1002,35 @@ class Runtime:
                         state = "FAILED"
                         break
                     turn = await self._model_op(conversation_id, run_id, turn_number, instructions,
-                                                history, specs, child_model,
+                                                history, [] if correcting_report else specs, child_model,
                                                 parent_operation_id=child_id, budget_pool=pool,
                                                 provider_id=provider_id)
-                    last_text = self._scrub(redact(turn.text), run_model.settings.api_key)
+                    candidate_text = self._scrub(redact(turn.text), run_model.settings.api_key)
+                    if candidate_text.strip():
+                        last_text = candidate_text
+                    if correcting_report and turn.tool_calls:
+                        state, reason = "FAILED", "Report correction proposed tool calls; none were executed."
+                        validation_attempts.append({"turn": turn_number, "status": "rejected",
+                                                    "errors": [{"code": "correction_tool_call"}]})
+                        break
                     if not turn.tool_calls:
                         try:
-                            if len(last_text) > subagents.MAX_CHILD_RESULT_CHARS:
-                                raise ValueError("report too long")
-                            report = subagents.ChildReport.model_validate_json(last_text).model_dump()
+                            report, envelope = subagents.parse_child_report(candidate_text)
+                            validation_attempts.append({"turn": turn_number, "status": "accepted",
+                                                        "envelope": envelope})
                             state, reason = "SUCCEEDED", "Structured candidate report received."
-                        except (ValueError, ValidationError):
+                        except subagents.ReportFormatError as error:
+                            validation_attempts.append({"turn": turn_number, "status": "rejected",
+                                                        "errors": error.errors})
                             state, reason = "FAILED", "Delegate did not return a valid bounded report."
+                            if turn_number < limits.max_child_turns:
+                                # Existing request/token/turn/time budgets also bound correction.
+                                # Do not rerun investigations or dispatch tools while reformatting.
+                                if candidate_text.strip():
+                                    history.append({"role": "assistant", "text": candidate_text, "tool_calls": []})
+                                history.append({"role": "host", "text": subagents.report_retry_notice(error.errors)})
+                                correcting_report = True
+                                continue
                         break
                     if len(turn.tool_calls) > limits.max_child_tool_calls_per_turn:
                         state, reason = "FAILED", "Delegate proposed too many calls in a single turn."
@@ -1053,6 +1070,8 @@ class Runtime:
         finally:
             observed = {"operation_id": child_id, "status": state, "reason": reason,
                         "report": report or None}
+            if validation_attempts:
+                observed["report_validation"] = validation_attempts
             if not report and last_text:
                 observed["unstructured_output"] = last_text[:subagents.MAX_CHILD_RESULT_CHARS]
                 observed["output_truncated"] = len(last_text) > subagents.MAX_CHILD_RESULT_CHARS
