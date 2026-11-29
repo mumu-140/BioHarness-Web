@@ -2,7 +2,7 @@
 
 BioHarness 的第一方科研工作台。组织研究项目、推进科学问题、查看方法、执行记录、证据与结果。Web 后端直接调用模型 API，不依赖外部 Agent 产品。
 
-**当前状态（2026-11-29）：R3 Web 侧实现及验收完成；R4.1 S0/S1 源码工程验收通过，可整合主线，真实 Provider 验收仍开放。** 唯一前端为 `ui/`（LibreChat + dsh-context），旧自研前端已退役。保留 Native Subagent 原始开发及隔离集成历史；功能默认关闭。私有生产仍是已验收的 R2 版本，切换需要另外授权。外部模块接口、真实模型及科研质量验收保持独立；未完成 R4.1 产品验收或上线。
+**当前状态（2026-11-29，来源版本 `f9fa238`）：** R3 Web 侧已完成隔离工程验收；R4.1 S0–S4 已具备工程实现，最新 Linux 后端/公共契约/顶层配置累计 **354/354 通过**，S5 的真实科研价值、完整前端重验、真实 Core owner-confirmed 版本绑定及独立 Eval **尚未完成**。最新修复源码与正式生产不是同一版本；私有生产仍为已验收的 **R2 `6de1b15`**，合并源码不等于发布。唯一前端为 `ui/`（LibreChat + dsh-context），原自研 UI 退役；专业能力与 Memory/Scientific Review 的外部验收仍以 Modules 公开合同为准。
 
 ## 系统职责
 
@@ -20,9 +20,9 @@ Core 决定科学进程，Modules 提供专业能力，Web 的技术账本只记
 - 独立对话、科研流程、证据页面及执行记录；支持多项目、多层科研树、历史请求、原生用户确认、后台运行。
 - Python/FastAPI 后端直接调用配置的模型 API、Core 公开 CLI 和配置的 MCP 工具；服务端模型设置、实际模型归属、SSE 重连及未知结果恢复。
 - React Flow/Dagre 科研计划、rc-tree 导航，Request 与 Scope 证据历史分离。
-- 有界、身份核验的 AG Grid Community 表格、自托管 PDF.js、Monaco、图片及静态 HTML 预览；区分历史、未验证、截断和不可用内容。
+- 分页可追溯、身份核验的 AG Grid Community 表格、自托管 PDF.js、Monaco、图片及静态 HTML 预览；区分历史、未验证、截断和不可用内容。
 - R3 已接入 Memory 检索与来源展开、Skills/Resources/Documents、Literature/Statistics/Protein Methods 等公开能力。Memory Curator 审核发布、DEEP 公开检索与 Scientific Review 原生模型 API 仍归 Modules，详见 [R3 外部模块缺口](docs/plans/2026-11-28-r3-product-integration.md#5-外部模块能力缺口清单与验收条件)。
-- R4 将接续已有的 Subagent 后端分支，完成前端执行轨迹、科研结果/版本比较、远程执行恢复和 Desktop；开发分支上的实现不代表已验收产品。
+- R4.1 Subagent 原生委派、真实批次/执行轨迹和画布恢复已进入工程验收阶段；R4 其余多路线成果比较、真实远程计算恢复及 Desktop 仍按唯一 V2 路线推进。源码合并不意味着真实科研质量已验证。
 
 ## 仓库入口
 

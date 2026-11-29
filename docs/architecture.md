@@ -1,6 +1,6 @@
 # BioHarness Research Workspace — Architecture
 
-**Status (2026-11-28):** R2 has been privately deployed. R3 Web-owned integration and isolated product acceptance are complete in `ui/` and `backend/`, but have not replaced the private R2 release. Missing upstream Module interfaces, live-provider scientific acceptance and subsequent production cutover remain separate. The isolated R4.1 integration source combines the existing native Subagent backend with the final R3 handoff. Delegation is disabled by default; the product integration and release are not accepted; see the [sole roadmap](plans/2026-11-25-research-workspace-v2.md).
+**Status (2026-11-29; Web candidate `f9fa238`):** R2 remains the only privately deployed release (`6de1b15`). The R3 Web-owned scope has passed isolated product engineering acceptance. R4.1 S0–S4 implementation and isolated engineering tests exist, and the most recent Linux backend/contract/top-level suite passed 354/354 on the candidate. R4 scientific benefit, full final-source frontend retest, true Core owner-confirmed step linking, approved live-provider modes and release cutover remain open. The Web may host tools and model calls but does not own scientific state or Module methods. See the [sole roadmap](plans/2026-11-25-research-workspace-v2.md) and [R4.1 current status](plans/2026-11-28-r4-native-subagent-integration.md).
 
 ## 1. Product purpose
 
