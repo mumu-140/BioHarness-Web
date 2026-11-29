@@ -19,7 +19,9 @@ NAME = "delegate_subagents"
 LIST_RECORDS = "list_delegate_records"
 READ_RECORD = "read_delegate_record"
 READ_TOOLS = frozenset((LIST_RECORDS, READ_RECORD))
-HOST_TOOLS = READ_TOOLS | {NAME}
+READ_TOOL_RETURN = "read_recorded_tool_return"
+HOST_READ_TOOLS = READ_TOOLS | {READ_TOOL_RETURN}
+HOST_TOOLS = HOST_READ_TOOLS | {NAME}
 MAX_CHILD_RESULT_CHARS = 6000
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -179,6 +181,21 @@ class ReadRecord(BaseModel):
     operation_id: str = Field(min_length=1, max_length=128)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     offset: int = Field(default=0, ge=0, le=2**63 - 1)
+
+
+class ToolReturnSelector(ReadRecord):
+    run_id: str = Field(min_length=1, max_length=128)
+    # A read page, not a resource cap on the original tool return.
+    characters: int = Field(default=4000, gt=0)
+
+
+TOOL_RETURN_READ_SPEC = ToolSpec(
+    READ_TOOL_RETURN,
+    "Read a recorded tool return referenced in this conversation by exact run_id, operation_id "
+    "and sha256. Use offset and characters to choose the JSON page; next_offset is the continuation. "
+    "Do not re-execute the tool to recover its result. This is a recorded observation, not "
+    "independent scientific validation. A delegate can read only its own recorded returns.",
+    ToolReturnSelector.model_json_schema(), read_only_hint=True)
 
 
 REPORT_READ_SPECS = (

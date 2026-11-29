@@ -168,10 +168,12 @@ class Runtime:
         self._publish(conversation_id, event)
         return event
 
-    def _finish_operation(self, operation_id: str, state: str, detail: dict) -> None:
+    def _finish_operation(self, operation_id: str, state: str, detail: dict) -> bool:
         event = self.ledger.finish_operation_event(operation_id, state, self._scrub(detail))
         if event is not None:
             self._publish(event["conversation_id"], event)
+            return True
+        return False
 
     def _publish(self, conversation_id: str, event: dict) -> None:
         for queue in list(self._subscribers.get(conversation_id, ())):
@@ -318,8 +320,13 @@ class Runtime:
                 raise RuntimeRefusal("DELEGATE_READ_ARGUMENTS_INVALID", "A candidate report is not paged.")
             return self.delegate_report(workspace.id, conversation["id"], conversation["request_id"],
                                         run_id, row["id"], arguments.sha256)
+        return self._recorded_tool_page(row, workspace, arguments, 4000)
+
+    def _recorded_tool_page(self, row: dict, workspace: Workspace,
+                            arguments: subagents.ReadRecord, characters: int) -> dict:
         detail = row["details"]
-        if row["kind"] != "tool" or detail.get("recorded_output_status") != "complete":
+        if (row["kind"] != "tool" or row["state"] == "STARTED"
+                or detail.get("recorded_output_status") != "complete"):
             raise RuntimeRefusal("DELEGATE_RECORD_UNAVAILABLE", "No complete recorded tool return.")
         output = row.get("output")
         if (output is None or detail.get("recorded_output_sha256") != arguments.sha256
@@ -330,7 +337,7 @@ class Runtime:
         serialized = subagents.canonical_bytes(output).decode("utf-8")
         if arguments.offset >= len(serialized):
             raise RuntimeRefusal("DELEGATE_READ_ARGUMENTS_INVALID", "Offset is outside the recorded tool return.")
-        end = min(len(serialized), arguments.offset + 4000)
+        end = min(len(serialized), arguments.offset + characters)
         return {"kind": "observed_tool_return", "operation_id": row["id"],
                 "parent_operation_id": row["parent_operation_id"], "state": row["state"],
                 "server": row.get("server"), "tool": row["name"],
@@ -342,19 +349,40 @@ class Runtime:
                 "scientific_verification": "unverified",
                 "note": "This is the recorded redacted tool return, not verification of an underlying source."}
 
+    def _read_tool_return(self, conversation: dict, workspace: Workspace, run_id: str,
+                          arguments: subagents.ToolReturnSelector,
+                          parent_operation_id: str | None = None) -> dict:
+        # Scope derives from the active conversation and runtime, not model-supplied
+        # workspace/request paths. The parent's conversation is bound to one Core request.
+        rows = self.ledger.invocation_page(conversation["id"], None, 1,
+            run_id=arguments.run_id, operation_id=arguments.operation_id, kind="tool")["items"]
+        if (not rows or conversation.get("workspace") != workspace.id
+                or (parent_operation_id is not None and
+                    (arguments.run_id != run_id or rows[0]["parent_operation_id"] != parent_operation_id))):
+            raise RuntimeRefusal("TOOL_RECORD_NOT_FOUND", "No recorded tool return at this owner and identity.", 404)
+        result = self._recorded_tool_page(rows[0], workspace, arguments, arguments.characters)
+        return {**result, "run_id": arguments.run_id}
+
     def _read_delegate_for_parent(self, conversation: dict, workspace: Workspace, run_id: str,
-                                  call: ToolCall) -> tuple[dict, None, bool]:
-        """Read only this run's ledger records using the same report verification as the API."""
+                                  call: ToolCall, *,
+                                  parent_operation_id: str | None = None) -> tuple[dict, None, bool]:
+        """Shared host read path: parent delegate records or exact owned tool returns."""
         from pydantic import ValidationError
 
         cid = conversation["id"]
-        operation_id = self.ledger.start_operation(run_id, "host_read", call.name)
+        operation_id = self.ledger.start_operation(run_id, "host_read", call.name, parent_operation_id)
         self._emit(cid, run_id, "operation.started", {
             "operation_id": operation_id, "kind": "host_read", "name": call.name,
+            "parent_operation_id": parent_operation_id,
             "initiator": "model", "input": self._cleaner(workspace)(call.arguments)})
         state, detail = "UNKNOWN", {}
         try:
-            if call.name == subagents.LIST_RECORDS:
+            if call.name == subagents.READ_TOOL_RETURN:
+                arguments = subagents.ToolReturnSelector.model_validate(call.arguments)
+                result = self._read_tool_return(conversation, workspace, run_id, arguments, parent_operation_id)
+            elif parent_operation_id is not None:
+                raise RuntimeRefusal("TOOL_RECORD_NOT_FOUND", "A delegate cannot inspect parent or sibling records.", 404)
+            elif call.name == subagents.LIST_RECORDS:
                 arguments = subagents.ListRecords.model_validate(call.arguments)
                 result = self._list_delegate_records(conversation, run_id, arguments)
             else:
@@ -806,8 +834,12 @@ class Runtime:
                     "Do not force delegation, fragment tightly dependent work or assign conflicting "
                     "mutations; small direct operations remain appropriate. Child reports are "
                     "unverified candidates, not scientific authority.")
+            instructions = self._scrub(instructions, run_model.settings.api_key)
+            turn_specs = self._prepare_recorded_context(conversation_id, run_id, history, instructions,
+                                                        turn_specs, run_model, limits.context_compaction_tokens)
+            tool_reads_offered = any(spec.name == subagents.READ_TOOL_RETURN for spec in turn_specs)
             turn = await self._model_op(conversation_id, run_id, turn_number,
-                                        self._scrub(instructions, run_model.settings.api_key),
+                                        instructions,
                                         history, turn_specs, run_model, budget_pool=pool, provider_id=provider_id,
                                         compaction_tokens=limits.context_compaction_tokens,
                                         compaction_keep_tokens=limits.context_compaction_keep_tokens)
@@ -837,14 +869,21 @@ class Runtime:
             settled = True
             read_needs_review = False
             for call in turn.tool_calls:
-                if not settled or (read_needs_review and call.name not in subagents.READ_TOOLS):
+                if not settled or (read_needs_review and call.name not in subagents.HOST_READ_TOOLS):
                     # Later non-read calls cannot presume the result of a read the model has not seen.
                     history.append({"role": "tool", "id": call.id, "name": call.name, "result": {
                         "host_error": "Not called: an earlier call of this turn was refused, has an "
                                       "unknown outcome, or returned delegation records that need a fresh "
                                       "parent decision. Decide again from Core's current state."}})
                     continue
-                if call.name in subagents.READ_TOOLS:
+                recorded = {}
+                if call.name == subagents.READ_TOOL_RETURN:
+                    if not tool_reads_offered:
+                        result, core_answer, settled = {"host_error": "Recorded tool reads are not offered in this turn."}, None, False
+                    else:
+                        result, core_answer, settled = self._read_delegate_for_parent(conversation, workspace, run_id, call)
+                        read_needs_review = True
+                elif call.name in subagents.READ_TOOLS:
                     if not reads_offered:
                         result, core_answer, settled = {"host_error": "Recorded reports are not available in this run."}, None, False
                     else:
@@ -859,10 +898,12 @@ class Runtime:
                         result, core_answer, settled = await self._delegate(
                             conversation, workspace, run_id, call, last, delegation, pool, context_chars)
                 else:
-                    result, core_answer, settled = await self._dispatch(conversation, workspace, run_id, call)
+                    result, core_answer, settled = await self._dispatch(conversation, workspace, run_id, call,
+                                                                        recorded=recorded)
                 if core_answer is not None:
                     last = core_answer
-                history.append({"role": "tool", "id": call.id, "name": call.name, "result": redact(result)})
+                history.append({"role": "tool", "id": call.id, "name": call.name, "result": redact(result),
+                                **({"record_ref": recorded} if recorded else {})})
                 self._check_cancel(run_id)
         self._emit(conversation_id, run_id, "notice", {
             "source": "host",
@@ -886,7 +927,15 @@ class Runtime:
                     items.extend(reversed(data["history"]))
                     break
                 continue
-            if event["type"] == "user.message":
+            if event["type"] == "context.tool_references":
+                data = event["data"]
+                if data.get("parent_operation_id") is not None:
+                    continue
+                refs = data.get("references")
+                if not isinstance(refs, list) or not refs:
+                    continue
+                item = self._reference_notice(refs)
+            elif event["type"] == "user.message":
                 item = {"role": "user", "text": event["data"]["text"]}
                 atts = event["data"].get("attachments")
                 if isinstance(atts, list) and atts:
@@ -1237,8 +1286,12 @@ class Runtime:
                         reason = "Delegate context limit reached."
                         state = "FAILED"
                         break
+                    child_specs = [] if correcting_report else self._prepare_recorded_context(
+                        conversation_id, run_id, history, instructions, specs, child_model,
+                        limits.context_compaction_tokens, child_id)
+                    tool_reads_offered = any(spec.name == subagents.READ_TOOL_RETURN for spec in child_specs)
                     turn = await self._model_op(conversation_id, run_id, turn_number, instructions,
-                                                history, [] if correcting_report else specs, child_model,
+                                                history, child_specs, child_model,
                                                 parent_operation_id=child_id, budget_pool=pool,
                                                 provider_id=provider_id,
                                                 compaction_tokens=limits.context_compaction_tokens,
@@ -1284,18 +1337,23 @@ class Runtime:
                     settled = True
                     for call in turn.tool_calls:
                         self._check_cancel(run_id)
+                        recorded = {}
                         if not settled:
                             # Reuse the parent loop's same-turn execution discipline:
                             # a later call cannot presume that a refused/unknown earlier
                             # operation succeeded, even if it was already proposed.
                             result = {"host_error": "Not called: an earlier call in this turn "
                                       "was refused or has an unknown outcome. Reassess before continuing."}
+                        elif call.name == subagents.READ_TOOL_RETURN and tool_reads_offered:
+                            result, _, settled = self._read_delegate_for_parent(
+                                conversation, workspace, run_id, call, parent_operation_id=child_id)
                         else:
                             result, _, settled = await self._dispatch(
                                 conversation, workspace, run_id, call, parent_operation_id=child_id,
-                                allowed_tools=allowed)
+                                allowed_tools=allowed, recorded=recorded)
                         history.append({"role": "tool", "id": call.id, "name": call.name,
-                                        "result": self._scrub(redact(result), run_model.settings.api_key)})
+                                        "result": self._scrub(redact(result), run_model.settings.api_key),
+                                        **({"record_ref": recorded} if recorded else {})})
                 else:
                     state, reason = "FAILED", "Delegate turn limit reached."
         except TimeoutError:
@@ -1331,6 +1389,76 @@ class Runtime:
             observed["report_sha256"] = subagents.digest(observed)
             self._finish_operation(child_id, state, {"output": observed})
         return observed
+
+    @staticmethod
+    def _referenced_tool_records(history: list[dict]) -> list[dict]:
+        refs = {}
+        for item in history:
+            for ref in item.get("record_refs", []):
+                refs[(ref["run_id"], ref["operation_id"], ref["sha256"])] = ref
+        return list(refs.values())
+
+    @staticmethod
+    def _reference_notice(refs: list[dict]) -> dict:
+        return {"role": "host", "text": (
+            "Recorded tool returns retained by exact reference. Use read_recorded_tool_return "
+            "with run_id, operation_id and sha256; choose offset and characters for the next page. "
+            "Do not repeat the scientific tool to recover these observations. "
+            + json.dumps(refs, ensure_ascii=False)), "record_refs": refs}
+
+    def _prepare_recorded_context(self, conversation_id: str, run_id: str, history: list[dict],
+                                  instructions: str, specs: list[ToolSpec], run_model: ModelClient,
+                                  threshold: int | None, parent_operation_id: str | None = None) -> list[ToolSpec]:
+        """Use existing exact records to avoid sending oversized tool returns by default.
+
+        Only rewrite the model-visible view when the actual estimated request exceeds
+        the configured trigger or reviewed input window. Raw Ledger bytes are unchanged.
+        """
+        existing = self._referenced_tool_records(history)
+        read_specs = [*specs, subagents.TOOL_RETURN_READ_SPEC]
+        if threshold is None:
+            return read_specs if existing else specs
+        window = self.settings.verified_model_window(run_model.settings)
+        capacity = window.usable_input(run_model.settings.max_tokens) if window is not None else None
+        trigger = min(threshold, capacity) if capacity is not None else threshold
+        current_specs = read_specs if existing else specs
+        before = context_tokens(history, instructions, current_specs)
+        current = before
+        created = []
+        if current > trigger:
+            # Largest eligible returns first: minimize the number of observations replaced.
+            indices = sorted((i for i, item in enumerate(history)
+                              if item.get("role") == "tool" and item.get("record_ref")
+                              and not item.get("record_refs")),
+                             key=lambda i: history[i]["record_ref"]["characters"], reverse=True)
+            for i in indices:
+                item = history[i]
+                ref = item["record_ref"]
+                if subagents.digest(item["result"]) != ref["sha256"]:
+                    continue  # redaction or content changed; never point to different bytes
+                pointer = {"recorded_tool_return": ref,
+                           "note": "Complete recorded return is retained. Read by exact run_id, operation_id "
+                                   "and sha256 using read_recorded_tool_return; do not repeat the tool."}
+                trial = [dict(entry) for entry in history]
+                trial[i] = {**item, "result": pointer, "record_refs": [ref]}
+                # Prior provider usage measured the old, larger prefix, not this rewritten view.
+                for entry in trial:
+                    if entry.get("role") == "assistant":
+                        entry.pop("usage", None)
+                after = context_tokens(trial, instructions, read_specs)
+                if after >= current:
+                    continue
+                history[:] = trial
+                created.append(ref)
+                current = after
+                if current <= trigger:
+                    break
+        if created:
+            self._emit(conversation_id, run_id, "context.tool_references", {
+                "parent_operation_id": parent_operation_id, "references": created,
+                "before_tokens": before, "after_tokens": current,
+                "threshold_tokens": trigger, "scientific_verification": "unverified"})
+        return read_specs if existing or created else specs
 
     # ---- operations --------------------------------------------------------
     async def _compact_context(self, conversation_id: str, run_id: str,
@@ -1374,6 +1502,14 @@ class Runtime:
                 raise _Stop("CANCELLED", "cancelled at the user's request")
             try:
                 performed = job.result()
+                refs = self._referenced_tool_records(history)
+                if performed["history"] is not None and refs:
+                    # A model summary may omit a selector. Reattach exact host-owned
+                    # references, then re-evaluate the whole resulting request.
+                    candidate = [*performed["history"], self._reference_notice(refs)]
+                    after = context_tokens(candidate, instructions, specs)
+                    performed["after_tokens"] = after
+                    performed["history"] = candidate if after < performed["before_tokens"] else None
                 detail = {k: performed[k] for k in ("before_tokens", "after_tokens", "requests", "usage")}
                 detail["applied"] = performed["history"] is not None
                 detail.update(configured_threshold_tokens=threshold,
@@ -1405,7 +1541,8 @@ class Runtime:
             await asyncio.gather(job, cancelled, return_exceptions=True)
             if pool is not None and reservation is not None:
                 # A safe cutoff may need no API request. Do not invent usage.
-                if performed is not None and performed["requests"] == 0:
+                if ((performed is not None and performed["requests"] == 0)
+                        or detail.get("error", {}).get("code") == "COMPACTION_INPUT_TOO_LARGE"):
                     pool.reserved -= reservation.tokens
                     pool.requests -= 1
                 else:
@@ -1575,7 +1712,8 @@ class Runtime:
 
     async def _dispatch(self, conversation: dict, workspace: Workspace, run_id: str,
                         call: ToolCall, *, parent_operation_id: str | None = None,
-                        allowed_tools: frozenset[str] = frozenset()) -> tuple[Any, dict | None, bool]:
+                        allowed_tools: frozenset[str] = frozenset(),
+                        recorded: dict | None = None) -> tuple[Any, dict | None, bool]:
         """(what the model is told, Core's answer about this request if there is a new one,
         whether the call was carried out and answered so that later calls of the turn stand)."""
         conversation_id = conversation["id"]
@@ -1674,20 +1812,19 @@ class Runtime:
             else:
                 result = {"host_error": f"{call.name} did not answer ({error.code}). Whether it ran is not known."}
         finally:
-            if parent_operation_id is not None:
-                output = detail.get("output")
-                status = "unavailable"
-                if output is not None:
-                    if bounded(output) is not output:
-                        status = "omitted"
-                    else:
-                        status = "complete"
-                        detail["recorded_output_sha256"] = subagents.digest(output)
-                self._finish_operation(operation_id, state, {"server": server, **detail,
-                    "recorded_output_status": status})
-            else:
-                self.ledger.end_operation(operation_id, state)
-                self._emit(conversation_id, run_id, "operation.finished", {
-                    "operation_id": operation_id, "kind": "tool", "name": call.name, "server": server,
-                    "parent_operation_id": parent_operation_id, "state": state, **detail})
+            output = detail.get("output")
+            status = "unavailable"
+            if output is not None:
+                if bounded(output) is not output:
+                    status = "omitted"
+                else:
+                    status = "complete"
+                    detail["recorded_output_sha256"] = subagents.digest(output)
+            persisted = self._finish_operation(operation_id, state, {"server": server, **detail,
+                "parent_operation_id": parent_operation_id, "recorded_output_status": status})
+            if recorded is not None and status == "complete" and persisted:
+                recorded.update(run_id=run_id, operation_id=operation_id,
+                                sha256=detail["recorded_output_sha256"],
+                                characters=len(subagents.canonical_bytes(output).decode("utf-8")),
+                                tool=call.name, state=state)
         return result, None, state == "SUCCEEDED"

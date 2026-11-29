@@ -1,5 +1,6 @@
 """Exercise the actual upstream summarizer and the host's durable context seam."""
 import asyncio
+import json
 
 import pytest
 from pydantic_ai.models.function import FunctionModel
@@ -75,7 +76,7 @@ def test_reviewed_window_binds_endpoint_and_model_and_respects_output_semantics(
     assert ModelWindow(input_tokens=128000, output_tokens=32000,
                        source="separate input/output limits").usable_input(None) == 128000
     assert ModelWindow(shared_context_tokens=128000,
-                       source="unknown output rule").usable_input(None) is None
+                       source="unknown output rule").usable_input(None) == 128000
     assert ModelWindow(shared_context_tokens=128000,
                        source="shared").usable_input(8000) == 120000
     with pytest.raises(pydantic.ValidationError):
@@ -165,11 +166,75 @@ async def test_summary_guard_refuses_oversized_formatted_input_without_provider_
         run = book.start_run(cid)
         runtime = Runtime(settings, book, None, model, None)
         runtime._cancels[run] = asyncio.Event()
+        from bioharness_web.subagents import BudgetPool
+        pool = BudgetPool(SubagentLimits(max_requests=2), None)
         await runtime._compact_context(cid, run, history, "Core", [], model, 500000,
-                                       0, None, None, None)
+                                       0, None, pool, None)
+        assert pool.requests == pool.reserved == pool.charged == pool.unknown_requests == 0
         assert not calls and history == original
         assert not any(e["type"] == "context.compacted" for e in book.events(cid))
         assert any(e["data"].get("code") == "COMPACTION_INPUT_TOO_LARGE"
                    for e in book.events(cid) if e["type"] == "notice")
     finally:
         book.close()
+
+
+@pytest.mark.asyncio
+async def test_compaction_checkpoint_reattaches_exact_tool_refs_and_reopens_ledger(tmp_path):
+    from bioharness_web import subagents
+    from bioharness_web.settings import Workspace
+
+    def summarize(messages, info):
+        assert not info.function_tools
+        # Deliberately omit all IDs: the host, not the model, preserves them.
+        return ModelResponse(parts=[TextPart("Earlier observations summarized.")])
+
+    ws = Workspace("pilot", tmp_path, (tmp_path,))
+    route = ModelSettings("http://127.0.0.1:1", "fixture-secret", "fixture")
+    settings = Settings("fixture", {"pilot": ws}, "fixture-access-token")
+    model = ModelClient(route, _model=FunctionModel(summarize))
+    path = tmp_path / "ledger.sqlite3"
+    book = Ledger(path)
+    try:
+        convo = book.create_conversation("pilot", "sci-fixture")
+        cid = convo["id"]
+        run = book.start_run(cid)
+        runtime = Runtime(settings, book, None, model, None)
+        runtime._cancels[run] = asyncio.Event()
+        book.append(cid, run, "user.message", {"text": "Original question"})
+        op = book.start_operation(run, "tool", "fixture_observation")
+        output = {"text": "44/98 = 44.9%", "structured_content": {"rows": ["x"] * 8000}}
+        ref = {"run_id": run, "operation_id": op, "sha256": subagents.digest(output),
+               "characters": len(subagents.canonical_bytes(output).decode("utf-8")),
+               "tool": "fixture_observation", "state": "SUCCEEDED"}
+        runtime._finish_operation(op, "SUCCEEDED", {"output": output,
+            "recorded_output_sha256": ref["sha256"], "recorded_output_status": "complete"})
+        book.append(cid, run, "context.tool_references", {
+            "parent_operation_id": None, "references": [ref]})
+        for i in range(16):
+            book.append(cid, run, "assistant.text", {"text": ("Observation %d. " % i)*150})
+            book.append(cid, run, "user.message", {"text": "Continue with evidence."})
+        history = runtime._history(cid)
+        assert runtime._referenced_tool_records(history) == [ref]
+        await runtime._compact_context(cid, run, history, "Current Core instruction",
+            [subagents.TOOL_RETURN_READ_SPEC], model, 2000, 300, None, None, None)
+        assert any(e["type"] == "context.compacted" for e in book.events(cid))
+        assert runtime._referenced_tool_records(history) == [ref]
+        assert runtime._history(cid) == history
+        book.end_run(run, "FINISHED")
+    finally:
+        book.close()
+    reopened = Ledger(path)
+    try:
+        resumed = Runtime(settings, reopened, None, model, None)
+        restored = resumed._history(cid)
+        assert resumed._referenced_tool_records(restored) == [ref]
+        next_run = reopened.start_run(cid)
+        selector = subagents.ToolReturnSelector(run_id=run, operation_id=op,
+            sha256=ref["sha256"], characters=ref["characters"])
+        page = resumed._read_tool_return(convo, ws, next_run, selector)
+        assert page["next_offset"] is None
+        assert json.loads(page["json_excerpt"]) == output
+        reopened.end_run(next_run, "FINISHED")
+    finally:
+        reopened.close()

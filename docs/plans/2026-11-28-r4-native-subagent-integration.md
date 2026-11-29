@@ -459,3 +459,48 @@ metadata is not yet configured or verified for real gateway aliases; Web
 editing/inspection of this metadata remains P4. The existing half-threshold
 tail default is retained pending P3. Full regression and live acceptance
 remain open.
+
+**V0.2 P2 recorded-result reference slice (2026-11-29).** Reuse the existing canonical SHA-256, Ledger invocation query and exact
+delegate tool-page reader. Ordinary and child MCP calls now persist their
+terminal state and complete redacted observation atomically; a model-visible
+reference is created only for an actually persisted record whose digest
+matches the context result. When the estimated request exceeds the configured
+trigger or reviewed input ceiling, replace the largest eligible recorded
+tool returns with exact run/operation/hash selectors only if this reduces the
+request estimate; stop once it fits. No fixed tool-result size quota, no new
+database, no arbitrary path access or re-execution. Explicit disabled context
+compaction also disables new reference substitution. Old recorded references
+remain readable. The host read tool read_recorded_tool_return is offered only
+with actual context references (including when delegation is OFF); existing
+delegate-report reads remain unchanged. The parent can read records within
+its same bound conversation, including earlier runs; the child can read only
+its own tool records in its current run. Reads use exact selectors, current
+redaction checks and caller-selected JSON page characters (default 4000 is
+a read page, not an output cap). Host-owned reference notices survive an
+upstream summary that omits them; parent references are restored after
+reopening the Ledger, child references do not enter parent history.
+
+The shared context total is itself a physical upper bound if output semantics
+are unknown; no invented output reserve. A summary request refused by the
+local formatted-input guard consumes no provider request or token accounting
+reservation. Prior P1 records remain historical; no actual gateway alias
+capacity is asserted. Updated deployment docs to remove obsolete finite
+resource defaults.
+
+Final-source affected backend regression 88/88 (no errors/skips), including
+actual public Core CLI + stdio MCP + scripted HTTP parent/child tests with
+200000-character raw returns, one actual tool invocation, exact paged reads,
+parent-only Core submission, sibling/foreign conversation/hash/offset
+refusals, current-model window handling, and a real Ledger reopen after
+official summarizer compaction. Earlier focused receipts 8/8 and 9/9 retained;
+do not sum overlapping tests. Tests establish host engineering behavior,
+not scientific value or real model-driven delegation. Exact raw recorded
+tool returns remain redacted observations; hashes prove identity, not
+scientific validity. P2 is partial: current raw MCP returns are covered;
+generalized context-view cleanup of typed historical messages, explicit
+legacy character-bound interaction, oversized read-page handling, complete
+post-checkpoint traffic replay and other adapter/file artifacts still
+require P2/P3/P4 verification. Actual endpoint capacity metadata and Web
+editing/inspection, full backend/browser regression and real S5 remain open.
+No new dependency, UI, Core/Modules/Eval, external CC/Codex, main merge or
+production changes.

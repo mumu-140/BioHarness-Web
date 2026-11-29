@@ -753,3 +753,123 @@ def test_delegate_skips_later_same_turn_calls_after_refusal(tmp_path):
         assert result["status"] == "SUCCEEDED"
         assert any("Not called: an earlier call" in str(q["messages"])
                    for q in h.provider.requests if "bounded research delegate" in q["messages"][0]["content"])
+
+
+def test_oversized_parent_tool_return_referenced_and_retrieved_without_reexecution(tmp_path):
+    """Public Core + actual stdio MCP + scripted HTTP provider, no live model claim."""
+    from bioharness_web import subagents
+    from bioharness_web.settings import SubagentLimits
+
+    observed = {}
+    turns = 0
+
+    def answer(messages, tools):
+        nonlocal turns
+        turns += 1
+        if turns == 1:
+            return tool("science_plan", {"plan": PLAN})
+        if turns == 2:
+            return tool("big", {})
+        if turns == 3:
+            pointer = json.loads(messages[-1]["content"])
+            ref = pointer["recorded_tool_return"]
+            observed.update(ref)
+            assert ref["characters"] > 200000
+            assert subagents.READ_TOOL_RETURN in names(tools)
+            return tool(subagents.READ_TOOL_RETURN, {
+                "run_id": ref["run_id"], "operation_id": ref["operation_id"],
+                "sha256": ref["sha256"], "offset": 0, "characters": 1500})
+        if turns == 4:
+            page = json.loads(messages[-1]["content"])
+            assert page["sha256"] == observed["sha256"]
+            assert page["next_offset"] == 1500
+            assert len(page["json_excerpt"]) == 1500
+            return tool("science_submit", SUBMIT)
+        if turns == 5:
+            return tool("science_deliver", DELIVER)
+        return {"text": "Recorded return inspected; fixture delivery."}
+
+    with Harness(tmp_path, answer, mcp_servers={"echo": ECHO}) as h:
+        saved = h.client.put("/api/settings/models", headers=AUTH, json={
+            "providers": [{"id": "env-default", "name": "Parent", "base_url": h.provider.base_url,
+                           "models": ["fake-model"]}],
+            "slots": {"chat": {"provider_id": "env-default", "model": "fake-model"}},
+            "subagent_limits": {"context_compaction_tokens": 20000}})
+        assert saved.status_code == 200
+        response = h.post(text=QUESTION, subagents={"mode": "off"})
+        assert response.status_code == 201
+        cid = response.json()["conversation"]["id"]
+        state = h.wait(cid)
+        events = h.events(cid)
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        assert operations(events, "tool") == [("big", "SUCCEEDED")]
+        assert operations(events, "host_read") == [(subagents.READ_TOOL_RETURN, "SUCCEEDED")]
+        assert operations(events, "core").count(("science_submit", "SUCCEEDED")) == 1
+        replacements = [e for e in events if e["type"] == "context.tool_references"]
+        assert len(replacements) == 1
+        assert replacements[0]["data"]["after_tokens"] < replacements[0]["data"]["before_tokens"]
+        assert not any(e["type"] == "context.compacted" for e in events)
+        row = h.client.app.state.runtime.ledger.invocation_page(cid, None, 1,
+            run_id=observed["run_id"], operation_id=observed["operation_id"])["items"][0]
+        assert row["output"]["text"] == "x" * 200000
+        assert subagents.digest(row["output"]) == observed["sha256"]
+        restored = h.client.app.state.runtime._history(cid)
+        assert observed in h.client.app.state.runtime._referenced_tool_records(restored)
+
+
+def test_oversized_child_tool_return_stays_in_its_own_context(tmp_path):
+    from bioharness_web.provider import ToolSpec
+
+    parent = Script(tool("science_plan", {"plan": PLAN}),
+                    tool(subagents.NAME, batch("Inspect one large structured result")),
+                    tool("science_submit", SUBMIT), tool("science_deliver", DELIVER))
+    observed = {}
+    child_turns = 0
+
+    def answer(messages, tools):
+        nonlocal child_turns
+        if "You are a bounded research delegate" not in messages[0]["content"]:
+            return parent(messages, tools)
+        child_turns += 1
+        if child_turns == 1:
+            assert names(tools) == ["big_structured"]
+            return tool("big_structured", {})
+        if child_turns == 2:
+            ref = json.loads(messages[-1]["content"])["recorded_tool_return"]
+            observed.update(ref)
+            assert subagents.READ_TOOL_RETURN in names(tools)
+            assert "science_submit" not in names(tools) and subagents.NAME not in names(tools)
+            return tool(subagents.READ_TOOL_RETURN, {"run_id": ref["run_id"],
+                "operation_id": ref["operation_id"], "sha256": ref["sha256"], "characters": 2000})
+        assert json.loads(messages[-1]["content"])["sha256"] == observed["sha256"]
+        return {"text": report("Read exact owned record, fixture only.")}
+
+    spec = ToolSpec("big_structured", "Structured fixture result.", {"type": "object", "properties": {}},
+                    read_only_hint=True)
+    with Harness(tmp_path, answer, subagents_enabled=True, mcp_servers={"echo": ECHO},
+                 subagent_tools={"echo/big_structured": subagents.fingerprint(spec)}) as h:
+        saved = h.client.put("/api/settings/models", headers=AUTH, json={
+            "providers": [{"id": "env-default", "name": "Parent", "base_url": h.provider.base_url,
+                           "models": ["fake-model"]}],
+            "slots": {"chat": {"provider_id": "env-default", "model": "fake-model"}},
+            "subagent_limits": {"context_compaction_tokens": 20000}})
+        assert saved.status_code == 200
+        response = h.post(text=QUESTION, subagents={"mode": "auto"})
+        assert response.status_code == 201
+        cid = response.json()["conversation"]["id"]
+        state = h.wait(cid)
+        events = h.events(cid)
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        assert operations(events, "tool") == [("big_structured", "SUCCEEDED")]
+        assert operations(events, "host_read") == [(subagents.READ_TOOL_RETURN, "SUCCEEDED")]
+        assert operations(events, "core").count(("science_submit", "SUCCEEDED")) == 1
+        replacements = [e["data"] for e in events if e["type"] == "context.tool_references"]
+        assert len(replacements) == 1 and replacements[0]["parent_operation_id"]
+        assert replacements[0]["references"] == [observed]
+        rt = h.client.app.state.runtime
+        row = rt.ledger.invocation_page(cid, None, 1, run_id=observed["run_id"],
+                                       operation_id=observed["operation_id"])["items"][0]
+        assert row["parent_operation_id"] == replacements[0]["parent_operation_id"]
+        assert row["output"]["structured_content"] == {"blob": "x" * 200000}
+        assert subagents.digest(row["output"]) == observed["sha256"]
+        assert rt._referenced_tool_records(rt._history(cid)) == []

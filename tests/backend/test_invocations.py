@@ -301,3 +301,57 @@ def test_model_transport_metadata_is_retained_as_observation(host):
     item = client.get(url(conversation) + "/invocations", headers=AUTH).json()["items"][0]
     assert item["details"] == {"usage": {"input_tokens": 17}, "seconds": 0.25,
                                "reported_model": "actual-provider-model", "finish_reason": "stop"}
+
+
+def test_exact_recorded_tool_read_scope_and_content(host):
+    client, runtime, conversation = host
+    ledger = runtime.ledger
+    ws = runtime.settings.workspaces["pilot"]
+    cid = conversation["id"]
+    rid = ledger.start_run(cid)
+    batch = ledger.start_operation(rid, "delegation", subagents.NAME)
+    left = ledger.start_operation(rid, "subagent", "research_delegate", batch)
+    right = ledger.start_operation(rid, "subagent", "research_delegate", batch)
+    output = {"text": "Exact measurements: 44/98 (44.9%).", "structured_content": {"rows": ["数据"] * 3000}}
+    sha = subagents.digest(output)
+
+    def observed(parent):
+        op = ledger.start_operation(rid, "tool", "recall", parent)
+        runtime._emit(cid, rid, "operation.started", {
+            "operation_id": op, "kind": "tool", "name": "recall", "server": "memory",
+            "parent_operation_id": parent})
+        runtime._finish_operation(op, "SUCCEEDED", {
+            "output": output, "recorded_output_status": "complete", "recorded_output_sha256": sha})
+        return op
+
+    ordinary, child, sibling = observed(None), observed(left), observed(right)
+    selector = subagents.ToolReturnSelector(run_id=rid, operation_id=ordinary, sha256=sha, characters=1500)
+    first = runtime._read_tool_return(conversation, ws, rid, selector)
+    assert first["json_excerpt"] == subagents.canonical_bytes(output).decode("utf-8")[:1500]
+    assert first["next_offset"] == 1500
+    second = runtime._read_tool_return(conversation, ws, rid, selector.model_copy(update={"offset": 1500, "characters": 999999}))
+    assert second["next_offset"] is None
+    assert first["json_excerpt"] + second["json_excerpt"] == subagents.canonical_bytes(output).decode("utf-8")
+    own = selector.model_copy(update={"operation_id": child})
+    assert runtime._read_tool_return(conversation, ws, rid, own, left)["sha256"] == sha
+    for denied in (selector, selector.model_copy(update={"operation_id": sibling})):
+        with pytest.raises(RuntimeRefusal, match="owner and identity"):
+            runtime._read_tool_return(conversation, ws, rid, denied, left)
+    other = ledger.create_conversation("pilot", "sci-other")
+    with pytest.raises(RuntimeRefusal, match="owner and identity"):
+        runtime._read_tool_return(other, ws, rid, selector)
+    with pytest.raises(RuntimeRefusal, match="hash"):
+        runtime._read_tool_return(conversation, ws, rid, selector.model_copy(update={"sha256": "0" * 64}))
+    with pytest.raises(RuntimeRefusal, match="Offset"):
+        runtime._read_tool_return(conversation, ws, rid, selector.model_copy(update={"offset": 999999}))
+    with pytest.raises(RuntimeRefusal, match="owner and identity"):
+        runtime._read_tool_return(conversation, ws, "run-other", own, left)
+    assert ledger.invocation_page(cid, None, 1, run_id=rid, operation_id=ordinary)["items"][0]["output"] == output
+    # A completed earlier run can be read by the same parent conversation, not a different child.
+    for op in (left, right, batch):
+        runtime._finish_operation(op, "SUCCEEDED", {})
+    ledger.end_run(rid, "FINISHED")
+    continuation = ledger.start_run(cid)
+    assert runtime._read_tool_return(conversation, ws, continuation, selector)["sha256"] == sha
+    assert runtime.ledger.invocation_page(cid, None, 1, run_id=rid, operation_id=ordinary)["items"][0]["output"] == output
+    ledger.end_run(continuation, "FINISHED")

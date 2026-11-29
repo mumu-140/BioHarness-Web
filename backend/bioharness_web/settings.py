@@ -116,8 +116,11 @@ class ModelWindow(BaseModel):
         bounds = [self.input_tokens] if self.input_tokens is not None else []
         if self.shared_context_tokens is not None:
             outputs = [v for v in (configured_output, self.output_tokens) if v is not None]
-            if outputs:
-                bounds.append(max(0, self.shared_context_tokens - min(outputs)))
+            # The shared total is still a physical upper bound when the output
+            # requirement is unknown; do not invent a reserve or call it usable
+            # output headroom.
+            bounds.append(max(0, self.shared_context_tokens - min(outputs))
+                          if outputs else self.shared_context_tokens)
         # Unknown output semantics are not a reason to invent a reserve.
         return min(bounds) if bounds else None
 
