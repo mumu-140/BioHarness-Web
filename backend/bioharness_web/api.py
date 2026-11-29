@@ -229,6 +229,8 @@ def create_runtime_router(
             return {}
         effort = options.reasoning_effort
         resolved: dict[str, Any] = {"subagent_mode": options.mode, "subagent_effort": effort}
+        if model_store is not None:
+            resolved["subagent_limits"] = model_store.subagent_limits()
         if options.model_override is not None:
             if model_store is None:
                 raise HTTPException(422, {"origin": "web", "code": "MODEL_OVERRIDE_UNAVAILABLE",

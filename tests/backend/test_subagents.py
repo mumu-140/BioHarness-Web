@@ -5,12 +5,12 @@ import pytest
 from pydantic import ValidationError
 
 from bioharness_web.ledger import Ledger
-from bioharness_web.subagents import BudgetPool, CHILD_INSTRUCTIONS, ChildReport, Delegation, MAX_CHILD_RESULT_CHARS
-from bioharness_web.settings import Settings
+from bioharness_web.subagents import BudgetPool, CHILD_INSTRUCTIONS, ChildReport, Delegation, MAX_CHILD_RESULT_CHARS, spec_for_batch
+from bioharness_web.settings import Settings, SubagentLimits
 
 
 def test_shared_reservations_and_unknown_usage():
-    pool = BudgetPool(6, 10000, 1000)
+    pool = BudgetPool(SubagentLimits(max_requests=6, token_budget=10000, parent_reserve_percent=20), 1000)
     a = pool.reserve("a", [], [], True)
     b = pool.reserve("b", [], [], True)
     assert a and b
@@ -21,12 +21,41 @@ def test_shared_reservations_and_unknown_usage():
     assert pool.reserve("x" * 20000, [], [], False) is None
 
 
+def test_configurable_budget_and_capacity_account_for_parent_request_and_usage():
+    limits = SubagentLimits(max_concurrency=16, max_children=12, max_requests=14,
+                            parent_reserve_requests=2, parent_reserve_percent=0,
+                            token_budget=50_000_000, timeout_seconds=7200)
+    pool = BudgetPool(limits, 1000)
+    assert pool.batch_capacity(pending_parent_requests=1) == 11
+    parent = pool.reserve("parent", [], [], False, provider_id="parent", model="a")
+    assert parent and pool.batch_capacity() == 11
+    child = pool.reserve("child", [], [], True, provider_id="child", model="b")
+    assert child
+    pool.settle(parent, {"input_tokens": 100, "output_tokens": 50})
+    pool.settle(child, None)
+    observed = pool.observed()
+    assert observed["reported_input_tokens"] == 100 and observed["reported_output_tokens"] == 50
+    assert observed["unknown_requests"] == 1 and observed["unknown_usage_reserved"] == child.tokens
+    assert observed["reserved_tokens"] == 0
+    assert observed["by_model"][0]["provider_id"] == "parent"
+    assert observed["by_model"][1]["provider_id"] == "child"
+    assert observed["by_model"][1]["unknown_requests"] == 1
+    with pytest.raises(ValidationError):
+        SubagentLimits(max_concurrency=0)
+    with pytest.raises(ValidationError):
+        SubagentLimits(token_budget=-1)
+
+
 def test_task_contract_rejects_model_supplied_identity_and_unbounded_batch():
     t = {"task": "inspect", "deliverable": "report", "check": "sources"}
     with pytest.raises(ValidationError):
         Delegation.model_validate({"tasks": [{**t, "request_id": "forged"}]})
     with pytest.raises(ValidationError):
-        Delegation.model_validate({"tasks": [t] * 5})
+        Delegation.model_validate({"tasks": [t] * 5}, context={"max_tasks": 4})
+    assert len(Delegation.model_validate({"tasks": [t] * 12}, context={"max_tasks": 12}).tasks) == 12
+    assert spec_for_batch(12).schema["properties"]["tasks"]["maxItems"] == 12
+    with pytest.raises(ValidationError):
+        Delegation.model_validate({"tasks": [t] * 13}, context={"max_tasks": 12})
 
 
 def test_child_report_prompt_uses_the_actual_validation_schema():

@@ -126,6 +126,48 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
         assert any(i["kind"] == "subagent" and i["parent_operation_id"] for i in page["items"])
 
 
+def test_configured_batch_exceeds_former_four_child_cap(tmp_path):
+    script = Script(tool("science_plan", {"plan": PLAN}),
+                    tool(subagents.NAME, batch("a", "b", "c", "d", "e")),
+                    tool("science_submit", SUBMIT), tool("science_deliver", DELIVER))
+
+    def answer(messages, tools):
+        if "You are a bounded research delegate" in messages[0]["content"]:
+            return {"text": report("fixture candidate"), "delay": 0.003}
+        return script(messages, tools)
+
+    with Harness(tmp_path, answer, subagents_enabled=True) as h:
+        save = h.client.put("/api/settings/models", headers=AUTH, json={
+            "providers": [{"id": "env-default", "name": "Parent", "base_url": h.provider.base_url,
+                           "models": ["fake-model"]}],
+            "slots": {"chat": {"provider_id": "env-default", "model": "fake-model"}},
+            "subagent_limits": {"max_concurrency": 6, "max_children": 5, "max_requests": 40,
+                                "token_budget": 50_000_000, "timeout_seconds": 7200},
+        })
+        assert save.status_code == 200
+        response = h.post(text=QUESTION, subagents={"mode": "on"})
+        assert response.status_code == 201
+        cid = response.json()["conversation"]["id"]
+        state = h.wait(cid)
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        events = h.events(cid)
+        starts = [e for e in events if e["type"] == "operation.started" and
+                  e["data"].get("kind") == "model" and e["data"].get("parent_operation_id")]
+        ends = [e for e in events if e["type"] == "operation.finished" and
+                e["data"].get("kind") == "model" and e["data"].get("parent_operation_id")]
+        assert len(starts) == len(ends) == 5
+        assert starts[-1]["seq"] < ends[0]["seq"]
+        parents = [q for q in h.provider.requests if "You are a bounded research delegate" not in
+                   q["messages"][0]["content"]]
+        spec = next(t for t in parents[1]["tools"] if t["function"]["name"] == subagents.NAME)
+        assert spec["function"]["parameters"]["properties"]["tasks"]["maxItems"] == 5
+        assert subagents.NAME not in names(parents[2]["tools"])
+        ended = next(e["data"] for e in events if e["type"] == "operation.finished" and
+                     e["data"].get("kind") == "delegation")
+        assert len(ended["output"]) == 5
+        assert all(r["status"] == "SUCCEEDED" for r in ended["output"])
+
+
 def test_parent_cancel_awaits_children_and_does_not_submit(tmp_path):
     script = DelegateScript(cancel=True)
     with Harness(tmp_path, script, subagents_enabled=True) as h:
@@ -212,9 +254,14 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
                  "models": ["fixture-child-model"], "api_key": child_key},
             ]
 
+            limits = {"max_concurrency": 12, "max_children": 40, "max_requests": 160,
+                      "token_budget": 40_000_000, "timeout_seconds": 1800,
+                      "child_output_tokens": 16384, "parent_output_tokens": 32768}
+
             def update_model_config():
                 return h.client.put("/api/settings/models", headers=AUTH, json={
                     "providers": providers, "slots": {"chat": {"provider_id": "env-default", "model": "fake-model"}},
+                    "subagent_limits": limits,
                 })
 
             assert update_model_config().status_code == 200
@@ -240,6 +287,9 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
             try:
                 assert entered.wait(7)
                 providers[1]["enabled"] = False
+                limits["max_concurrency"] = 1
+                limits["child_output_tokens"] = 64
+                limits["token_budget"] = 1
                 assert update_model_config().status_code == 200
             finally:
                 proceed.set()
@@ -260,6 +310,13 @@ def test_explicit_authorized_child_model_is_pinned_and_uses_its_own_http_provide
             assert child_key not in json.dumps(events)
             start = next(e["data"]["subagents"] for e in events if e["type"] == "run.started")
             assert start["provider_id"] == "child-fixture" and start["model"] == "fixture-child-model"
+            assert start["limits"]["max_concurrency"] == 12
+            assert start["limits"]["token_budget"] == 40_000_000
+            assert start["limits"]["child_output_tokens"] == 16384
+            offered = next(t for t in h.provider.requests[1]["tools"] if t["function"]["name"] == subagents.NAME)
+            assert offered["function"]["parameters"]["properties"]["tasks"]["maxItems"] == 12
+            assert child.requests[0].get("max_completion_tokens", child.requests[0].get("max_tokens")) == 16384
+            assert h.client.get("/api/settings/models", headers=AUTH).json()["subagent_limits"]["token_budget"] == 1
             expected = {"requested": effort, "effective": None, "provider_reported": None}
             if effort != "default":
                 expected["configured"] = effort

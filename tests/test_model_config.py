@@ -117,6 +117,43 @@ def test_model_config_masks_keys_and_hot_reloads_chat(tmp_path: Path):
         assert not cfg_path.exists()
 
 
+def test_subagent_limits_persist_and_legacy_updates_preserve_them(tmp_path: Path):
+    from bioharness_web.model_config import ModelConfigStore
+
+    app, client, headers, cfg_path = _make_app(tmp_path)
+    with client:
+        initial = client.get("/api/settings/models", headers=headers).json()
+        body = {
+            "providers": [{"id": "env-default", "name": "fixture",
+                           "base_url": "http://127.0.0.1:9999/v1/",
+                           "models": ["env/default-model"]}],
+            "slots": initial["slots"],
+            "subagent_limits": {"max_concurrency": 32, "token_budget": 100_000_000,
+                                "timeout_seconds": 7200, "parent_reserve_percent": 0},
+        }
+        saved = client.put("/api/settings/models", headers=headers, json=body)
+        assert saved.status_code == 200
+        limits = saved.json()["subagent_limits"]
+        assert limits["token_budget"] == 100_000_000
+        assert app.state.runtime.model.settings.provider_id == "env-default"
+        reopened = ModelConfigStore(app.state.runtime.settings)
+        assert reopened.subagent_limits().model_dump() == limits
+        del body["subagent_limits"]
+        legacy = client.put("/api/settings/models", headers=headers, json=body)
+        assert legacy.status_code == 200 and legacy.json()["subagent_limits"] == limits
+        body["subagent_limits"] = {"max_concurrency": 64}
+        partial = client.put("/api/settings/models", headers=headers, json=body)
+        assert partial.status_code == 200
+        assert partial.json()["subagent_limits"] == {**limits, "max_concurrency": 64}
+        body["subagent_limits"] = {"token_budget": 0}
+        bad = client.put("/api/settings/models", headers=headers, json=body)
+        assert bad.status_code == 422
+        assert ModelConfigStore(app.state.runtime.settings).subagent_limits().token_budget == 100_000_000
+        assert cfg_path.is_file()
+        reset = client.post("/api/settings/models/reset", headers=headers)
+        assert reset.json()["subagent_limits"] == initial["subagent_limits"]
+
+
 def test_fetch_models_uses_stored_credentials(tmp_path: Path):
     _, client, headers, _ = _make_app(tmp_path)
     with client, patch(

@@ -22,7 +22,7 @@ from .cli import ToolError
 from .core import MODEL_TOOLS, MUTATING, CoreHost
 from .ledger import Ledger, RunActive
 from .provider import ModelClient, ProviderError, ToolCall, ToolSpec
-from .settings import HubEndpoint, ModelSettings, Settings, Workspace
+from .settings import HubEndpoint, ModelSettings, Settings, SubagentLimits, Workspace
 
 
 def run_strategies(settings: Settings) -> list[dict[str, Any]]:
@@ -117,6 +117,7 @@ class RunDelegation:
     child_model: ModelClient
     provider_id: str | None
     effort: subagents.Effort
+    limits: SubagentLimits
 
     def effort_snapshot(self) -> dict[str, Any]:
         result = {"requested": self.effort, "effective": None, "provider_reported": None}
@@ -334,7 +335,8 @@ class Runtime:
                   subagent_mode: subagents.Mode = "off",
                   subagent_model_override: ModelSettings | None = None,
                   subagent_provider_id: str | None = None,
-                  subagent_effort: subagents.Effort = "inherit") -> str:
+                  subagent_effort: subagents.Effort = "inherit",
+                  subagent_limits: SubagentLimits | None = None) -> str:
         conversation = self._conversation(workspace_id, conversation_id)
         if self.ledger.active_run(conversation_id) or conversation_id in self._attaching:
             raise RuntimeRefusal("RUN_ACTIVE", "a run is already in progress for this conversation")
@@ -361,6 +363,7 @@ class Runtime:
             run_model = ModelClient(model_override)
         else:
             run_model = self.model.snapshot() if hasattr(self.model, "snapshot") else self.model
+        provider_id = provider_id or run_model.settings.provider_id
         delegation = None
         if subagent_mode != "off":
             child_model = ModelClient(subagent_model_override) if subagent_model_override else run_model
@@ -369,7 +372,11 @@ class Runtime:
                 child_model = child_model.with_reasoning_effort(subagent_effort)
             elif subagent_effort == "default" and child_model.settings.reasoning_effort is not None:
                 child_model = child_model.with_reasoning_effort(None)
-            delegation = RunDelegation(subagent_mode, child_model, subagent_provider_id or provider_id, subagent_effort)
+            limits = subagent_limits or self.settings.default_subagent_limits()
+            if limits.max_parent_turns:
+                budget = {**budget, "max_turns": limits.max_parent_turns}
+            delegation = RunDelegation(subagent_mode, child_model, subagent_provider_id or provider_id,
+                                       subagent_effort, limits)
         try:
             run_id = self.ledger.start_run(conversation_id)
         except RunActive:
@@ -431,11 +438,12 @@ class Runtime:
             "model": delegation.child_model.settings.name,
             "provider_id": delegation.provider_id,
             "reasoning_effort": delegation.effort_snapshot(),
+            "limits": delegation.limits.model_dump(),
         }
         self._emit(conversation_id, run_id, "run.started", started_payload)
         try:
             await self._conduct(conversation, workspace, run_id, text, scope, run_model, active_budget,
-                                attachments=attachments, delegation=delegation)
+                                attachments=attachments, delegation=delegation, provider_id=provider_id)
             state, reason = "FINISHED", "the turn ended"
         except _Stop as stop:
             state, reason = stop.state, stop.reason
@@ -461,7 +469,7 @@ class Runtime:
                        text: str | None, scope: dict | None, run_model: ModelClient,
                        budget: dict[str, Any] | None = None, *,
                        attachments: list[dict[str, Any]] | None = None,
-                       delegation: RunDelegation | None = None) -> None:
+                       delegation: RunDelegation | None = None, provider_id: str | None = None) -> None:
         active_budget = budget or resolve_strategy_budget(self.settings, None)
         max_turns = int(active_budget["max_turns"])
         context_chars = int(active_budget["context_chars"])
@@ -605,9 +613,8 @@ class Runtime:
         specs += await self._module_specs(conversation_id, run_id, workspace)
         pool = None
         if delegation is not None:
-            run_model = run_model.with_output_limit(subagents.MAX_PARENT_OUTPUT_TOKENS)
-            pool = subagents.BudgetPool(max_turns, self.settings.subagent_token_budget,
-                                        run_model.settings.max_tokens)
+            run_model = run_model.with_output_limit(delegation.limits.parent_output_tokens)
+            pool = subagents.BudgetPool(delegation.limits, run_model.settings.max_tokens)
         history = self._history(conversation_id) + notes
         run_start = len(history)
         for turn_number in range(1, max_turns + 1):
@@ -618,8 +625,9 @@ class Runtime:
                             + json.dumps(redact(last), ensure_ascii=False))
             turn_state = last
             offered = (delegation is not None and pool is not None and pool.can_delegate()
+                       and pool.batch_capacity(pending_parent_requests=1) > 0
                        and self._delegation_step(last))
-            turn_specs = specs + [subagents.SPEC] if offered else specs
+            turn_specs = specs + [subagents.spec_for_batch(pool.batch_capacity(pending_parent_requests=1))] if offered and pool else specs
             if offered and delegation is not None:
                 if delegation.mode == "on":
                     instructions += ("\nThe user explicitly requested delegation for suitable independent work in the "
@@ -629,7 +637,7 @@ class Runtime:
                                      "step; prefer direct execution for simple or dependent work.")
             turn = await self._model_op(conversation_id, run_id, turn_number,
                                         self._scrub(instructions, run_model.settings.api_key),
-                                        history, turn_specs, run_model, budget_pool=pool)
+                                        history, turn_specs, run_model, budget_pool=pool, provider_id=provider_id)
             history.append({"role": "assistant", "text": turn.text, "tool_calls": [
                 {"id": call.id, "name": call.name, "arguments": call.arguments if call.arguments is not None else {}}
                 for call in turn.tool_calls]})
@@ -840,13 +848,13 @@ class Runtime:
         try:
             if call.arguments is None:
                 raise ValueError("missing arguments")
-            if len(json.dumps(call.arguments, ensure_ascii=False)) > subagents.MAX_CONTEXT_CHARS:
+            if len(json.dumps(call.arguments, ensure_ascii=False)) > delegation.limits.child_context_chars:
                 raise ValueError("arguments too large")
-            batch = subagents.Delegation.model_validate(call.arguments)
+            batch = subagents.Delegation.model_validate(
+                call.arguments, context={"max_tasks": pool.batch_capacity()})
         except (ValueError, ValidationError):
             return {"host_error": "Invalid delegation task list. Supply independent tasks, deliverables and checks."}, None, False
-        if not self.settings.subagents_enabled or not pool.can_delegate() or (
-                pool.children + len(batch.tasks) > subagents.MAX_CHILDREN):
+        if not self.settings.subagents_enabled or not pool.can_delegate():
             return {"host_error": "Delegation is disabled or the shared run budget cannot admit this batch."}, None, False
 
         # An observed Core response, not the model, supplies the current request
@@ -878,7 +886,7 @@ class Runtime:
         child_model = delegation.child_model
         context = self._scrub(redact(context), child_model.settings.api_key)
         context_json = json.dumps(context, ensure_ascii=False)
-        if len(context_json) > subagents.MAX_CONTEXT_CHARS:
+        if len(context_json) > delegation.limits.child_context_chars:
             return {"host_error": "Current Core context exceeds the bounded delegation size; work directly."}, fresh, False
 
         # No recursive delegation, no Core calls, no arbitrary shell. A tool is
@@ -918,7 +926,7 @@ class Runtime:
             for child_id, task_data in tasks:
                 workers.append(asyncio.create_task(self._run_delegate_child(
                     conversation, workspace, run_id, child_id, batch_id, task_data,
-                    context, specs, allowed, child_model, pool)))
+                    context, specs, allowed, child_model, pool, delegation.provider_id)))
             cancelled = asyncio.create_task(self._cancels[run_id].wait())
             pending = set(workers)
             while pending:
@@ -949,8 +957,10 @@ class Runtime:
             for worker in workers:
                 if not worker.done():
                     worker.cancel()
-            await asyncio.gather(*workers, *([cancelled] if cancelled is not None else []),
-                                 return_exceptions=True)
+            settled_workers = await asyncio.gather(*workers, *([cancelled] if cancelled is not None else []),
+                                                   return_exceptions=True)
+            # Retain completed reports even when the batch is cancelled or another worker fails.
+            results = [item for item in settled_workers[:len(workers)] if isinstance(item, dict)]
             # A task can be cancelled before its coroutine first runs.
             for child_id, _ in tasks:
                 if any(o["id"] == child_id and o["state"] == "STARTED" for o in self.ledger.operations(run_id)):
@@ -988,7 +998,8 @@ class Runtime:
     async def _run_delegate_child(self, conversation: dict, workspace: Workspace, run_id: str,
                                   child_id: str, batch_id: str, task: dict, context: dict,
                                   specs: list[ToolSpec], allowed: frozenset[str],
-                                  run_model: ModelClient, pool: subagents.BudgetPool) -> dict:
+                                  run_model: ModelClient, pool: subagents.BudgetPool,
+                                  provider_id: str | None = None) -> dict:
         """Independent bounded history over the same native model and tool dispatch."""
         from pydantic import ValidationError
 
@@ -1001,19 +1012,21 @@ class Runtime:
         history = [{"role": "user", "text": json.dumps({
             "core_context": context, "assigned_task": task}, ensure_ascii=False)}]
         instructions = subagents.CHILD_INSTRUCTIONS
-        child_model = run_model.with_output_limit(subagents.MAX_OUTPUT_TOKENS)
+        limits = pool.limits
+        child_model = run_model.with_output_limit(limits.child_output_tokens)
         try:
-            async with asyncio.timeout(self.settings.subagent_timeout_seconds):
-                for turn_number in range(1, subagents.MAX_CHILD_TURNS + 1):
+            async with asyncio.timeout(limits.timeout_seconds):
+                for turn_number in range(1, limits.max_child_turns + 1):
                     self._check_cancel(run_id)
-                    self._fit(history, 1, subagents.MAX_CONTEXT_CHARS)
-                    if len(json.dumps(history, ensure_ascii=False, default=str)) > 2 * subagents.MAX_CONTEXT_CHARS:
+                    self._fit(history, 1, limits.child_context_chars)
+                    if len(json.dumps(history, ensure_ascii=False, default=str)) > 2 * limits.child_context_chars:
                         reason = "Delegate context limit reached."
                         state = "FAILED"
                         break
                     turn = await self._model_op(conversation_id, run_id, turn_number, instructions,
                                                 history, specs, child_model,
-                                                parent_operation_id=child_id, budget_pool=pool)
+                                                parent_operation_id=child_id, budget_pool=pool,
+                                                provider_id=provider_id)
                     last_text = self._scrub(redact(turn.text), run_model.settings.api_key)
                     if not turn.tool_calls:
                         try:
@@ -1024,7 +1037,7 @@ class Runtime:
                         except (ValueError, ValidationError):
                             state, reason = "FAILED", "Delegate did not return a valid bounded report."
                         break
-                    if len(turn.tool_calls) > 8:
+                    if len(turn.tool_calls) > limits.max_child_tool_calls_per_turn:
                         state, reason = "FAILED", "Delegate proposed too many calls in a single turn."
                         break
                     history.append({"role": "assistant", "text": turn.text,
@@ -1077,10 +1090,12 @@ class Runtime:
     async def _model_op(self, conversation_id: str, run_id: str, turn_number: int, instructions: str,
                         history: list[dict], specs: list[ToolSpec], run_model: ModelClient,
                         *, parent_operation_id: str | None = None,
-                        budget_pool: subagents.BudgetPool | None = None):
+                        budget_pool: subagents.BudgetPool | None = None, provider_id: str | None = None):
         reservation = None
         if budget_pool is not None:
-            reservation = budget_pool.reserve(instructions, history, specs, parent_operation_id is not None, run_model.settings.max_tokens)
+            reservation = budget_pool.reserve(instructions, history, specs, parent_operation_id is not None,
+                                              run_model.settings.max_tokens, provider_id=provider_id,
+                                              model=run_model.settings.name)
             if reservation is None:
                 raise _Stop("INTERRUPTED", "shared model request or estimated token budget exhausted")
         model_name = run_model.settings.name
@@ -1089,6 +1104,7 @@ class Runtime:
         self._emit(conversation_id, run_id, "operation.started", {
             "operation_id": operation_id, "kind": "model", "name": model_name,
             "initiator": "host", "turn": turn_number, "parent_operation_id": parent_operation_id,
+            **({"provider_id": provider_id} if provider_id else {}),
             **({"reasoning_effort": {"configured": run_model.settings.reasoning_effort,
                                      "effective": None, "provider_reported": None}}
                if parent_operation_id and run_model.settings.reasoning_effort is not None else {})})
@@ -1146,7 +1162,8 @@ class Runtime:
             self.ledger.end_operation(operation_id, state)
             self._emit(conversation_id, run_id, "operation.finished", {
                 "operation_id": operation_id, "kind": "model", "name": model_name,
-                "parent_operation_id": parent_operation_id, "state": state, **detail})
+                "parent_operation_id": parent_operation_id, "state": state,
+                **({"provider_id": provider_id} if provider_id else {}), **detail})
         if turn.text:
             self._emit(conversation_id, run_id, "subagent.text" if parent_operation_id else "assistant.text", {
                 "operation_id": operation_id, "parent_operation_id": parent_operation_id,

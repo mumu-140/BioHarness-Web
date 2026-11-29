@@ -10,10 +10,35 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
+from pydantic import BaseModel, ConfigDict, Field
+
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MIN_TOKEN_LENGTH = 16
 # Only explicitly verified levels are selectable in this release.
 SUBAGENT_EFFORT_LEVELS = ("low", "high")
+
+
+class SubagentLimits(BaseModel):
+    """User-editable operational limits, frozen at admission of each delegated Run.
+
+    These are per Run, not a provider billing limit or a scientific gate.
+    The broad ranges protect host resources without imposing a small task quota.
+    """
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    max_concurrency: int = Field(default=8, ge=1, le=256)
+    max_children: int = Field(default=64, ge=1, le=100_000)
+    max_requests: int = Field(default=200, ge=1, le=100_000)
+    max_child_turns: int = Field(default=12, ge=1, le=10_000)
+    # Zero inherits the selected existing run strategy's parent-turn limit.
+    max_parent_turns: int = Field(default=0, ge=0, le=10_000)
+    token_budget: int = Field(default=1_000_000, ge=1, le=1_000_000_000_000)
+    timeout_seconds: float = Field(default=300.0, ge=1, le=86_400)
+    child_output_tokens: int = Field(default=8192, ge=64, le=200_000)
+    parent_output_tokens: int = Field(default=32768, ge=64, le=200_000)
+    child_context_chars: int = Field(default=64_000, ge=4096, le=4_000_000)
+    max_child_tool_calls_per_turn: int = Field(default=32, ge=1, le=1000)
+    parent_reserve_requests: int = Field(default=2, ge=0, le=100_000)
+    parent_reserve_percent: int = Field(default=10, ge=0, le=100)
 
 
 @dataclass(frozen=True)
@@ -40,6 +65,7 @@ class ModelSettings:
     temperature: float | None = None
     max_tokens: int | None = None
     reasoning_effort: str | None = None
+    provider_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -116,7 +142,11 @@ class Settings:
     # Reviewed endpoint|model contracts; an empty mapping enables no explicit effort.
     subagent_efforts: Mapping[str, tuple[str, ...] | list[str]] = field(default_factory=dict)
     subagent_token_budget: int = 1_000_000
-    subagent_timeout_seconds: float = 120.0
+    subagent_timeout_seconds: float = 300.0
+
+    def default_subagent_limits(self) -> SubagentLimits:
+        return SubagentLimits(token_budget=self.subagent_token_budget,
+                              timeout_seconds=self.subagent_timeout_seconds)
 
     @property
     def runtime_enabled(self) -> bool:
@@ -151,10 +181,7 @@ class Settings:
                     or any(not isinstance(level, str) or level not in SUBAGENT_EFFORT_LEVELS for level in levels)
                     or len(set(levels)) != len(levels)):
                 raise ValueError("subagent effort contracts require a reviewed endpoint|model and verified levels")
-        if not 10000 <= self.subagent_token_budget <= 10_000_000:
-            raise ValueError("subagent token budget must be between 10000 and 10000000")
-        if not 1 <= self.subagent_timeout_seconds <= 600:
-            raise ValueError("subagent timeout must be between 1 and 600 seconds")
+        self.default_subagent_limits()
         for key, value in self.subagent_tools.items():
             if (not isinstance(key, str) or key.count("/") != 1
                     or key.split("/")[0] not in self.module_server_names()
@@ -219,7 +246,7 @@ class Settings:
             subagent_tools=allowlist,
             subagent_efforts=efforts,
             subagent_token_budget=int(get("SUBAGENT_TOKEN_BUDGET", "1000000")),
-            subagent_timeout_seconds=float(get("SUBAGENT_TIMEOUT_SECONDS", "120")),
+            subagent_timeout_seconds=float(get("SUBAGENT_TIMEOUT_SECONDS", "300")),
             core_call_timeout_seconds=call_timeout,
             model=model,
             ledger_path=Path(ledger) if model else None,
