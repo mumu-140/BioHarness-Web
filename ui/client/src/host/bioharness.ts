@@ -343,6 +343,7 @@ export interface InvocationItem {
   id: string;
   run_id: string;
   kind: string;
+  parent_operation_id?: string | null;
   name: string;
   state: string;
   started_at: string;
@@ -354,6 +355,52 @@ export interface InvocationItem {
   note: string | null;
   initiator: string | null;
   details: Record<string, unknown>;
+}
+
+export interface DelegateReportAnchor {
+  service: string;
+  workspace: string;
+  request_id: string;
+  conversation_id: string;
+  run_id: string;
+  operation_id: string;
+  parent_operation_id: string;
+  sha256: string;
+}
+
+export interface DelegateReportResponse {
+  manifest: DelegateReportAnchor & Record<string, unknown>;
+  report: {
+    summary: string;
+    findings: string[];
+    evidence_refs: string[];
+    counterevidence: string[];
+    limitations: string[];
+    unresolved_questions: string[];
+  };
+}
+
+export function delegateReportMatchesAnchor(value: unknown, anchor: DelegateReportAnchor): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const manifest = value as Record<string, unknown>;
+  return Object.entries(anchor).every(([key, expected]) => manifest[key] === expected);
+}
+
+/** Only a successful child with a matching host manifest can be opened. */
+export function delegateReportAnchor(
+  item: InvocationItem | null,
+  owner: Pick<DelegateReportAnchor, 'service' | 'workspace' | 'request_id' | 'conversation_id'>,
+): DelegateReportAnchor | null {
+  if (!item || item.kind !== 'subagent' || item.state !== 'SUCCEEDED' ||
+      !item.parent_operation_id || Object.values(owner).some((value) => !value) ||
+      typeof item.output !== 'object' || item.output === null) return null;
+  const manifest = (item.output as Record<string, unknown>).report_artifact;
+  if (typeof manifest !== 'object' || manifest === null) return null;
+  const sha256 = (manifest as Record<string, unknown>).sha256;
+  if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) return null;
+  const anchor = { ...owner, run_id: item.run_id, operation_id: item.id,
+    parent_operation_id: item.parent_operation_id, sha256 };
+  return delegateReportMatchesAnchor(manifest, anchor) ? anchor : null;
 }
 
 export interface InvocationsResponse {
@@ -598,6 +645,9 @@ export const bhKeys = {
   ) => ['bioharness', service, workspace, 'view', view, stableSelectorKey(selector)] as const,
   invocations: (service: string, workspace: string, conversationId: string, before?: number | null) =>
     ['bh', service, workspace, 'invocations', conversationId, before ?? 'latest'] as const,
+  delegateReport: (anchor: DelegateReportAnchor) =>
+    ['bh', anchor.service, anchor.workspace, 'delegate-report', anchor.request_id,
+      anchor.conversation_id, anchor.run_id, anchor.operation_id, anchor.parent_operation_id, anchor.sha256] as const,
   modules: (service: string, workspace: string, conversationId: string) =>
     ['bh', service, workspace, 'modules', conversationId] as const,
   inputs: (service: string, workspace: string) =>
@@ -1234,6 +1284,21 @@ export async function fetchInvocations(
     { headers: { Accept: 'application/json' } },
   );
   return parseJsonOrError<InvocationsResponse>(res);
+}
+
+export async function fetchDelegateReport(anchor: DelegateReportAnchor): Promise<DelegateReportResponse> {
+  const params = new URLSearchParams({ request_id: anchor.request_id, sha256: anchor.sha256 });
+  const path = `/${encodeURIComponent(anchor.conversation_id)}/runs/${encodeURIComponent(anchor.run_id)}/subagents/${encodeURIComponent(anchor.operation_id)}/report?${params.toString()}`;
+  const res = await hostFetch(conversationsPath(anchor.workspace, path), { headers: { Accept: 'application/json' } });
+  const value = await parseJsonOrError<DelegateReportResponse>(res);
+  const report = value?.report;
+  if (!delegateReportMatchesAnchor(value?.manifest, anchor) || !report ||
+      typeof report.summary !== 'string' ||
+      !(['findings', 'evidence_refs', 'counterevidence', 'limitations', 'unresolved_questions'] as const)
+        .every((key) => Array.isArray(report[key]) && report[key].every((entry) => typeof entry === 'string'))) {
+    throw new Error('Recorded candidate identity or report format does not match.');
+  }
+  return value;
 }
 
 export async function fetchModules(

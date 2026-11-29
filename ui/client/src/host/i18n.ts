@@ -59,6 +59,9 @@ export function formatOpKindLabel(kind: string, zh: boolean): string {
     model: ['模型推理', 'Model'],
     tool: ['模块工具', 'Tool'],
     hook: ['宿主钩子', 'Hook'],
+    delegation: ['委派批次', 'Delegation'],
+    subagent: ['子任务', 'Subagent'],
+    host_read: ['宿主读取', 'Host read'],
   };
   const hit = map[kind.toLowerCase()];
   return hit ? (zh ? hit[0] : hit[1]) : kind;

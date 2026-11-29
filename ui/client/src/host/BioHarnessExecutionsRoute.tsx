@@ -12,11 +12,12 @@ import { Activity, ArrowLeft, Cpu, RefreshCw, Search } from 'lucide-react';
 import { Button, Spinner } from '@librechat/client';
 import type {
   InvocationItem,
+  DelegateReportResponse,
   InvocationsResponse,
   ModulesResponse,
   WorkspaceConversation,
 } from './bioharness';
-import { bhKeys, fetchConversations, fetchInvocations, fetchModules } from './bioharness';
+import { bhKeys, delegateReportAnchor, fetchConversations, fetchDelegateReport, fetchInvocations, fetchModules } from './bioharness';
 import { useBioHarnessWorkspace } from './workspace';
 import { formatOpKindLabel, formatOpStateLabel, useBhText } from './i18n';
 import { assertObservationOwner, resolveBoundConversation } from './scientificViews';
@@ -24,7 +25,7 @@ import { useBioHarnessConversationEvents } from './events';
 import BioHarnessRequestHeader from './BioHarnessRequestHeader';
 import { ObservedDomainOutputBanner } from './BioHarnessDomainRenderers';
 
-const KIND_OPTIONS = ['all', 'core', 'hook', 'model', 'tool'] as const;
+const KIND_OPTIONS = ['all', 'core', 'hook', 'model', 'tool', 'delegation', 'subagent', 'host_read'] as const;
 const STATE_OPTIONS = ['all', 'STARTED', 'SUCCEEDED', 'REFUSED', 'FAILED', 'UNKNOWN', 'CANCELLED'] as const;
 
 const STATE_BADGE: Record<string, string> = {
@@ -175,6 +176,23 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
     [selectedId, allLoadedItems],
   );
 
+  const reportAnchor = delegateReportAnchor(selectedItem, {
+    service: service ?? '', workspace: workspace ?? '', request_id: conversation?.request_id ?? '',
+    conversation_id: resolvedConversationId ?? '',
+  });
+  const reportQuery = useQuery<DelegateReportResponse>({
+    queryKey: reportAnchor ? bhKeys.delegateReport(reportAnchor) : ['bh', identity, 'no-delegate-report'],
+    queryFn: () => fetchDelegateReport(reportAnchor!),
+    enabled: Boolean(reportAnchor && runtimeEnabled),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const related = selectedItem ? allLoadedItems.filter((item) =>
+    item.run_id === selectedItem.run_id && item.id !== selectedItem.id &&
+    (item.id === selectedItem.parent_operation_id || item.parent_operation_id === selectedItem.id)) : [];
+
   const handleLoadOlder = async () => {
     if (pagesQuery.hasNextPage && !pagesQuery.isFetching) {
       await pagesQuery.fetchNextPage();
@@ -260,6 +278,67 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
                   name={selectedItem.name}
                   server={selectedItem.server}
                 />
+
+                {(selectedItem.kind === 'delegation' || selectedItem.kind === 'subagent' ||
+                  selectedItem.parent_operation_id) && (
+                  <section className="border-border-light space-y-2 rounded-lg border p-3 text-xs">
+                    <h2 className="font-medium">{tr('关联执行记录', 'Related execution records')}</h2>
+                    <p className="text-text-secondary">
+                      {tr('执行归属，不代表科研依赖。仅显示已加载记录。', 'Execution ownership, not scientific dependencies. Loaded records only.')}
+                    </p>
+                    {related.map((item) => (
+                      <Button key={item.id} type="button" variant="outline" size="sm"
+                        className="mr-1 max-w-full gap-1 text-xs"
+                        onClick={() => setSelectedId(item.id)}>
+                        <span className="truncate">
+                          {formatOpKindLabel(item.kind, zh)} · {formatOpStateLabel(item.state, zh)}
+                        </span>
+                      </Button>
+                    ))}
+                    {related.length === 0 && (
+                      <p className="text-text-tertiary">{tr('关联记录尚未加载或未记录。', 'Related records not loaded or not recorded.')}</p>
+                    )}
+                  </section>
+                )}
+                {selectedItem.kind === 'subagent' && (
+                  <section data-testid="bh-delegate-report" className="border-border-light space-y-2 rounded-lg border p-3 text-xs">
+                    <h2 className="font-medium">{tr('候选报告', 'Candidate report')}</h2>
+                    <p className="text-text-secondary">
+                      {tr('子任务候选，尚未经独立科研验证；来源引用仍需复核。', 'Delegate candidate, not independently scientifically verified. Source references require review.')}
+                    </p>
+                    {!reportAnchor ? (
+                      <p className="text-text-tertiary">{tr('无可核验的完整报告。', 'No complete report with a verifiable identity.')}</p>
+                    ) : reportQuery.isFetching ? (
+                      <Spinner />
+                    ) : reportQuery.isError || !reportQuery.data ? (
+                      <p role="alert">{tr('报告当前不可读取；不替换为其他版本。', 'Recorded report unavailable; no replacement version used.')}</p>
+                    ) : (
+                      <>
+                        <p className="whitespace-pre-wrap break-words">{reportQuery.data.report.summary}</p>
+                        {([
+                          ['findings', tr('发现', 'Findings')],
+                          ['evidence_refs', tr('待核实来源', 'Unverified references')],
+                          ['counterevidence', tr('反证', 'Counterevidence')],
+                          ['limitations', tr('局限', 'Limitations')],
+                          ['unresolved_questions', tr('未解决问题', 'Unresolved questions')],
+                        ] as const).map(([key, label]) => (
+                          <div key={key} className="space-y-1">
+                            <h3 className="font-medium">{label}</h3>
+                            {reportQuery.data.report[key].length === 0 ? (
+                              <p className="text-text-tertiary">{tr('报告未列出条目。', 'No entries in the report.')}</p>
+                            ) : (
+                              <ul className="list-disc space-y-1 pl-4">
+                                {reportQuery.data.report[key].map((entry, i) => (
+                                  <li key={i} className="whitespace-pre-wrap break-words">{entry}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        ))}
+                      </>
+                    )}
+                  </section>
+                )}
 
                 <details
                   key={selectedItem.id}
