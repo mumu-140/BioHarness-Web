@@ -1576,7 +1576,7 @@ export interface CapabilityResourceItem {
   title?: string;
   how_to_use?: string;
   declared: boolean;
-  installed: boolean;
+  installed: boolean | null;
   callable: boolean | null;
   actually_used: boolean;
   use_count: number;
@@ -1630,6 +1630,48 @@ export interface GovernanceLoadedDoc {
   [key: string]: unknown;
 }
 
+export interface ManagedBindingRow {
+  id: string;
+  module: string;
+  installation_id: string;
+  instance_id: string | null;
+  authority_node: string;
+  version: string;
+  revision: string;
+  transport: 'local' | 'ssh-stdio' | 'streamable-http' | null;
+  declared: boolean;
+  installed: boolean | null;
+  enabled: boolean | null;
+  callable: boolean | null;
+  actually_used: boolean | null;
+  use_count: number | null;
+  installation_status: string;
+  retired: boolean;
+  tools: string[];
+  available_tools: string[];
+  contributions: string[];
+}
+
+export type ManagedBindingView =
+  | { status: 'unavailable'; error: { code: string; message: string } }
+  | {
+      status: 'verified';
+      workspace_id: string;
+      workspace: {
+        generation: number;
+        rollback_available: boolean;
+        pending_recovery: boolean;
+        config_drift: boolean;
+        binding_drift: boolean;
+        user_changes_pending: boolean;
+      };
+      hub_generation: number;
+      hub_current: boolean;
+      bindings_known: boolean;
+      rows: ManagedBindingRow[];
+      management_mode: 'host-operator';
+    };
+
 export interface CapabilitiesResponse {
   service: string;
   workspace: string;
@@ -1644,6 +1686,7 @@ export interface CapabilitiesResponse {
   resources: CapabilityResourceItem[];
   skills: CapabilitySkillItem[];
   mcp_servers: CapabilityMcpServerItem[];
+  module_bindings?: ManagedBindingView | null;
   cli_modules: CapabilityCliModuleItem[];
   documents: {
     scope_id: string | null;

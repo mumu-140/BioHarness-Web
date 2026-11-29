@@ -159,7 +159,8 @@ class Runtime:
         if extra_key:
             self._known_api_keys.add(extra_key)
         secrets = [s for s in (self.settings.access_token, *self._known_api_keys,
-                               *(hub.token for hub in self.settings.module_hubs.values())) if s]
+                               *(secret for hub in self.settings.module_hubs.values()
+                                 for secret in (hub.token, hub.management_token))) if s]
         self._hold = max((len(s) for s in secrets), default=0)
         return tuple(secrets)
 
@@ -1304,7 +1305,10 @@ class Runtime:
                    {"expected_spec": _spec} if isinstance(self._module_routes[run_id][server], mcp_tools.PinnedHub)
                    else {}))
             state = "FAILED" if result["is_error"] else "SUCCEEDED"
+            binding = result.pop("hub_binding", None)
             detail = {"output": redact(result)}
+            if binding is not None and state == "SUCCEEDED":
+                detail["hub_binding"] = redact(binding)
         except ToolError as error:
             detail = {"error": {"code": error.code, "message": error.message}}
             if error.code == "TOOL_CONTRACT_CHANGED":

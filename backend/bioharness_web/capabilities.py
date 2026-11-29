@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import domain_modules, mcp_tools
+from . import domain_modules, mcp_tools, module_bindings
 from .cli import CliRunner, ToolError
 from .ledger import Ledger
 from .settings import HubEndpoint, Settings, Workspace
@@ -443,7 +443,33 @@ async def build_capabilities_snapshot(
     }
 
     # Merge Core declared resources with observed usage & MCP availability
-    mcp_servers = await discover_mcp_servers(settings, workspace, probe=probe_mcp)
+    # The Manager probe and MCP discovery share the same existing Hub pool.
+    # For a managed workspace with the private view configured, use its
+    # single generation-aware observation instead of a duplicate probe.
+    endpoint = settings.module_hubs.get(workspace.id)
+    binding_view = None
+    if endpoint is not None and endpoint.management_token is not None:
+        try:
+            view = await module_bindings.read_view(endpoint, probe=probe_mcp,
+                    timeout=min(30.0, settings.tool_timeout_seconds))
+            binding_view = module_bindings.project(view, ledger, workspace_id)
+            mcp_servers = {"bioharness-modules": {
+                "server": "bioharness-modules", "command": "", "transport": "streamable-http",
+                "declared": True, "installed": None,
+                "callable": (bool(view.observed_tools) if view.observed_tools is not None else None),
+                "tools": [{"name": name} for name in view.observed_tools or []],
+                "error": None if view.hub_current else {"code": "BINDING_REFRESH_REQUIRED",
+                    "message": "Manager binding and running Hub are not synchronized."}}}
+        except ToolError as exc:
+            binding_view = {"status": "unavailable", "error": {"code": exc.code, "message": exc.message}}
+            # MCP reachability is independently observable, not a substitute
+            # for the authoritative Manager view.
+            mcp_servers = await discover_mcp_servers(settings, workspace, probe=probe_mcp)
+    else:
+        mcp_servers = await discover_mcp_servers(settings, workspace, probe=probe_mcp)
+        if endpoint is not None:
+            binding_view = {"status": "unavailable", "error": {"code": "MANAGER_UNCONFIGURED",
+                "message": "The workspace Hub has no configured Manager view."}}
     resources_out: list[dict[str, Any]] = []
     seen_res_ids: set[str] = set()
     for r in now_resources:
@@ -453,7 +479,7 @@ async def build_capabilities_snapshot(
         resources_out.append({
             **r,
             "declared": True,
-            "installed": True,
+            "installed": None if endpoint is not None else True,
             "callable": None if not probe_mcp else (mcp_servers.get(rid, {}).get("callable") if rid in mcp_servers else None),
             "actually_used": used_count > 0,
             "use_count": used_count,
@@ -468,7 +494,7 @@ async def build_capabilities_snapshot(
             "kind": r["kind"],
             "title": rid,
             "declared": True,
-            "installed": True,
+            "installed": None if endpoint is not None else True,
             "callable": mcp_servers.get(rid, {}).get("callable") if rid in mcp_servers else None,
             "actually_used": used_count > 0,
             "use_count": used_count,
@@ -568,6 +594,7 @@ async def build_capabilities_snapshot(
         "resources": resources_out,
         "skills": skills_out,
         "mcp_servers": list(mcp_servers.values()),
+        "module_bindings": binding_view,
         "cli_modules": cli_modules,
         "documents": {
             "scope_id": scope_id,

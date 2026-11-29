@@ -1,0 +1,159 @@
+"""Read-only projection of the installed Manager's public private-HTTP view.
+
+No package registry, config parser, installation or lifecycle authority in Web.
+"""
+from __future__ import annotations
+
+from typing import Annotated, Literal, TYPE_CHECKING
+
+import httpx2
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .cli import ToolError
+from .settings import HubEndpoint
+
+if TYPE_CHECKING:
+    from .ledger import Ledger
+
+Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
+Revision = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
+
+
+class Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+
+class InvocationBinding(Wire):
+    workspace_id: Name
+    generation: Annotated[int, Field(ge=0)]
+    installation_id: Name
+    module: Name
+    instance_id: Name
+    revision: Revision
+    authority_node: Name
+
+
+class WorkspaceState(Wire):
+    generation: Annotated[int, Field(ge=0)]
+    rollback_available: bool
+    pending_recovery: bool
+    config_drift: bool
+    binding_drift: bool
+    user_changes_pending: bool
+
+
+class Installation(Wire):
+    id: Name
+    module: Name
+    version: Annotated[str, Field(min_length=1, max_length=128)]
+    revision: Revision
+    node: Name
+    declared: bool
+    installation_status: Literal["observed", "remote-receipt", "changed-or-missing", "retired"]
+    installed: bool | Literal["unknown"]
+    retired: bool
+
+
+class Binding(Wire):
+    installation_id: Name
+    module: Name
+    instance_id: Name
+    authority_node: Name
+    transport: Literal["local", "ssh-stdio", "streamable-http"]
+    enabled: bool
+    tools: list[Name]
+    contributions: list[Literal["mcp", "cli", "advisor", "resources", "documents"]]
+
+
+class ManagerView(Wire):
+    schema_version: Literal[1]
+    workspace_id: Name
+    workspace: WorkspaceState
+    hub_generation: Annotated[int, Field(ge=0)]
+    hub_current: bool
+    observed_tools: list[Name] | None
+    bindings: list[Binding] | None
+    installations: list[Installation]
+
+    @model_validator(mode="after")
+    def consistent(self):
+        releases = {r.id: r for r in self.installations}
+        if len(releases) != len(self.installations):
+            raise ValueError("duplicate installation identity")
+        if self.bindings is not None:
+            pairs = {(b.installation_id, b.instance_id) for b in self.bindings}
+            if len(pairs) != len(self.bindings):
+                raise ValueError("duplicate binding identity")
+            for b in self.bindings:
+                r = releases.get(b.installation_id)
+                if r is None or r.module != b.module or r.node != b.authority_node:
+                    raise ValueError("binding installation identity differs")
+        if self.hub_current and (self.hub_generation != self.workspace.generation
+                or self.bindings is None or self.workspace.pending_recovery
+                or self.workspace.config_drift or self.workspace.binding_drift):
+            raise ValueError("inconsistent current Hub status")
+        if not self.hub_current and self.observed_tools is not None:
+            raise ValueError("obsolete Hub cannot report current tools")
+        if self.observed_tools is not None:
+            offered = [n for b in self.bindings or [] if b.enabled for n in b.tools]
+            if len(offered) != len(set(offered)) or not set(self.observed_tools) <= set(offered):
+                raise ValueError("tool identities do not match the selected bindings")
+        return self
+
+
+async def read_view(endpoint: HubEndpoint, *, probe: bool, timeout: float = 30.0) -> ManagerView:
+    if endpoint.management_token is None:
+        raise ToolError("MANAGER_UNCONFIGURED", "Manager status is not configured")
+    path = "/management/v1/" + ("probe" if probe else "status")
+    try:
+        async with httpx2.AsyncClient(trust_env=False, follow_redirects=False,
+                headers={"Authorization": "Bearer " + endpoint.management_token},
+                timeout=timeout) as client:
+            async with client.stream("GET", endpoint.url.removesuffix("/mcp") + path) as response:
+                response.raise_for_status()
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > 2_000_000:
+                        raise ValueError("status response too large")
+        if any(secret.encode() in body for secret in (endpoint.token, endpoint.management_token)):
+            raise ValueError("credential reflected in status response")
+        view = ManagerView.model_validate_json(bytes(body))
+        if view.workspace_id != endpoint.manager_workspace_id:
+            raise ValueError("wrong workspace")
+        return view
+    except Exception:
+        raise ToolError("MANAGER_UNAVAILABLE", "The workspace Manager view could not be verified") from None
+
+
+def project(view: ManagerView, ledger: Ledger | None, workspace_id: str) -> dict:
+    """Do not infer usage from a tool name or current release directory."""
+    releases = {r.id: r for r in view.installations}
+    rows = []
+    observed = None if view.observed_tools is None else set(view.observed_tools)
+    for b in view.bindings or []:
+        r = releases[b.installation_id]
+        available = sorted(set(b.tools) & observed) if observed is not None and b.enabled else []
+        identity = InvocationBinding(workspace_id=view.workspace_id,
+            generation=view.workspace.generation, installation_id=r.id, module=r.module,
+            instance_id=b.instance_id, revision=r.revision, authority_node=b.authority_node)
+        count = ledger.binding_use_count(workspace_id, identity.model_dump()) if ledger is not None else None
+        rows.append({**r.model_dump(), **b.model_dump(), "declared": True,
+            "installed": None if r.installed == "unknown" else r.installed,
+            "callable": (False if b.tools and not b.enabled else
+                         None if observed is None or not b.tools else set(b.tools) <= observed),
+            "available_tools": available, "use_count": count,
+            "actually_used": None if count is None else count > 0})
+    bound = {b.installation_id for b in view.bindings or []}
+    for r in view.installations:
+        if r.id not in bound:
+            rows.append({**r.model_dump(), "installation_id": r.id,
+                "instance_id": None, "authority_node": r.node, "transport": None,
+                "enabled": False if view.bindings is not None else None,
+                "installed": None if r.installed == "unknown" else r.installed,
+                "callable": None, "tools": [], "available_tools": [], "contributions": [],
+                "use_count": None, "actually_used": None})
+    return {"status": "verified", "workspace_id": view.workspace_id,
+            "workspace": view.workspace.model_dump(), "hub_generation": view.hub_generation,
+            "hub_current": view.hub_current, "bindings_known": view.bindings is not None,
+            "rows": rows, "management_mode": "host-operator"}

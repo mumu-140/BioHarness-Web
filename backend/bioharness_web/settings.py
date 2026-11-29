@@ -50,6 +50,8 @@ class HubEndpoint:
     """
     url: str
     token: str = field(repr=False)
+    manager_workspace_id: str | None = None
+    management_token: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         u = urlsplit(self.url)
@@ -61,6 +63,14 @@ class HubEndpoint:
         if (not MIN_TOKEN_LENGTH <= len(self.token) <= 4096
                 or not all(33 <= ord(c) <= 126 for c in self.token)):
             raise ValueError("Module Hub requires a valid private bearer token")
+        if (self.manager_workspace_id is None) != (self.management_token is None):
+            raise ValueError("Manager identity and management token must be configured together")
+        if self.management_token is not None:
+            if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.manager_workspace_id)
+                    or self.management_token == self.token
+                    or not MIN_TOKEN_LENGTH <= len(self.management_token) <= 4096
+                    or not all(33 <= ord(c) <= 126 for c in self.management_token)):
+                raise ValueError("Invalid Manager identity or distinct private management credential")
 
 
 @dataclass(frozen=True)
@@ -128,7 +138,10 @@ class Settings:
     def __post_init__(self) -> None:
         if (set(self.module_hubs) - set(self.workspaces)
                 or any(not isinstance(v, HubEndpoint) for v in self.module_hubs.values())
-                or len({v.url for v in self.module_hubs.values()}) != len(self.module_hubs)):
+                or len({v.url for v in self.module_hubs.values()}) != len(self.module_hubs)
+                or len({v.manager_workspace_id for v in self.module_hubs.values()
+                        if v.manager_workspace_id is not None}) != sum(
+                            v.manager_workspace_id is not None for v in self.module_hubs.values())):
             raise ValueError("Module Hubs must identify distinct configured workspaces")
         for key, levels in self.subagent_efforts.items():
             if (not isinstance(key, str) or key.count("|") != 1
@@ -312,12 +325,25 @@ def parse_mcp_servers(raw: str) -> dict[str, tuple[str, ...]]:
     return servers
 
 
-def parse_module_hubs(raw: str, workspaces: Mapping[str, Workspace]) -> dict[str, HubEndpoint]:
-    """BIOHARNESS_WEB_MODULE_HUBS: workspace id -> {url, token_file}.
+def _hub_token(raw: str, workspaces: Mapping[str, Workspace]) -> str:
+    p = Path(raw)
+    if not p.is_absolute() or p.is_symlink():
+        raise ValueError()
+    p = p.resolve(strict=True)
+    if any(p.is_relative_to(root) for ws in workspaces.values()
+           for root in (ws.path, *ws.evidence_roots)):
+        raise ValueError()
+    fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(f.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_size > 4097):
+            raise ValueError()
+        return f.read(4098).decode("ascii").strip()
 
-    Read only the explicitly mounted owner-private credential, never a secret
-    from the research workspace/evidence roots or the browser.
-    """
+
+def parse_module_hubs(raw: str, workspaces: Mapping[str, Workspace]) -> dict[str, HubEndpoint]:
+    """Read only operator-mounted private credential files outside research roots."""
     if not raw:
         return {}
     try:
@@ -325,25 +351,16 @@ def parse_module_hubs(raw: str, workspaces: Mapping[str, Workspace]) -> dict[str
         if not isinstance(data, dict) or set(data) - set(workspaces):
             raise ValueError()
         result = {}
+        base = {"url", "token_file"}
+        management = {"manager_workspace_id", "management_token_file"}
         for key, entry in data.items():
-            if (not isinstance(entry, dict) or set(entry) != {"url", "token_file"}
+            if (not isinstance(entry, dict) or set(entry) not in (base, base | management)
                     or not all(isinstance(v, str) for v in entry.values())):
                 raise ValueError()
-            p = Path(entry["token_file"])
-            if not p.is_absolute() or p.is_symlink():
-                raise ValueError()
-            p = p.resolve(strict=True)
-            if any(p.is_relative_to(root) for ws in workspaces.values()
-                   for root in (ws.path, *ws.evidence_roots)):
-                raise ValueError()
-            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, "rb") as f:
-                info = os.fstat(f.fileno())
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                        or info.st_mode & 0o077 or info.st_size > 4097):
-                    raise ValueError()
-                token = f.read(4098).decode("ascii").strip()
-            result[key] = HubEndpoint(entry["url"], token)
+            result[key] = HubEndpoint(entry["url"], _hub_token(entry["token_file"], workspaces),
+                manager_workspace_id=entry.get("manager_workspace_id"),
+                management_token=_hub_token(entry["management_token_file"], workspaces)
+                                 if "management_token_file" in entry else None)
         return result
     except (OSError, UnicodeError, ValueError, TypeError):
         raise ValueError("BIOHARNESS_WEB_MODULE_HUBS requires configured workspaces, "

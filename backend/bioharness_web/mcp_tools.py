@@ -65,6 +65,7 @@ class PinnedHub:
         self._stop = asyncio.Event()
         self._session: ClientSession | None = None
         self._owner: asyncio.Task | None = None
+        self.generation: int | None = None
 
     async def _own(self):
         try:
@@ -151,7 +152,29 @@ async def _with_client(route: Route, env_passthrough, cwd, operation):
         return await operation(client)
 
 
-async def _specs(client) -> list[ToolSpec]:
+def _endpoint(route: Route) -> HubEndpoint | None:
+    return route.endpoint if isinstance(route, PinnedHub) else route if isinstance(route, HubEndpoint) else None
+
+
+def _check_hub_identity(route: Route, meta) -> int | None:
+    endpoint = _endpoint(route)
+    if endpoint is None or endpoint.manager_workspace_id is None:
+        return None
+    identity = (meta or {}).get("bioharness/hub")
+    if (not isinstance(identity, dict)
+            or identity.get("workspace_id") != endpoint.manager_workspace_id
+            or type(identity.get("generation")) is not int
+            or identity["generation"] < 0):
+        raise ToolError("TOOL_CONTRACT_CHANGED", "Hub workspace identity or generation is unavailable")
+    generation = identity["generation"]
+    if isinstance(route, PinnedHub):
+        if route.generation is not None and route.generation != generation:
+            raise ToolError("TOOL_CONTRACT_CHANGED", "Hub generation changed; reconnect in a new run")
+        route.generation = generation
+    return generation
+
+
+async def _specs(client, route: Route) -> list[ToolSpec]:
     # Official MCP pagination. Bound the complete discovery in the caller,
     # rejecting a malformed/repeated cursor rather than hanging or guessing.
     cursor = None
@@ -162,6 +185,7 @@ async def _specs(client) -> list[ToolSpec]:
             result = await client.list_tools(params=types.PaginatedRequestParams(cursor=cursor) if cursor else None)
         else:
             result = await client.list_tools(cursor=cursor) if cursor else await client.list_tools()
+        _check_hub_identity(route, result.meta)
         specs.extend(_tool_spec(tool) for tool in result.tools)
         cursor = result.next_cursor
         if not cursor:
@@ -175,7 +199,9 @@ async def _specs(client) -> list[ToolSpec]:
 async def list_tools(argv: Route, *, timeout: float = 30.0,
                      env_passthrough: Sequence[str] = (), cwd: str | None = None) -> list[ToolSpec]:
     async def ask() -> list[ToolSpec]:
-        specs = await _with_client(argv, env_passthrough, cwd, _specs)
+        async def discover(client):
+            return await _specs(client, argv)
+        specs = await _with_client(argv, env_passthrough, cwd, discover)
         token = _token(argv)
         if token and any(token in json.dumps(vars(s), ensure_ascii=False, default=str) for s in specs):
             raise ToolError("TOOL_UNAVAILABLE", "Tool metadata contains a private credential")
@@ -203,9 +229,11 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
     """
     async def ask(client) -> dict[str, Any]:
         expected = reviewed_spec if reviewed_spec is not None else expected_spec
-        if expected is not None:
-            matches = [tool for tool in await _specs(client) if tool.name == name]
-            if (len(matches) != 1 or matches[0] != expected
+        endpoint = _endpoint(argv)
+        managed = endpoint is not None and endpoint.manager_workspace_id is not None
+        if expected is not None or managed:
+            matches = [tool for tool in await _specs(client, argv) if tool.name == name]
+            if (len(matches) != 1 or (expected is not None and matches[0] != expected)
                     or (reviewed_spec is not None
                         and (not matches[0].read_only_hint or matches[0].destructive_hint))):
                 raise ToolError("TOOL_CONTRACT_CHANGED",
@@ -222,6 +250,19 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
             answer["non_text_content_not_shown"] = other
         if result.structured_content is not None:
             answer["structured_content"] = bounded(_scrub(result.structured_content, _token(argv)))
+        if managed and not result.is_error:
+            # The successful result itself carries the Hub-owned exact
+            # route identity. Do not attribute old/unidentified tool calls.
+            identity = (result.meta or {}).get("bioharness/hub")
+            if isinstance(identity, dict):
+                from .module_bindings import InvocationBinding
+                try:
+                    binding = InvocationBinding.model_validate(identity)
+                    if (binding.workspace_id == endpoint.manager_workspace_id
+                            and (not isinstance(argv, PinnedHub) or binding.generation == argv.generation)):
+                        answer["hub_binding"] = binding.model_dump()
+                except ValueError:
+                    pass  # execution observed, exact installation attribution unavailable
         return answer
     try:
         return await asyncio.wait_for(_with_client(argv, env_passthrough, cwd, ask), timeout)

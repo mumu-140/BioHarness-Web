@@ -1,0 +1,113 @@
+import json
+
+import pytest
+
+from bioharness_web import module_bindings, mcp_tools
+from bioharness_web.cli import ToolError
+from bioharness_web.ledger import Ledger
+from bioharness_web.settings import Settings, HubEndpoint
+from support.hub_fixture import http_hub, TOKEN
+
+KEY = "ws-test"
+REV = "a" * 40
+MANAGEMENT = "fixture-private-management-token"
+
+
+def view_data():
+    return {
+        "schema_version": 1, "workspace_id": KEY, "hub_generation": 3, "hub_current": True,
+        "workspace": {"generation": 3, "rollback_available": True, "pending_recovery": False,
+                      "config_drift": False, "binding_drift": False, "user_changes_pending": False},
+        "observed_tools": ["memory_status"],
+        "installations": [
+            {"id": "mem", "module": "memory", "version": "0.0.4", "revision": REV,
+             "node": "fwq10", "declared": True, "installed": "unknown",
+             "installation_status": "remote-receipt", "retired": False},
+            {"id": "old", "module": "memory", "version": "0.0.3", "revision": "b" * 40,
+             "node": "fwq10", "declared": True, "installed": False,
+             "installation_status": "retired", "retired": True}],
+        "bindings": [{"installation_id": "mem", "module": "memory", "instance_id": "memory",
+                      "authority_node": "fwq10", "enabled": True, "transport": "streamable-http",
+                      "tools": ["memory_status", "memory_recall"], "contributions": ["mcp", "resources"]}]}
+
+
+def test_status_is_not_a_second_installation_registry(tmp_path):
+    view = module_bindings.ManagerView.model_validate(view_data())
+    ledger = Ledger(tmp_path / "ledger.sqlite3")
+    c = ledger.create_conversation("pilot")
+    rid = ledger.start_run(c["id"])
+    base = {"workspace_id": KEY, "generation": 3, "installation_id": "mem", "module": "memory",
+            "instance_id": "memory", "revision": REV, "authority_node": "fwq10"}
+    # Same tool from a different version/instance/old generation, and
+    # failed or anonymous calls, must not be attributed to this binding.
+    for identity, state in [
+        ({**base, "generation": 2}, "SUCCEEDED"),
+        ({**base, "revision": "b"*40}, "SUCCEEDED"),
+        ({**base, "instance_id": "other"}, "SUCCEEDED"),
+        (base, "FAILED"), ({}, "SUCCEEDED"), (base, "SUCCEEDED")]:
+        ledger.append(c["id"], rid, "operation.finished", {
+            "kind": "tool", "name": "memory_status", "server": "bioharness-modules",
+            "state": state, "hub_binding": identity})
+    other = ledger.create_conversation("other")
+    ledger.append(other["id"], None, "operation.finished", {
+        "kind": "tool", "state": "SUCCEEDED", "hub_binding": base})
+    result = module_bindings.project(view, ledger, "pilot")
+    row, old = result["rows"]
+    assert row["installed"] is None and row["enabled"] and row["callable"] is False
+    assert row["available_tools"] == ["memory_status"]
+    assert row["use_count"] == 1 and row["actually_used"]
+    assert old["enabled"] is False and old["use_count"] is None
+    stale = view_data()
+    stale["workspace"]["generation"] = 4
+    stale["hub_current"] = False
+    stale["observed_tools"] = None
+    now = module_bindings.project(module_bindings.ManagerView.model_validate(stale), ledger, "pilot")
+    assert now["rows"][0]["use_count"] == 0 and now["rows"][0]["callable"] is None
+    drift = view_data()
+    drift["hub_current"] = False
+    drift["workspace"]["binding_drift"] = True
+    drift["bindings"] = None
+    drift["observed_tools"] = None
+    unknown = module_bindings.project(module_bindings.ManagerView.model_validate(drift), ledger, "pilot")
+    assert not unknown["bindings_known"]
+    assert all(r["enabled"] is None for r in unknown["rows"])
+    bad = view_data()
+    bad["observed_tools"] = ["science_begin"]
+    with pytest.raises(ValueError):
+        module_bindings.ManagerView.model_validate(bad)
+
+
+def test_manager_identity_and_distinct_private_token_files(tmp_path):
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    mcp = tmp_path / "mcp"
+    mgmt = tmp_path / "management"
+    for p, token in ((mcp, TOKEN), (mgmt, MANAGEMENT)):
+        p.write_text(token)
+        p.chmod(0o600)
+    raw = {"BIOHARNESS_WEB_WORKSPACES": json.dumps({"pilot": str(ws)}),
+           "BIOHARNESS_WEB_ACCESS_TOKEN": "0123456789abcdef"}
+    entry = {"url": "http://127.0.0.1:18781/mcp", "token_file": str(mcp),
+             "manager_workspace_id": KEY, "management_token_file": str(mgmt)}
+    s = Settings.from_env({**raw, "BIOHARNESS_WEB_MODULE_HUBS": json.dumps({"pilot": entry})})
+    assert s.module_hubs["pilot"].manager_workspace_id == KEY
+    assert TOKEN not in repr(s) and MANAGEMENT not in repr(s)
+    for invalid in ({**entry, "management_token_file": str(mcp)}, {**entry, "manager_workspace_id": "../bad"}):
+        with pytest.raises(ValueError):
+            Settings.from_env({**raw, "BIOHARNESS_WEB_MODULE_HUBS": json.dumps({"pilot": invalid})})
+    mgmt.chmod(0o644)
+    with pytest.raises(ValueError):
+        Settings.from_env({**raw, "BIOHARNESS_WEB_MODULE_HUBS": json.dumps({"pilot": entry})})
+
+
+async def test_managed_client_refuses_unidentified_mcp_without_dispatch(tmp_path):
+    trace = tmp_path / "trace.jsonl"
+    with http_hub(trace) as endpoint:
+        configured = HubEndpoint(endpoint.url, endpoint.token, KEY, MANAGEMENT)
+        with pytest.raises(ToolError):
+            await mcp_tools.list_tools(configured, timeout=5)
+        with pytest.raises(ToolError):
+            await mcp_tools.call_tool(configured, "structured", {}, timeout=5)
+        assert not any("tool" in json.loads(x) for x in trace.read_text().splitlines())
+        with pytest.raises(ToolError):
+            await module_bindings.read_view(configured, probe=True, timeout=5)

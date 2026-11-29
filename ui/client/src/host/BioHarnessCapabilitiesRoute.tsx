@@ -61,6 +61,7 @@ type DocRole = 'contract' | 'guide' | 'status' | 'findings_index';
 function FourStateBadges({
   declared,
   installed,
+  enabled,
   callable,
   callableNullLabel,
   actuallyUsed,
@@ -69,10 +70,11 @@ function FourStateBadges({
 }: {
   declared: boolean;
   installed: boolean | null;
+  enabled?: boolean | null;
   callable: boolean | null;
   callableNullLabel?: string;
-  actuallyUsed: boolean;
-  useCount?: number;
+  actuallyUsed: boolean | null;
+  useCount?: number | null;
   zh: boolean;
 }) {
   const pill = (active: boolean | null, yesLabel: string, noLabel: string, unknownLabel = '—') => {
@@ -100,11 +102,13 @@ function FourStateBadges({
     <div className="flex flex-wrap items-center gap-1">
       {pill(declared, zh ? '已声明' : 'Declared', zh ? '未声明' : 'Not declared')}
       {pill(installed, zh ? '已安装' : 'Installed', zh ? '未安装' : 'Not installed', zh ? '安装未核实' : 'Installation unverified')}
+      {enabled !== undefined && pill(enabled, zh ? '已启用' : 'Enabled', zh ? '未启用' : 'Disabled', zh ? '绑定未核实' : 'Binding unverified')}
       {pill(callable, zh ? '可调用' : 'Callable', zh ? '不可调用' : 'Uncallable', callableNullLabel ?? (zh ? '未探测' : 'Unprobed'))}
       {pill(
         actuallyUsed,
         zh ? `已实际调用${useCount ? ` (${useCount})` : ''}` : `Used${useCount ? ` (${useCount})` : ''}`,
         zh ? '尚未使用' : 'Unused',
+        zh ? '使用未观测' : 'Usage unobserved',
       )}
     </div>
   );
@@ -1458,6 +1462,53 @@ const BioHarnessCapabilitiesRoute = memo(function BioHarnessCapabilitiesRoute() 
                     )}
                   </section>
 
+                  {capsData.module_bindings && (
+                    <section className="border-border-light bg-surface-primary space-y-2 rounded-xl border p-4">
+                      <h2 className="text-text-primary text-sm font-semibold">
+                        {tr('宿主管理的模块与绑定', 'Host-managed modules and bindings')}
+                      </h2>
+                      {capsData.module_bindings.status === 'unavailable' ? (
+                        <p className="text-text-destructive text-xs">
+                          {tr('Manager 状态未核实；不会以旧安装目录代替。', 'Manager status is unverified; legacy directories are not a substitute.')}
+                        </p>
+                      ) : (
+                        <>
+                          <p className="text-text-secondary text-xs">
+                            {tr('绑定世代', 'Binding generation')} {capsData.module_bindings.workspace.generation}
+                            {' · '}{tr('运行 Hub 世代', 'Serving Hub generation')} {capsData.module_bindings.hub_generation}
+                            {' · '}{capsData.module_bindings.hub_current
+                              ? tr('已同步', 'Synchronized') : tr('需要重新接线', 'Reconnect required')}
+                          </p>
+                          {(!capsData.module_bindings.bindings_known ||
+                            capsData.module_bindings.workspace.user_changes_pending) && (
+                            <p className="text-text-destructive text-xs">
+                              {tr('配置漂移、待处理修改或恢复状态需要宿主核对。', 'The operator must reconcile drift, pending edits or recovery.')}
+                            </p>
+                          )}
+                          <p className="text-text-tertiary text-xs">
+                            {tr('仅显示 Manager 权威记录；使用次数限本 Web、精确发行和当前绑定世代。启停由宿主确认所有消费者结束后执行。', 'Manager-authoritative view. Usage is scoped to this Web, exact release and binding generation. The host operator changes bindings after all consumers drain.')}
+                          </p>
+                          {capsData.module_bindings.rows.map((row) => (
+                            <div key={row.installation_id + ':' + (row.instance_id ?? '')}
+                                 className="border-border-light bg-surface-secondary/20 space-y-1.5 rounded-lg border p-2.5 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <span className="font-semibold">{row.module} · {row.version}</span>
+                                <FourStateBadges declared={row.declared} installed={row.installed}
+                                  enabled={row.enabled} callable={row.callable} actuallyUsed={row.actually_used}
+                                  useCount={row.use_count} zh={zh} />
+                              </div>
+                              <div className="text-text-tertiary break-all text-[11px]">
+                                {row.installation_id} / {row.instance_id ?? tr('未绑定', 'Unbound')}
+                                {' · '}{row.authority_node} · {row.revision.slice(0, 12)}
+                                {' · '}{row.available_tools.length}/{row.tools.length} {tr('已发现工具', 'discovered tools')}
+                              </div>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </section>
+                  )}
+
                   {/* MCP Servers + CLI Modules + R4 Compute Disclosure */}
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                     <section className="border-border-light bg-surface-primary space-y-2 rounded-xl border p-4">
@@ -1507,7 +1558,7 @@ const BioHarnessCapabilitiesRoute = memo(function BioHarnessCapabilitiesRoute() 
 
                     <section className="border-border-light bg-surface-primary space-y-2 rounded-xl border p-4">
                       <h2 className="text-text-primary text-sm font-semibold">
-                        {tr('本地 BioHarness CLI 模块', 'Local CLI Modules')}
+                        {tr('独立配置的 CLI 入口', 'Separately configured CLI entrypoints')}
                       </h2>
                       <div className="space-y-2">
                         {capsData.cli_modules.map((mod) => (

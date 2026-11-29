@@ -563,6 +563,22 @@ class Ledger:
             })
         return out
 
+    def binding_use_count(self, workspace: str, identity: dict[str, Any]) -> int:
+        """Count successful, exact-generation Hub observations in this Web only."""
+        fields = ("workspace_id", "generation", "installation_id", "module",
+                  "instance_id", "revision", "authority_node")
+        if set(identity) != set(fields):
+            raise ValueError("incomplete Hub binding identity")
+        # JSON paths are fixed host constants; all values are bound parameters.
+        where = " AND ".join(f"json_extract(e.data, '$.hub_binding.{key}') = ?" for key in fields)
+        row = self._one(
+            "SELECT COUNT(*) AS cnt FROM events e JOIN conversations c ON c.id = e.conversation_id "
+            "WHERE c.workspace = ? AND e.type = 'operation.finished' "
+            "AND json_extract(e.data, '$.kind') = 'tool' "
+            "AND json_extract(e.data, '$.state') = 'SUCCEEDED' AND " + where,
+            workspace, *(identity[key] for key in fields))
+        return int(row["cnt"]) if row else 0
+
     def observed_module_usage(self, workspace: str) -> dict[str, Any]:
         """Count observed tool/module invocations in this workspace from the Web ledger."""
         tool_rows = self._all(
