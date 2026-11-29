@@ -16,6 +16,10 @@ Mode = Literal["off", "on", "auto"]
 Effort = Literal["inherit", "default", "low", "high"]
 
 NAME = "delegate_subagents"
+LIST_RECORDS = "list_delegate_records"
+READ_RECORD = "read_delegate_record"
+READ_TOOLS = frozenset((LIST_RECORDS, READ_RECORD))
+HOST_TOOLS = READ_TOOLS | {NAME}
 MAX_CHILD_RESULT_CHARS = 6000
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
@@ -142,6 +146,52 @@ def spec_for_batch(capacity: int) -> ToolSpec:
         schema)
 
 
+class ListRecords(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    parent_operation_id: str = Field(min_length=1, max_length=128)
+    before: int | None = Field(default=None, ge=1, le=2**63 - 1)
+
+
+class ReadRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation_id: str = Field(min_length=1, max_length=128)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    offset: int = Field(default=0, ge=0, le=2**63 - 1)
+
+
+REPORT_READ_SPECS = (
+    ToolSpec(LIST_RECORDS, "List a bounded page of child outcomes under a delegation batch, or "
+             "observed tool returns under a child operation, in this run. Use next_before for "
+             "earlier items and the reported operation_id and sha256 to read a record. "
+             "This is not a new investigation or scientific validation.",
+             ListRecords.model_json_schema(), read_only_hint=True),
+    ToolSpec(READ_RECORD, "Read one recorded child report or tool return in this run by its exact "
+             "operation_id and sha256 from the list. Tool returns may be paged using next_offset; "
+             "a candidate report is returned whole. No record is independently verified evidence.",
+             ReadRecord.model_json_schema(), read_only_hint=True),
+)
+
+
+def observed_step_link(answer: dict, request_id: str) -> dict | None:
+    """Only an explicit version from the observed public Core response is a link."""
+    step, version = answer.get("step"), answer.get("plan_version")
+    if (answer.get("ok") is not True or answer.get("request_id") != request_id
+            or answer.get("phase") != "WORK" or answer.get("action") != "DO_STEP"
+            or answer.get("waiting_for_user") or not isinstance(step, dict)
+            or not isinstance(step.get("id"), str) or not step["id"]
+            or type(version) is not int or version <= 0):
+        return None
+    return {"request_id": request_id, "step_id": step["id"],
+            "plan_version": version, "source": "science_now"}
+
+
+def version_relation(first: dict, second: dict) -> str:
+    left, right = first.get("plan_version"), second.get("plan_version")
+    if any(type(v) is not int or v <= 0 for v in (left, right)):
+        return "unknown"
+    return "matched" if left == right else "changed"
+
+
 def fingerprint(spec: ToolSpec) -> str:
     """Configured tools are reviewed by server, name and exact public contract."""
     return digest({"name": spec.name, "description": spec.description, "schema": spec.schema,
@@ -149,9 +199,30 @@ def fingerprint(spec: ToolSpec) -> str:
                    "destructive_hint": spec.destructive_hint})
 
 
+def canonical_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
 def digest(value: Any) -> str:
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                                    separators=(",", ":")).encode("utf-8")).hexdigest()
+    return hashlib.sha256(canonical_bytes(value)).hexdigest()
+
+
+def report_manifest(report: dict, *, service: str, workspace: str, request_id: str,
+                    conversation_id: str, run_id: str, operation_id: str,
+                    parent_operation_id: str, context_sha256: str, task_sha256: str,
+                    model: str, provider_id: str | None) -> dict:
+    """Identity of a bounded, redacted candidate in its existing operation event."""
+    return {
+        "kind": "delegate_candidate_report", "media_type": "application/json",
+        "service": service, "workspace": workspace, "request_id": request_id,
+        "conversation_id": conversation_id, "run_id": run_id, "operation_id": operation_id,
+        "parent_operation_id": parent_operation_id,
+        "context_sha256": context_sha256, "task_sha256": task_sha256,
+        "model": model, "provider_id": provider_id,
+        "sha256": digest(report), "bytes": len(canonical_bytes(report)),
+        "validation": "schema_validated", "scientific_verification": "unverified",
+        "evidence_refs_verification": "unverified_model_claims",
+    }
 
 
 @dataclass(frozen=True)

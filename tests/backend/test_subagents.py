@@ -8,8 +8,24 @@ from bioharness_web.ledger import Ledger
 from bioharness_web.subagents import (
     BudgetPool, CHILD_INSTRUCTIONS, ChildReport, Delegation, MAX_CHILD_RESULT_CHARS,
     ReportFormatError, parse_child_report, report_retry_notice, spec_for_batch,
+    observed_step_link, version_relation,
 )
 from bioharness_web.settings import Settings, SubagentLimits
+
+
+def test_step_link_requires_explicit_public_core_version_and_matching_request():
+    now = {"ok": True, "request_id": "sci-a", "phase": "WORK", "action": "DO_STEP",
+           "step": {"id": "survey"}, "plan_version": 3}
+    assert observed_step_link(now, "sci-a") == {
+        "request_id": "sci-a", "step_id": "survey", "plan_version": 3, "source": "science_now"}
+    assert observed_step_link(now, "sci-other") is None
+    for version in (None, True, "3", 0, -1, 3.0):
+        assert observed_step_link({**now, "plan_version": version}, "sci-a") is None
+        assert version_relation(now, {**now, "plan_version": version}) == "unknown"
+    assert observed_step_link({**now, "waiting_for_user": {"question": "fixture"}}, "sci-a") is None
+    assert observed_step_link({**now, "phase": "DELIVERED"}, "sci-a") is None
+    assert version_relation(now, dict(now)) == "matched"
+    assert version_relation(now, {**now, "plan_version": 4}) == "changed"
 
 
 def test_shared_reservations_and_unknown_usage():

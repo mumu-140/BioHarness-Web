@@ -1,12 +1,15 @@
 """Read-only operational projections; no Core state is reconstructed here."""
 from dataclasses import replace
+import json
 
 import pytest
 from fastapi.testclient import TestClient
 
 from bioharness_web.app import create_app
+from bioharness_web import subagents
 from bioharness_web.cli import ToolError
 from bioharness_web.provider import ToolSpec
+from bioharness_web.runtime import RuntimeRefusal
 from bioharness_web.settings import ModelSettings
 from conftest import TOKEN
 
@@ -65,6 +68,141 @@ def test_timeline_has_real_identity_bounded_payload_and_no_scientific_inference(
         "candidate": "m1", "use": "not recorded", "execution_verified": False}
     assert "native_session" not in result.text and "scientific_verdict" not in result.text
     assert page["next_before"] is None
+
+
+def test_delegate_report_read_is_exact_even_if_the_aggregate_is_omitted(host):
+    client, runtime, conversation = host
+    ledger = runtime.ledger
+    cid, req = conversation["id"], conversation["request_id"]
+    rid = ledger.start_run(cid)
+    batch = ledger.start_operation(rid, "delegation", subagents.NAME)
+    outputs = []
+    for i in range(13):
+        child = ledger.start_operation(rid, "subagent", "research_delegate", batch)
+        report = subagents.ChildReport.model_validate({
+            "summary": "Candidate " + str(i), "findings": ["x" * 1000] * 5,
+            "evidence_refs": [], "counterevidence": [], "limitations": ["Fixture only."],
+            "unresolved_questions": [],
+        }).model_dump()
+        manifest = subagents.report_manifest(
+            report, service=runtime.settings.service_id, workspace="pilot", request_id=req,
+            conversation_id=cid, run_id=rid, operation_id=child, parent_operation_id=batch,
+            context_sha256=subagents.digest({"fixture": True}), task_sha256=subagents.digest(i),
+            model="fixture", provider_id=None)
+        output = {"report": report, "report_artifact": manifest}
+        runtime._finish_operation(child, "SUCCEEDED", {"output": output})
+        outputs.append(output)
+    runtime._finish_operation(batch, "SUCCEEDED", {"output": outputs})
+    ledger.finish_run_event(rid, "FINISHED", "fixture")
+    page = client.get(url(conversation) + "/invocations", headers=AUTH).json()
+    aggregate = next(x for x in page["items"] if x["id"] == batch)
+    assert aggregate["output"]["omitted"] is True
+    for output in outputs:
+        manifest = output["report_artifact"]
+        endpoint = url(conversation) + f"/runs/{rid}/subagents/{manifest['operation_id']}/report"
+        args = {"request_id": req, "sha256": manifest["sha256"]}
+        response = client.get(endpoint, params=args, headers=AUTH)
+        assert response.status_code == 200
+        assert response.json() == {"manifest": manifest, "report": output["report"]}
+        assert response.headers["cache-control"] == "no-store"
+    assert client.get(endpoint, params=args).status_code == 401
+    assert client.get(endpoint, params={**args, "request_id": "sci-other"}, headers=AUTH).status_code == 404
+    assert client.get(endpoint.replace(rid, "run-other"), params=args, headers=AUTH).status_code == 404
+    assert client.get(endpoint, params={**args, "sha256": "0" * 64}, headers=AUTH).status_code == 409
+    assert client.get(endpoint, params={**args, "sha256": "invalid"}, headers=AUTH).status_code == 422
+    other = ledger.create_conversation("pilot", "sci-other")
+    assert client.get(endpoint.replace(cid, other["id"]), params={**args, "request_id": "sci-other"},
+                      headers=AUTH).status_code == 404
+    # Simulate storage corruption in the fixture only; never return changed bytes under an old hash.
+    target = manifest["operation_id"]
+    ledger._db.execute("UPDATE events SET data=json_set(data, '$.output.report.summary', 'changed') "
+                       "WHERE type='operation.finished' AND json_extract(data, '$.operation_id')=?", (target,))
+    changed = client.get(endpoint, params=args, headers=AUTH)
+    assert changed.status_code == 409 and "DELEGATE_REPORT_CHANGED" in changed.text
+
+
+def test_delegate_report_never_invents_a_manifest_for_failed_or_legacy_records(host):
+    client, runtime, conversation = host
+    cid, req = conversation["id"], conversation["request_id"]
+    rid = runtime.ledger.start_run(cid)
+    batch = runtime.ledger.start_operation(rid, "delegation", subagents.NAME)
+    child = runtime.ledger.start_operation(rid, "subagent", "research_delegate", batch)
+    runtime._finish_operation(child, "SUCCEEDED", {"output": {"report": {"summary": "Legacy candidate."}}})
+    endpoint = url(conversation) + f"/runs/{rid}/subagents/{child}/report"
+    response = client.get(endpoint, params={"request_id": req, "sha256": "0" * 64}, headers=AUTH)
+    assert response.status_code == 409 and "DELEGATE_REPORT_UNAVAILABLE" in response.text
+    failed = runtime.ledger.start_operation(rid, "subagent", "research_delegate", batch)
+    runtime._finish_operation(failed, "FAILED", {"output": {"report": None}})
+    response = client.get(endpoint.replace(child, failed),
+                          params={"request_id": req, "sha256": "0" * 64}, headers=AUTH)
+    assert response.status_code == 409 and "DELEGATE_REPORT_UNAVAILABLE" in response.text
+    runtime._finish_operation(batch, "SUCCEEDED", {})
+    runtime.ledger.finish_run_event(rid, "FINISHED", "fixture")
+
+
+def test_parent_record_reads_preserve_tool_identity_and_page_exact_return(host):
+    _, runtime, conversation = host
+    ledger = runtime.ledger
+    cid = conversation["id"]
+    workspace = runtime.settings.workspaces["pilot"]
+    rid = ledger.start_run(cid)
+    batch = ledger.start_operation(rid, "delegation", subagents.NAME)
+    child = ledger.start_operation(rid, "subagent", "research_delegate", batch)
+    tool_id = ledger.start_operation(rid, "tool", "recall", child)
+    output = {"content": "x" * 9000, "structured_content": {"source": "synthetic fixture"}}
+    sha = subagents.digest(output)
+    runtime._emit(cid, rid, "operation.started", {
+        "operation_id": tool_id, "kind": "tool", "name": "recall", "server": "memory",
+        "reviewed_contract_sha256": "a" * 64})
+    binding = {"workspace_id": "fixture-ws", "generation": 3, "installation_id": "fixture-install",
+               "module": "memory", "instance_id": "fixture-instance", "revision": "fixture-rev",
+               "authority_node": "fixture-node"}
+    runtime._finish_operation(tool_id, "SUCCEEDED", {"output": output, "server": "memory",
+        "recorded_output_status": "complete", "recorded_output_sha256": sha, "hub_binding": binding})
+    omitted = ledger.start_operation(rid, "tool", "recall", child)
+    runtime._finish_operation(omitted, "SUCCEEDED", {"output": {"omitted": True},
+                                                  "recorded_output_status": "omitted"})
+    ordinary = ledger.start_operation(rid, "tool", "recall")
+    runtime._finish_operation(ordinary, "SUCCEEDED", {"output": output,
+        "recorded_output_status": "complete", "recorded_output_sha256": sha})
+    def read(oid, digest=sha, offset=0, run=rid):
+        return runtime._read_delegate_record(conversation, workspace, run,
+            subagents.ReadRecord(operation_id=oid, sha256=digest, offset=offset))
+    index = runtime._list_delegate_records(conversation, rid, subagents.ListRecords(parent_operation_id=child))
+    assert {i["operation_id"] for i in index["items"]} == {tool_id, omitted}
+    assert next(i for i in index["items"] if i["operation_id"] == tool_id)["hub_binding"] == binding
+    assert ledger.binding_use_count("pilot", binding) == 1
+    assert next(i for i in index["items"] if i["operation_id"] == omitted)["sha256"] is None
+    offset, chunks = 0, []
+    while offset is not None:
+        page = read(tool_id, offset=offset)
+        assert page["offset"] == offset and page["sha256"] == sha
+        assert page["reviewed_contract_sha256"] == "a" * 64
+        assert page["hub_binding"] == binding
+        assert page["scientific_verification"] == "unverified"
+        assert len(page["json_excerpt"]) <= 4000
+        chunks.append(page["json_excerpt"])
+        offset = page["next_offset"]
+    assert len(chunks) == 3 and json.loads("".join(chunks)) == output
+    assert ledger.binding_use_count("pilot", binding) == 1
+    for oid, digest, offset, run, code in (
+        (ordinary, sha, 0, rid, "DELEGATE_RECORD_NOT_FOUND"),
+        (tool_id, sha, 0, "different-run", "DELEGATE_RECORD_NOT_FOUND"),
+        (tool_id, "0" * 64, 0, rid, "DELEGATE_RECORD_CHANGED"),
+        (tool_id, sha, 100000, rid, "DELEGATE_READ_ARGUMENTS_INVALID"),
+        (omitted, sha, 0, rid, "DELEGATE_RECORD_UNAVAILABLE"),
+    ):
+        with pytest.raises(RuntimeRefusal) as exc:
+            read(oid, digest, offset, run)
+        assert exc.value.code == code
+    ledger._db.execute("UPDATE events SET data=json_set(data, '$.output.content', 'changed') "
+                       "WHERE type='operation.finished' AND json_extract(data, '$.operation_id')=?", (tool_id,))
+    with pytest.raises(RuntimeRefusal) as exc:
+        read(tool_id)
+    assert exc.value.code == "DELEGATE_RECORD_CHANGED"
+    runtime._finish_operation(child, "FAILED", {})
+    runtime._finish_operation(batch, "SUCCEEDED", {})
+    ledger.finish_run_event(rid, "FINISHED", "fixture")
 
 
 def test_pagination_does_not_join_other_operations_or_conversations(host):
