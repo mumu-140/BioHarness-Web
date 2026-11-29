@@ -654,7 +654,8 @@ class Ledger:
 
     # ---- events ----------------------------------------------------------
     def invocation_page(self, conversation_id: str, before: int | None, limit: int, *,
-                        run_id: str | None = None, operation_id: str | None = None) -> dict:
+                        run_id: str | None = None, operation_id: str | None = None,
+                        parent_operation_id: str | None = None, kind: str | None = None) -> dict:
         """Newest operations first, with only their own observed start/end payloads.
 
         Read rows and events in one SQLite snapshot. Rowid is a stable pagination
@@ -671,8 +672,11 @@ class Ledger:
             "FROM operations o JOIN runs r ON r.id = o.run_id "
             "WHERE r.conversation_id = ? AND (? IS NULL OR o.rowid < ?) "
             "AND (? IS NULL OR o.run_id = ?) AND (? IS NULL OR o.id = ?) "
+            "AND (? IS NULL OR o.parent_operation_id = ?) "
+            "AND (? IS NULL OR o.kind = ?) "
             "ORDER BY o.rowid DESC LIMIT ?",
-            conversation_id, before, before, run_id, run_id, operation_id, operation_id, limit + 1)
+            conversation_id, before, before, run_id, run_id, operation_id, operation_id,
+            parent_operation_id, parent_operation_id, kind, kind, limit + 1)
         more = len(rows) > limit
         items = []
         for row in rows[:limit]:

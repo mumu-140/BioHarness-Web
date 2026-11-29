@@ -9,6 +9,7 @@ from bioharness_web.app import create_app
 from bioharness_web import subagents
 from bioharness_web.cli import ToolError
 from bioharness_web.provider import ToolSpec
+from bioharness_web.runtime import RuntimeRefusal
 from bioharness_web.settings import ModelSettings
 from conftest import TOKEN
 
@@ -137,6 +138,64 @@ def test_delegate_report_never_invents_a_manifest_for_failed_or_legacy_records(h
     assert response.status_code == 409 and "DELEGATE_REPORT_UNAVAILABLE" in response.text
     runtime._finish_operation(batch, "SUCCEEDED", {})
     runtime.ledger.finish_run_event(rid, "FINISHED", "fixture")
+
+
+def test_parent_record_reads_preserve_tool_identity_and_page_exact_return(host):
+    _, runtime, conversation = host
+    ledger = runtime.ledger
+    cid = conversation["id"]
+    workspace = runtime.settings.workspaces["pilot"]
+    rid = ledger.start_run(cid)
+    batch = ledger.start_operation(rid, "delegation", subagents.NAME)
+    child = ledger.start_operation(rid, "subagent", "research_delegate", batch)
+    tool_id = ledger.start_operation(rid, "tool", "recall", child)
+    output = {"content": "x" * 9000, "structured_content": {"source": "synthetic fixture"}}
+    sha = subagents.digest(output)
+    runtime._emit(cid, rid, "operation.started", {
+        "operation_id": tool_id, "kind": "tool", "name": "recall", "server": "memory",
+        "reviewed_contract_sha256": "a" * 64})
+    runtime._finish_operation(tool_id, "SUCCEEDED", {"output": output, "server": "memory",
+        "recorded_output_status": "complete", "recorded_output_sha256": sha})
+    omitted = ledger.start_operation(rid, "tool", "recall", child)
+    runtime._finish_operation(omitted, "SUCCEEDED", {"output": {"omitted": True},
+                                                  "recorded_output_status": "omitted"})
+    ordinary = ledger.start_operation(rid, "tool", "recall")
+    runtime._finish_operation(ordinary, "SUCCEEDED", {"output": output,
+        "recorded_output_status": "complete", "recorded_output_sha256": sha})
+    def read(oid, digest=sha, offset=0, run=rid):
+        return runtime._read_delegate_record(conversation, workspace, run,
+            subagents.ReadRecord(operation_id=oid, sha256=digest, offset=offset))
+    index = runtime._list_delegate_records(conversation, rid, subagents.ListRecords(parent_operation_id=child))
+    assert {i["operation_id"] for i in index["items"]} == {tool_id, omitted}
+    assert next(i for i in index["items"] if i["operation_id"] == omitted)["sha256"] is None
+    offset, chunks = 0, []
+    while offset is not None:
+        page = read(tool_id, offset=offset)
+        assert page["offset"] == offset and page["sha256"] == sha
+        assert page["reviewed_contract_sha256"] == "a" * 64
+        assert page["scientific_verification"] == "unverified"
+        assert len(page["json_excerpt"]) <= 4000
+        chunks.append(page["json_excerpt"])
+        offset = page["next_offset"]
+    assert len(chunks) == 3 and json.loads("".join(chunks)) == output
+    for oid, digest, offset, run, code in (
+        (ordinary, sha, 0, rid, "DELEGATE_RECORD_NOT_FOUND"),
+        (tool_id, sha, 0, "different-run", "DELEGATE_RECORD_NOT_FOUND"),
+        (tool_id, "0" * 64, 0, rid, "DELEGATE_RECORD_CHANGED"),
+        (tool_id, sha, 100000, rid, "DELEGATE_READ_ARGUMENTS_INVALID"),
+        (omitted, sha, 0, rid, "DELEGATE_RECORD_UNAVAILABLE"),
+    ):
+        with pytest.raises(RuntimeRefusal) as exc:
+            read(oid, digest, offset, run)
+        assert exc.value.code == code
+    ledger._db.execute("UPDATE events SET data=json_set(data, '$.output.content', 'changed') "
+                       "WHERE type='operation.finished' AND json_extract(data, '$.operation_id')=?", (tool_id,))
+    with pytest.raises(RuntimeRefusal) as exc:
+        read(tool_id)
+    assert exc.value.code == "DELEGATE_RECORD_CHANGED"
+    runtime._finish_operation(child, "FAILED", {})
+    runtime._finish_operation(batch, "SUCCEEDED", {})
+    ledger.finish_run_event(rid, "FINISHED", "fixture")
 
 
 def test_pagination_does_not_join_other_operations_or_conversations(host):

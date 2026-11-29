@@ -268,6 +268,129 @@ class Runtime:
             raise RuntimeRefusal("DELEGATE_REPORT_REDACTED", "Current redaction prevents returning this exact report.")
         return payload
 
+    def _delegate_row(self, cid: str, run_id: str, operation_id: str) -> dict:
+        """Only actual delegated operations in the same conversation and run."""
+        def lookup(oid):
+            rows = self.ledger.invocation_page(cid, None, 1, run_id=run_id,
+                                               operation_id=oid)["items"]
+            return rows[0] if rows else {}
+
+        row = lookup(operation_id)
+        missing = RuntimeRefusal("DELEGATE_RECORD_NOT_FOUND", "No delegated record at this identity.", 404)
+        kind = row.get("kind")
+        if kind == "delegation" and row.get("parent_operation_id") is None:
+            return row
+        if kind == "tool" and row.get("parent_operation_id"):
+            child = lookup(row["parent_operation_id"])
+            if child.get("kind") != "subagent":
+                raise missing
+        elif kind == "subagent":
+            child = row
+        else:
+            raise missing
+        if not child.get("parent_operation_id"):
+            raise missing
+        batch = lookup(child["parent_operation_id"])
+        if batch.get("kind") != "delegation" or batch.get("parent_operation_id") is not None:
+            raise missing
+        return row
+
+    def _list_delegate_records(self, conversation: dict, run_id: str,
+                               arguments: subagents.ListRecords) -> dict:
+        cid = conversation["id"]
+        parent = self._delegate_row(cid, run_id, arguments.parent_operation_id)
+        kinds = {"delegation": "subagent", "subagent": "tool"}
+        if parent["kind"] not in kinds:
+            raise RuntimeRefusal("DELEGATE_RECORD_NOT_FOUND", "Expected a batch or child operation.", 404)
+        page = self.ledger.invocation_page(cid, arguments.before, 8, run_id=run_id,
+                                          parent_operation_id=parent["id"], kind=kinds[parent["kind"]])
+        items = []
+        for row in page["items"]:
+            task, output = row.get("input"), row.get("output")
+            task = task if isinstance(task, dict) else {}
+            output = output if isinstance(output, dict) else {}
+            item = {"operation_id": row["id"], "kind": row["kind"], "state": row["state"]}
+            if row["kind"] == "subagent":
+                manifest = output.get("report_artifact")
+                item.update(task_excerpt=str(task.get("task", ""))[:160],
+                            reason=str(output.get("reason", ""))[:240],
+                            sha256=manifest.get("sha256") if isinstance(manifest, dict) else None)
+            else:
+                detail = row["details"]
+                item.update(server=row.get("server"), tool=row["name"],
+                            reviewed_contract_sha256=detail.get("reviewed_contract_sha256"),
+                            output_status=detail.get("recorded_output_status", "unavailable"),
+                            sha256=detail.get("recorded_output_sha256"))
+            items.append(item)
+        return {"parent_operation_id": parent["id"], "items": items, "next_before": page["next_before"],
+                "note": "Technical observations, not scientific evidence validation. Missing or failed "
+                        "results are not negative evidence. A candidate's claimed references are unverified. "
+                        "List a child to inspect its observed tools; read by exact operation_id and sha256."}
+
+    def _read_delegate_record(self, conversation: dict, workspace: Workspace, run_id: str,
+                              arguments: subagents.ReadRecord) -> dict:
+        row = self._delegate_row(conversation["id"], run_id, arguments.operation_id)
+        if row["kind"] == "subagent":
+            if arguments.offset:
+                raise RuntimeRefusal("DELEGATE_READ_ARGUMENTS_INVALID", "A candidate report is not paged.")
+            return self.delegate_report(workspace.id, conversation["id"], conversation["request_id"],
+                                        run_id, row["id"], arguments.sha256)
+        detail = row["details"]
+        if row["kind"] != "tool" or detail.get("recorded_output_status") != "complete":
+            raise RuntimeRefusal("DELEGATE_RECORD_UNAVAILABLE", "No complete recorded tool return.")
+        output = row.get("output")
+        if (output is None or detail.get("recorded_output_sha256") != arguments.sha256
+                or subagents.digest(output) != arguments.sha256):
+            raise RuntimeRefusal("DELEGATE_RECORD_CHANGED", "Recorded tool return does not match the requested hash.")
+        if self._cleaner(workspace)(output) != output:
+            raise RuntimeRefusal("DELEGATE_RECORD_REDACTED", "Current redaction prevents returning this exact record.")
+        serialized = subagents.canonical_bytes(output).decode("utf-8")
+        if arguments.offset >= len(serialized):
+            raise RuntimeRefusal("DELEGATE_READ_ARGUMENTS_INVALID", "Offset is outside the recorded tool return.")
+        end = min(len(serialized), arguments.offset + 4000)
+        return {"kind": "observed_tool_return", "operation_id": row["id"],
+                "parent_operation_id": row["parent_operation_id"], "state": row["state"],
+                "server": row.get("server"), "tool": row["name"],
+                "reviewed_contract_sha256": detail.get("reviewed_contract_sha256"),
+                "sha256": arguments.sha256, "characters": len(serialized),
+                "offset": arguments.offset, "next_offset": end if end < len(serialized) else None,
+                "json_excerpt": serialized[arguments.offset:end],
+                "scientific_verification": "unverified",
+                "note": "This is the recorded redacted tool return, not verification of an underlying source."}
+
+    def _read_delegate_for_parent(self, conversation: dict, workspace: Workspace, run_id: str,
+                                  call: ToolCall) -> tuple[dict, None, bool]:
+        """Read only this run's ledger records using the same report verification as the API."""
+        from pydantic import ValidationError
+
+        cid = conversation["id"]
+        operation_id = self.ledger.start_operation(run_id, "tool", call.name)
+        self._emit(cid, run_id, "operation.started", {
+            "operation_id": operation_id, "kind": "tool", "name": call.name,
+            "initiator": "model", "input": self._cleaner(workspace)(call.arguments)})
+        state, detail = "UNKNOWN", {}
+        try:
+            if call.name == subagents.LIST_RECORDS:
+                arguments = subagents.ListRecords.model_validate(call.arguments)
+                result = self._list_delegate_records(conversation, run_id, arguments)
+            else:
+                arguments = subagents.ReadRecord.model_validate(call.arguments)
+                result = self._read_delegate_record(conversation, workspace, run_id, arguments)
+            # Record the read returned to the parent, not proof of its influence on a decision.
+            result = self._cleaner(workspace)(result)
+            detail = {"output": {"source": "ledger", "result_sha256": subagents.digest(result),
+                                 "scientific_verification": "unverified"}}
+            state = "SUCCEEDED"
+            return result, None, True
+        except ValidationError:
+            state, detail = "REFUSED", {"error": {"code": "DELEGATE_READ_ARGUMENTS_INVALID"}}
+            return {"host_error": "Invalid recorded-report selector."}, None, False
+        except RuntimeRefusal as error:
+            state, detail = "REFUSED", {"error": {"code": error.code, "message": error.message}}
+            return {"host_error": error.message, "code": error.code}, None, False
+        finally:
+            self._finish_operation(operation_id, state, detail)
+
     def modules(self, workspace_id: str, conversation_id: str) -> dict:
         conversation = self._conversation(workspace_id, conversation_id)
         servers = []
@@ -658,6 +781,14 @@ class Runtime:
                        and pool.batch_capacity(pending_parent_requests=1) > 0
                        and self._delegation_step(last))
             turn_specs = specs + [subagents.spec_for_batch(pool.batch_capacity(pending_parent_requests=1))] if offered and pool else specs
+            reads_offered = delegation is not None and pool is not None and pool.children > 0
+            if reads_offered:
+                turn_specs = turn_specs + list(subagents.REPORT_READ_SPECS)
+                instructions += ("\nRecorded delegate reports and tool returns are available through list_delegate_records "
+                                 "and read_delegate_record in this run. Use them for omitted batch results "
+                                 "without re-executing investigations. Distinguish candidate claims, actual "
+                                 "tool observations, working hypotheses and unknowns. Verify source evidence "
+                                 "before drawing scientific conclusions; do not cite a report hash as validation.")
             if offered and delegation is not None:
                 if delegation.mode == "on":
                     instructions += ("\nThe user explicitly requested delegation for suitable independent work in the "
@@ -692,22 +823,29 @@ class Runtime:
                     raise _Stop("INTERRUPTED", "the model stopped while Core still expects work")
                 return
             settled = True
+            read_needs_review = False
             for call in turn.tool_calls:
-                if not settled:
-                    # The model chose the later calls of this turn before it could know that an
-                    # earlier one was refused or went unanswered: they are not carried out.
+                if not settled or (read_needs_review and call.name not in subagents.READ_TOOLS):
+                    # Later non-read calls cannot presume the result of a read the model has not seen.
                     history.append({"role": "tool", "id": call.id, "name": call.name, "result": {
                         "host_error": "Not called: an earlier call of this turn was refused, has an "
-                                      "unknown outcome, or completed delegation whose results need a fresh "
+                                      "unknown outcome, or returned delegation records that need a fresh "
                                       "parent decision. Decide again from Core's current state."}})
                     continue
-                if call.name == subagents.NAME:
+                if call.name in subagents.READ_TOOLS:
+                    if not reads_offered:
+                        result, core_answer, settled = {"host_error": "Recorded reports are not available in this run."}, None, False
+                    else:
+                        result, core_answer, settled = self._read_delegate_for_parent(
+                            conversation, workspace, run_id, call)
+                        read_needs_review = True
+                elif call.name == subagents.NAME:
                     if (delegation is None or pool is None or not offered
                             or last is not turn_state or not pool.can_delegate()):
                         result, core_answer, settled = {"host_error": "Delegation is not available for this action or budget."}, None, False
                     else:
                         result, core_answer, settled = await self._delegate(
-                            conversation, workspace, run_id, call, last, delegation, pool)
+                            conversation, workspace, run_id, call, last, delegation, pool, context_chars)
                 else:
                     result, core_answer, settled = await self._dispatch(conversation, workspace, run_id, call)
                 if core_answer is not None:
@@ -771,7 +909,7 @@ class Runtime:
                 continue
             offered = []
             for spec in listed:
-                if spec.name in MODEL_TOOLS or spec.name in ("science_begin", subagents.NAME) or spec.name in found:
+                if spec.name in MODEL_TOOLS or spec.name == "science_begin" or spec.name in subagents.HOST_TOOLS or spec.name in found:
                     self._emit(conversation_id, run_id, "notice", {
                         "source": "host", "code": "TOOL_NAME_CONFLICT",
                         "text": f"Tool '{spec.name}' of server '{server}' has a name already in use "
@@ -797,12 +935,17 @@ class Runtime:
                 return
             if item["role"] == "tool" and not (isinstance(item["result"], dict)
                                                and item["result"].get("omitted_by_host")):
+                batch_id = (item["result"].get("batch_id") if item.get("name") == subagents.NAME
+                            and isinstance(item["result"], dict) else None)
                 item["result"] = {"omitted_by_host": True,
                                   "note": "This earlier tool result was dropped to keep the request "
                                           "within its size limit. Do not replay calls with side effects "
                                           "to recover omitted content. Use Core's current state or a "
                                           "configured read-only result/status query; if the outcome "
                                           "cannot be reconciled, report it as unknown."}
+                if isinstance(batch_id, str):
+                    item["result"]["batch_id"] = batch_id
+                    item["result"]["note"] += " Use list_delegate_records for this batch; do not delegate again merely to recover it."
 
     @staticmethod
     def _path_outside(workspace: Workspace, tool: str, arguments: dict) -> str | None:
@@ -858,7 +1001,7 @@ class Runtime:
 
     async def _delegate(self, conversation: dict, workspace: Workspace, run_id: str,
                         call: ToolCall, last: dict, delegation: RunDelegation,
-                        pool: subagents.BudgetPool) -> tuple[Any, dict | None, bool]:
+                        pool: subagents.BudgetPool, context_chars: int) -> tuple[Any, dict | None, bool]:
         """Host-owned fan-out/fan-in within the currently authorized Core step."""
         from pydantic import ValidationError
 
@@ -889,7 +1032,8 @@ class Runtime:
         prior_line = last.get("mainline")
         if ((isinstance(prior_line, dict) and fresh.get("mainline") != prior_line)
                 or (isinstance(last.get("anchor"), str) and isinstance(fresh.get("anchor"), str)
-                    and last["anchor"] != fresh["anchor"])):
+                    and last["anchor"] != fresh["anchor"])
+                or subagents.version_relation(last, fresh) == "changed"):
             return {"host_error": "The Core mainline changed; reconsider before delegating."}, fresh, False
 
         redact = self._cleaner(workspace)
@@ -900,6 +1044,9 @@ class Runtime:
             "source": "science_now", "authority": "core",
             "scientific_verification": "not_independently_verified",
             "assigned_task": "parent_proposal",
+            "working_hypotheses": "unverified_parent_proposals",
+            "source_refs": "unverified_parent_hints",
+            "missing_information": "unknown_not_negative_evidence",
         }
         plan = fresh.get("plan")
         if isinstance(plan, dict):
@@ -915,7 +1062,7 @@ class Runtime:
         # offered only when its exact configured contract was reviewed by the host.
         available = self._module_tools.get(run_id, {})
         allowed = frozenset(name for name, (server, spec) in available.items()
-                            if name not in MODEL_TOOLS and name not in ("science_begin", subagents.NAME)
+                            if name not in MODEL_TOOLS and name != "science_begin" and name not in subagents.HOST_TOOLS
                             and spec.read_only_hint and not spec.destructive_hint
                             and self.settings.subagent_tools.get(f"{server}/{name}") == subagents.fingerprint(spec))
         specs = [spec for name, (_, spec) in available.items() if name in allowed]
@@ -928,10 +1075,13 @@ class Runtime:
         # Reserve accepted task count before any await; request/token reservations
         # are atomic at the common model-call entry point.
         pool.children += len(batch.tasks)
+        step_link = subagents.observed_step_link(fresh, conversation["request_id"])
+        step_detail = {"step_link": step_link} if step_link is not None else {}
         self._emit(conversation_id, run_id, "operation.started", {
             "operation_id": batch_id, "kind": "delegation", "name": subagents.NAME,
             "initiator": "model", "request_id": conversation["request_id"],
-            "context_sha256": subagents.digest(context), "task_count": len(batch.tasks)})
+            "context_sha256": subagents.digest(context), "task_count": len(batch.tasks),
+            "input": {"core_context": context}, **step_detail})
         cancelled = None
         try:
             for task in batch.tasks:
@@ -944,11 +1094,7 @@ class Runtime:
                     "task_sha256": subagents.digest({"context": context, "task": task_data}),
                     "context_sha256": subagents.digest(context),
                     "request_id": conversation["request_id"],
-                    **({"step_link": {"request_id": conversation["request_id"],
-                                      "step_id": fresh["step"]["id"],
-                                      "plan_version": fresh["plan_version"],
-                                      "source": "science_now"}}
-                       if type(fresh.get("plan_version")) is int and fresh["plan_version"] > 0 else {}),
+                    **step_detail,
                     "input": task_data, "allowed_tools": sorted(allowed),
                     "model": child_model.settings.name, "provider_id": delegation.provider_id,
                     "reasoning_effort": delegation.effort_snapshot()})
@@ -1004,19 +1150,29 @@ class Runtime:
         self._check_cancel(run_id)
         if not current or current.get("ok") is not True:
             raise _Stop("INTERRUPTED", "delegate results recorded; current Core state could not be refreshed")
+        version_status = subagents.version_relation(fresh, current)
         same = bool(current and self._delegation_step(current)
                     and current.get("request_id") == fresh.get("request_id")
                     and current.get("step") == fresh.get("step")
                     and current.get("mainline") == fresh.get("mainline")
-                    and current.get("plan") == fresh.get("plan"))
+                    and current.get("plan") == fresh.get("plan")
+                    and version_status != "changed")
         # Parent's remaining tool calls were proposed BEFORE seeing these results.
         # Always let the parent assess the candidate evidence in a fresh model turn
         # before it may choose any Core mutation or further tool operation.
-        return {"batch_id": batch_id, "results": results,
+        inline_limit = min(12_000, max(2_000, context_chars // 4))
+        inline = len(json.dumps(results, ensure_ascii=False)) <= inline_limit
+        visible_results = results if inline else {"omitted_by_host": True, "count": len(results)}
+        return {"batch_id": batch_id, "results": visible_results,
+                "outcome_counts": {status: sum(r["status"] == status for r in results)
+                                   for status in sorted({r["status"] for r in results})},
                 "context_sha256": subagents.digest(context),
-                "context_current": same, "shared_budget": pool.observed(),
+                "context_current": same, "context_version_status": version_status,
+                "shared_budget": pool.observed(),
                 "note": "Delegates' reports are candidate findings, not Core submissions or scientific validation. "
-                        "Review source evidence yourself. If Core changed, reconsider applicability."}, current or fresh, False
+                        "Review source evidence yourself. If Core changed, reconsider applicability. "
+                        "If results are omitted, list_delegate_records and read_delegate_record recover them "
+                        "without re-executing."}, current or fresh, False
 
     async def _run_delegate_child(self, conversation: dict, workspace: Workspace, run_id: str,
                                   child_id: str, batch_id: str, task: dict, context: dict,
@@ -1291,7 +1447,7 @@ class Runtime:
         own = conversation["request_id"]
         if parent_operation_id is not None:
             entry = self._module_tools.get(run_id, {}).get(call.name)
-            if (call.name in MODEL_TOOLS or call.name in ("science_begin", subagents.NAME)
+            if (call.name in MODEL_TOOLS or call.name == "science_begin" or call.name in subagents.HOST_TOOLS
                     or call.name not in allowed_tools or entry is None
                     or not entry[1].read_only_hint or entry[1].destructive_hint
                     or self.settings.subagent_tools.get(f"{entry[0]}/{call.name}") != subagents.fingerprint(entry[1])):
@@ -1378,8 +1534,20 @@ class Runtime:
             else:
                 result = {"host_error": f"{call.name} did not answer ({error.code}). Whether it ran is not known."}
         finally:
-            self.ledger.end_operation(operation_id, state)
-            self._emit(conversation_id, run_id, "operation.finished", {
-                "operation_id": operation_id, "kind": "tool", "name": call.name, "server": server,
-                "parent_operation_id": parent_operation_id, "state": state, **detail})
+            if parent_operation_id is not None:
+                output = detail.get("output")
+                status = "unavailable"
+                if output is not None:
+                    if bounded(output) is not output:
+                        status = "omitted"
+                    else:
+                        status = "complete"
+                        detail["recorded_output_sha256"] = subagents.digest(output)
+                self._finish_operation(operation_id, state, {"server": server, **detail,
+                    "recorded_output_status": status})
+            else:
+                self.ledger.end_operation(operation_id, state)
+                self._emit(conversation_id, run_id, "operation.finished", {
+                    "operation_id": operation_id, "kind": "tool", "name": call.name, "server": server,
+                    "parent_operation_id": parent_operation_id, "state": state, **detail})
         return result, None, state == "SUCCEEDED"

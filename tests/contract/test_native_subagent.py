@@ -237,6 +237,115 @@ def test_configured_batch_exceeds_former_four_child_cap(tmp_path):
         assert all(r["status"] == "SUCCEEDED" for r in ended["output"])
 
 
+def test_parent_reads_large_batch_and_recorded_tool_output_without_reexecution(tmp_path):
+    parent_turn = 0
+    children = []
+    observed = {}
+    candidate = json.loads(report("Candidate, not independent validation."))
+    candidate["findings"] = ["a" * 1000, "b" * 1000, "c" * 1000, "d" * 1000]
+    candidate["evidence_refs"] = ["unverified-source-hint"]
+    candidate["counterevidence"] = ["Synthetic negative finding."]
+
+    def answer(messages, tools):
+        nonlocal parent_turn
+        if "You are a bounded research delegate" in messages[0]["content"]:
+            assert not subagents.READ_TOOLS.intersection(names(tools))
+            context = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+            task = context["assigned_task"]["task"]
+            children.append(task)
+            assert context["core_context"]["provenance"]["source_refs"] == "unverified_parent_hints"
+            if task == "child-8" and not any(m["role"] == "tool" for m in messages):
+                return tool("structured", {})
+            return {"text": json.dumps(candidate), "delay": 0.001}
+        parent_turn += 1
+        if parent_turn == 1:
+            assert not subagents.READ_TOOLS.intersection(names(tools))
+            return tool("science_plan", {"plan": PLAN})
+        if parent_turn == 2:
+            assert not subagents.READ_TOOLS.intersection(names(tools))
+            return tool(subagents.NAME, batch(*(f"child-{i}" for i in range(9))))
+        assert subagents.READ_TOOLS.issubset(names(tools))
+        returned = [json.loads(m["content"]) for m in messages if m["role"] == "tool"]
+        if parent_turn == 3:
+            result = returned[-1]
+            assert result["results"] == {"omitted_by_host": True, "count": 9}
+            assert result["outcome_counts"] == {"SUCCEEDED": 9}
+            observed["batch"] = result["batch_id"]
+            observed["version_status"] = result["context_version_status"]
+            return tool(subagents.LIST_RECORDS, {"parent_operation_id": observed["batch"]})
+        if parent_turn == 4:
+            page = returned[-1]
+            assert len(page["items"]) == 8 and page["next_before"] is not None
+            observed["first"] = page["items"]
+            return tool(subagents.LIST_RECORDS, {"parent_operation_id": observed["batch"],
+                                                 "before": page["next_before"]})
+        if parent_turn == 5:
+            page = returned[-1]
+            assert len(page["items"]) == 1 and page["next_before"] is None
+            all_items = observed["first"] + page["items"]
+            assert len({i["operation_id"] for i in all_items}) == 9
+            selected = next(i for i in all_items if i["task_excerpt"] == "child-8")
+            observed["selected"] = selected
+            return {"tool_calls": [
+                {"name": subagents.READ_RECORD, "arguments": {"operation_id": selected["operation_id"],
+                                                                "sha256": selected["sha256"]}},
+                {"name": subagents.LIST_RECORDS, "arguments": {"parent_operation_id": selected["operation_id"]}},
+                {"name": "science_submit", "arguments": SUBMIT},
+            ]}
+        if parent_turn == 6:
+            assert returned[-3]["report"] == candidate
+            assert returned[-3]["manifest"]["evidence_refs_verification"] == "unverified_model_claims"
+            assert returned[-1].get("host_error")
+            entries = returned[-2]["items"]
+            assert len(entries) == 1 and entries[0]["tool"] == "structured"
+            assert entries[0]["output_status"] == "complete"
+            observed["tool"] = entries[0]
+            return tool(subagents.READ_RECORD, {"operation_id": entries[0]["operation_id"],
+                                                "sha256": entries[0]["sha256"]})
+        if parent_turn == 7:
+            payload = returned[-1]
+            assert payload["kind"] == "observed_tool_return" and payload["next_offset"] is None
+            assert payload["scientific_verification"] == "unverified"
+            assert subagents.digest(json.loads(payload["json_excerpt"])) == observed["tool"]["sha256"]
+            assert "synthetic only" in payload["json_excerpt"]
+            return tool("science_submit", SUBMIT)
+        if parent_turn == 8:
+            return tool("science_deliver", DELIVER)
+        return {"text": "Synthetic parent completed."}
+
+    reviewed = ToolSpec("structured", "Structured fixture result.", {"type": "object", "properties": {}},
+                        read_only_hint=True)
+    with Harness(tmp_path, answer, subagents_enabled=True, mcp_servers={"echo": ECHO},
+                 subagent_tools={"echo/structured": subagents.fingerprint(reviewed)}) as h:
+        save = h.client.put("/api/settings/models", headers=AUTH, json={
+            "providers": [{"id": "env-default", "name": "Parent", "base_url": h.provider.base_url,
+                           "models": ["fake-model"]}],
+            "slots": {"chat": {"provider_id": "env-default", "model": "fake-model"}},
+            "subagent_limits": {"max_concurrency": 9, "max_children": 9, "max_requests": 80,
+                                "max_parent_turns": 15, "token_budget": 50_000_000},
+        })
+        assert save.status_code == 200
+        cid = h.post(text=QUESTION, subagents={"mode": "on"}).json()["conversation"]["id"]
+        state = h.wait(cid)
+        events = h.events(cid)
+        assert finished(events)[-1]["state"] == "FINISHED"
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        assert len(children) == 10 and len(set(children)) == 9
+        assert operations(events, "core").count(("science_submit", "SUCCEEDED")) == 1
+        assert operations(events, "tool").count(("structured", "SUCCEEDED")) == 1
+        assert operations(events, "tool").count((subagents.READ_RECORD, "SUCCEEDED")) == 2
+        assert operations(events, "tool").count((subagents.LIST_RECORDS, "SUCCEEDED")) == 3
+        start = next(e["data"] for e in events if e["type"] == "operation.started"
+                     and e["data"].get("kind") == "delegation")
+        ctx = start["input"]["core_context"]
+        assert start["context_sha256"] == subagents.digest(ctx)
+        if type(ctx.get("plan_version")) is int and ctx["plan_version"] > 0:
+            assert start["step_link"]["plan_version"] == ctx["plan_version"]
+        else:
+            assert "step_link" not in start
+            assert observed["version_status"] == "unknown"
+
+
 def test_delegate_stream_disconnect_replays_completed_report_and_cancel_preserves_it(tmp_path):
     from bioharness_web.stream import conversation_stream
 
