@@ -50,8 +50,7 @@ def test_events_are_ordered_replayable_and_bounded(ledger):
     assert first["seq"] < big["seq"] and ledger.last_seq(conversation) == big["seq"]
     stored = ledger.events(conversation)
     assert stored[0]["data"] == {"text": "问题"}
-    assert stored[1]["data"]["output"]["omitted"] is True
-    assert stored[1]["data"]["output"]["characters"] > MAX_EVENT_CHARS
+    assert stored[1]["data"]["output"] == {"blob": "x" * (MAX_EVENT_CHARS + 10)}
     assert ledger.events(conversation, after=first["seq"]) == stored[1:]
     assert ledger.events("conv-other") == [] and ledger.last_seq("conv-other") == 0
 

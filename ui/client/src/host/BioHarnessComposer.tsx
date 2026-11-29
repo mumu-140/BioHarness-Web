@@ -257,8 +257,8 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                 </button>
                 <span className="text-text-tertiary text-[11px]">
                   {tr(
-                    `单文件 ≤ ${Math.floor((inputsState.max_upload_bytes || 20 * 1024 * 1024) / (1024 * 1024))} MiB，禁止覆盖同名文件；上传后仍需 Core 核验方成为证据。`,
-                    `Max ${Math.floor((inputsState.max_upload_bytes || 20 * 1024 * 1024) / (1024 * 1024))} MiB per file, no overwrite; uploaded inputs are not Core-verified evidence.`,
+                    `${inputsState.max_upload_bytes == null ? "单文件不限" : "单文件 ≤ " + (inputsState.max_upload_bytes / 1048576) + " MiB"}，禁止覆盖同名文件；上传后仍需 Core 核验方成为证据。`,
+                    `${inputsState.max_upload_bytes == null ? "No per-file quota" : "Max " + (inputsState.max_upload_bytes / 1048576) + " MiB per file"}, no overwrite; uploaded inputs are not Core-verified evidence.`,
                   )}
                 </span>
               </div>
@@ -457,7 +457,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                 >
                   {strategies.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {zh ? `${s.label} (${s.max_turns}轮)` : `${s.label_en} (${s.max_turns} turns)`}
+                      {s.max_turns == null ? (zh ? s.label : s.label_en) : (zh ? `${s.label} (${s.max_turns}轮)` : `${s.label_en} (${s.max_turns} turns)`)}
                     </option>
                   ))}
                 </select>

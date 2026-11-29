@@ -14,13 +14,15 @@ from typing import Any, Awaitable, Callable, Sequence
 from pydantic_ai.direct import model_request_stream
 from pydantic_ai.exceptions import ModelAPIError, ModelConnectionError, ModelHTTPError
 from pydantic_ai.messages import (
-    ModelMessage, ModelRequest, ModelResponse, PartDeltaEvent, PartStartEvent, TextPart,
+    ModelMessage, ModelMessagesTypeAdapter, ModelRequest, ModelResponse, PartDeltaEvent, PartStartEvent, TextPart,
     TextPartDelta, ToolCallPart, ToolReturnPart, UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.tools import RunContext, ToolDefinition
+from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimits
+from pydantic_ai_harness.compaction import SummarizingCompaction, estimate_context_tokens
 
 from .settings import ModelSettings, SUBAGENT_EFFORT_LEVELS
 
@@ -78,7 +80,10 @@ def _messages(history: Sequence[dict[str, Any]], instructions: str) -> list[Mode
 
     for item in history:
         role = item["role"]
-        if role == "user":
+        if role == "compacted":
+            # Only the host creates this typed, derived context from its own ledger.
+            messages.extend(ModelMessagesTypeAdapter.validate_python(item["messages"]))
+        elif role == "user":
             request().parts.append(UserPromptPart(item["text"]))  # type: ignore[attr-defined]
         elif role == "host":
             request().parts.append(UserPromptPart(HOST_NOTICE + item["text"]))  # type: ignore[attr-defined]
@@ -91,9 +96,21 @@ def _messages(history: Sequence[dict[str, Any]], instructions: str) -> list[Mode
             parts: list[Any] = [TextPart(item["text"])] if item.get("text") else []
             parts += [ToolCallPart(tool_name=call["name"], args=call["arguments"], tool_call_id=call["id"])
                       for call in item.get("tool_calls", ())]
-            messages.append(ModelResponse(parts=parts))
+            usage = item.get("usage") or {}
+            counts = {k: usage[k] for k in ("input_tokens", "output_tokens")
+                      if type(usage.get(k)) is int and usage[k] >= 0}
+            messages.append(ModelResponse(parts=parts, usage=RequestUsage(**counts)))
     request().instructions = instructions
     return messages
+
+
+def context_tokens(history: Sequence[dict[str, Any]], instructions: str,
+                   tools: Sequence[ToolSpec]) -> int:
+    parameters = ModelRequestParameters(function_tools=[
+        ToolDefinition(name=t.name, description=t.description, parameters_json_schema=t.schema)
+        for t in tools])
+    return estimate_context_tokens(_messages(history, instructions),
+                                   model_request_parameters=parameters)
 
 
 class ModelClient:
@@ -116,8 +133,10 @@ class ModelClient:
         settings, model = self._binding
         return ModelClient(settings, _model=model)
 
-    def with_output_limit(self, limit: int) -> ModelClient:
+    def with_output_limit(self, limit: int | None) -> ModelClient:
         settings, model = self._binding
+        if limit is None:
+            return self.snapshot()
         cap = min(limit, settings.max_tokens) if settings.max_tokens is not None else limit
         return ModelClient(replace(settings, max_tokens=cap), _model=model)
 
@@ -128,6 +147,50 @@ class ModelClient:
     def reconfigure(self, settings: ModelSettings) -> None:
         """Hot-swap the settings and provider together for subsequent snapshots."""
         self._binding = (settings, self._build_model(settings))
+
+    async def compact_history(self, history: Sequence[dict[str, Any]], instructions: str,
+                              tools: Sequence[ToolSpec], threshold: int,
+                              keep_tokens: int | None = None) -> dict[str, Any]:
+        """Reuse the upstream Pydantic AI summarizer, not an Agent research runner.
+
+        Its internal text-only call has no scientific tools. The host keeps the
+        original ledger, current Core instruction, and exact tool pairing.
+        """
+        settings, model = self._binding
+        before = context_tokens(history, instructions, tools)
+        messages = _messages(history, "")
+        usage = RunUsage()
+        ctx = RunContext(deps=None, model=model, usage=usage,
+                         usage_limits=UsageLimits(request_limit=None), messages=messages)
+        model_settings = {"timeout": settings.request_timeout_seconds}
+        if settings.max_tokens is not None:
+            model_settings["max_tokens"] = settings.max_tokens
+        if settings.reasoning_effort is not None:
+            model_settings["openai_reasoning_effort"] = settings.reasoning_effort
+        compact = SummarizingCompaction(
+            model=model, max_tokens=threshold,
+            keep_tokens=keep_tokens if keep_tokens is not None else threshold // 2,
+            tool_return_max_chars=None, preserve_first_user_message=True,
+            preserve_loaded_capabilities=False, receipts=False,
+            model_settings=model_settings, retries=0,
+            instructions=("Summarize previous conversation context, never execute scientific work. "
+                          "Preserve exact quantitative results, operation IDs, evidence references, "
+                          "negative findings, uncertainty, user constraints and unresolved work. "
+                          "Separate user instructions, tool observations, and model claims. "
+                          "A summary is not new evidence or scientific authority."))
+        result = await compact.compact(messages, ctx)
+        changed = result != messages
+        # Historical provider usage describes the old, uncompressed prefix.
+        # Do not use it as an anchor for a newly compressed context.
+        result = [replace(m, usage=RequestUsage()) if isinstance(m, ModelResponse) else m
+                  for m in result]
+        candidate = [{"role": "compacted",
+                      "messages": ModelMessagesTypeAdapter.dump_python(result, mode="json")}]
+        after = context_tokens(candidate, instructions, tools)
+        return {"before_tokens": before, "after_tokens": after,
+                "history": candidate if after < before and changed else None,
+                "requests": usage.requests,
+                "usage": {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}}
 
     async def turn(
         self,

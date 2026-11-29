@@ -80,7 +80,7 @@ class ProviderPayload(BaseModel):
     clear_api_key: bool = False
     models: list[str] = Field(default_factory=list, max_length=500)
     enabled: bool = True
-    timeout_seconds: float = Field(default=300.0, ge=5.0, le=3600.0)
+    timeout_seconds: float | None = Field(default=None, gt=0)
 
 
 class ChatSlotPayload(BaseModel):
@@ -88,7 +88,7 @@ class ChatSlotPayload(BaseModel):
     provider_id: str | None = Field(default=None, max_length=64)
     model: str = Field(default="", max_length=200)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
-    max_tokens: int | None = Field(default=None, ge=64, le=200_000)
+    max_tokens: int | None = Field(default=None, ge=1)
 
 
 class VisionSlotPayload(BaseModel):
@@ -178,7 +178,7 @@ class ModelConfigStore:
             chat_slot["provider_id"] = "env-default"
             chat_slot["model"] = m.name
         return {
-            "version": 1,
+            "version": 2,
             "providers": providers,
             "subagent_limits": self._settings.default_subagent_limits().model_dump(),
             "slots": {
@@ -196,7 +196,16 @@ class ModelConfigStore:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             if isinstance(raw, dict) and isinstance(raw.get("providers"), list) and isinstance(raw.get("slots"), dict):
-                # Old v1 provider files remain valid without the new field.
+                # Legacy stores seeded finite values without recording user intent.
+                # Keep the old values visible for review, but do not silently enforce them.
+                # Loading is read-only; the existing atomic save commits v2 on an explicit edit.
+                if raw.get("version", 1) == 1:
+                    raw["legacy_resource_limits"] = raw.get("subagent_limits", {})
+                    raw["subagent_limits"] = base["subagent_limits"]
+                    for provider in raw["providers"]:
+                        if isinstance(provider, dict) and provider.get("timeout_seconds") == 300.0:
+                            provider["timeout_seconds"] = None
+                    raw["version"] = 2
                 if "subagent_limits" in raw:
                     try:
                         raw["subagent_limits"] = SubagentLimits.model_validate(
@@ -249,7 +258,7 @@ class ModelConfigStore:
                     "api_key_masked": mask_api_key(key),
                     "models": list(p.get("models") or []),
                     "enabled": bool(p.get("enabled", True)),
-                    "timeout_seconds": float(p.get("timeout_seconds", 300.0)),
+                    "timeout_seconds": p.get("timeout_seconds"),
                     "source": p.get("source", "user"),
                 }
             )
@@ -261,6 +270,7 @@ class ModelConfigStore:
             "slots": self._state.get("slots", {}),
             "subagent_limits": self.subagent_limits().model_dump(),
             "subagent_limits_schema": SubagentLimits.model_json_schema(),
+            "legacy_resource_limits": self._state.get("legacy_resource_limits"),
             "presets": PROVIDER_PRESETS,
         }
 
@@ -341,7 +351,7 @@ class ModelConfigStore:
             api_key=api_key,
             name=clean_model,
             provider_id=pid,
-            request_timeout_seconds=float(provider.get("timeout_seconds", 300.0)),
+            request_timeout_seconds=provider.get("timeout_seconds"),
             temperature=chat_slot.get("temperature"),
             max_tokens=chat_slot.get("max_tokens"),
         )
@@ -367,7 +377,7 @@ class ModelConfigStore:
             api_key=api_key,
             name=model_name,
             provider_id=pid,
-            request_timeout_seconds=float(provider.get("timeout_seconds", 300.0)),
+            request_timeout_seconds=provider.get("timeout_seconds"),
             temperature=chat.get("temperature"),
             max_tokens=chat.get("max_tokens"),
         )
@@ -429,10 +439,12 @@ class ModelConfigStore:
         if body.subagent_limits is not None:
             limits.update(body.subagent_limits.model_dump(exclude_unset=True))
         next_state = {
-            "version": 1,
+            "version": 2,
             "providers": next_providers,
             "slots": body.slots.model_dump(),
             "subagent_limits": SubagentLimits.model_validate(limits).model_dump(),
+            **({"legacy_resource_limits": self._state["legacy_resource_limits"]}
+               if "legacy_resource_limits" in self._state else {}),
         }
         self._atomic_write(next_state)
         self._state = next_state

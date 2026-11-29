@@ -1,6 +1,8 @@
 """Read-only application API: snapshots, evidence preview and change notifications."""
 from __future__ import annotations
 
+from .settings import current_resource_limits
+
 import asyncio
 import os
 import shutil
@@ -43,7 +45,6 @@ def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
-MAX_MESSAGE_CHARS = 50_000  # one user message; large data is referenced, not pasted
 
 
 class Scope(BaseModel):
@@ -79,7 +80,7 @@ class AttachmentRefBody(BaseModel):
 
 class NewConversation(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: str | None = Field(None, max_length=MAX_MESSAGE_CHARS)
+    text: str | None = Field(None)
     request_id: str | None = Field(None, max_length=200)
     scope: Scope | None = None
     model_override: ModelOverride | None = None
@@ -90,7 +91,7 @@ class NewConversation(BaseModel):
 
 class NewRun(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: str | None = Field(None, max_length=MAX_MESSAGE_CHARS)  # absent: resume from Core's state
+    text: str | None = Field(None)  # absent: resume from Core's state
     model_override: ModelOverride | None = None
     strategy: Literal["standard", "concise", "thorough"] | None = None
     attachments: list[AttachmentRefBody] | None = None
@@ -217,8 +218,9 @@ def create_runtime_router(
                                       "message": "unknown workspace"})
 
     def resolve_subagents(options: RunSubagents | None, parent_override: ModelSettings | None) -> dict[str, Any]:
+        saved_limits = {"subagent_limits": model_store.subagent_limits()} if model_store is not None else {}
         if options is None:
-            return {}
+            return saved_limits
         try:
             runtime.check_subagent_mode(options.mode)
         except RuntimeRefusal as error:
@@ -227,7 +229,7 @@ def create_runtime_router(
             if options.model_override is not None or options.reasoning_effort != "inherit":
                 raise HTTPException(422, {"origin": "web", "code": "SUBAGENT_OPTIONS_WHILE_OFF",
                                           "message": "Select on or auto before setting a subagent model or effort."})
-            return {}
+            return saved_limits
         effort = options.reasoning_effort
         resolved: dict[str, Any] = {"subagent_mode": options.mode, "subagent_effort": effort}
         if model_store is not None:
@@ -500,7 +502,7 @@ def create_router(
             workspace = sources.workspace(workspace_id)
         except UnknownWorkspace as error:
             raise _http_error(error) from None
-        return inputs.list_workspace_inputs(workspace, max_upload_bytes=settings.max_upload_bytes)
+        return inputs.list_workspace_inputs(workspace, max_upload_bytes=current_resource_limits(settings).max_upload_bytes)
 
     @router.get("/workspaces/{workspace_id}/capabilities")
     async def workspace_capabilities(
@@ -875,14 +877,14 @@ def create_router(
             raise _http_error(error) from None
         raw_filename = unquote(request.headers.get("x-bioharness-filename", ""))
         raw_scope = unquote(request.headers.get("x-bioharness-scope", "")) or None
-        limit = settings.max_upload_bytes
+        limit = current_resource_limits(settings).max_upload_bytes
         chunks: list[bytes] = []
         total = 0
         async for chunk in request.stream():
             if not chunk:
                 continue
             total += len(chunk)
-            if total > limit:
+            if limit is not None and total > limit:
                 raise HTTPException(
                     413,
                     {

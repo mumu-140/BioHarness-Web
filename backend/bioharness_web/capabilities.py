@@ -6,6 +6,8 @@ forwards to the configured authoritative Core/Governance/Memory public interface
 """
 from __future__ import annotations
 
+from .settings import current_resource_limits
+
 import json
 import re
 import shutil
@@ -102,7 +104,7 @@ async def discover_mcp_servers(
             try:
                 specs = await mcp_tools.list_tools(
                     argv,
-                    timeout=min(15.0, settings.tool_timeout_seconds),
+                    timeout=current_resource_limits(settings).tool_timeout_seconds,
                     env_passthrough=settings.tool_env_passthrough,
                     cwd=str(workspace.path),
                 )
@@ -132,7 +134,7 @@ async def resolve_memory_server(
         try:
             specs = await mcp_tools.list_tools(
                 argv,
-                timeout=min(15.0, settings.tool_timeout_seconds),
+                timeout=current_resource_limits(settings).tool_timeout_seconds,
                 env_passthrough=settings.tool_env_passthrough,
                 cwd=str(workspace.path),
             )
@@ -173,7 +175,7 @@ async def call_memory_tool(
             argv,
             tool_name,
             arguments,
-            timeout=settings.module_tool_timeout_seconds,
+            timeout=current_resource_limits(settings).module_tool_timeout_seconds,
             env_passthrough=settings.tool_env_passthrough,
             cwd=str(workspace.path),
         )
@@ -217,14 +219,14 @@ async def fetch_memory_overview(settings: Settings, workspace: Workspace) -> dic
     try:
         status_raw = await mcp_tools.call_tool(
             argv, "memory_status", {},
-            timeout=min(30.0, settings.module_tool_timeout_seconds),
+            timeout=current_resource_limits(settings).module_tool_timeout_seconds,
             env_passthrough=settings.tool_env_passthrough,
             cwd=str(workspace.path),
         )
         diag_raw = (
             await mcp_tools.call_tool(
                 argv, "memory_diagnose", {},
-                timeout=min(30.0, settings.module_tool_timeout_seconds),
+                timeout=current_resource_limits(settings).module_tool_timeout_seconds,
                 env_passthrough=settings.tool_env_passthrough,
                 cwd=str(workspace.path),
             )
@@ -406,7 +408,7 @@ async def build_capabilities_snapshot(
         try:
             doctor_report = await runner.run_json(
                 [settings.core_cli, "doctor", f"--workspace={workspace.path}"],
-                timeout=min(30.0, settings.tool_timeout_seconds),
+                timeout=current_resource_limits(settings).tool_timeout_seconds,
             )
             for chk in (doctor_report or {}).get("checks") or []:
                 if chk.get("check") == "resources" and chk.get("status") == "OK":
@@ -451,7 +453,7 @@ async def build_capabilities_snapshot(
     if endpoint is not None and endpoint.management_token is not None:
         try:
             view = await module_bindings.read_view(endpoint, probe=probe_mcp,
-                    timeout=min(30.0, settings.tool_timeout_seconds))
+                    timeout=current_resource_limits(settings).tool_timeout_seconds)
             binding_view = module_bindings.project(view, ledger, workspace_id)
             mcp_servers = {"bioharness-modules": {
                 "server": "bioharness-modules", "command": "", "transport": "streamable-http",
@@ -537,7 +539,7 @@ async def build_capabilities_snapshot(
                 if endpoint is not None:
                     ctx_raw = await mcp_tools.read_json_object(endpoint, "governance_context",
                         {"scope_id": scope_id, "documents": clean_docs},
-                        timeout=settings.tool_timeout_seconds, max_bytes=runner.max_output_bytes)
+                        timeout=current_resource_limits(settings).tool_timeout_seconds, max_bytes=current_resource_limits(settings).cli_output_bytes)
                 else:
                     ctx_raw = await runner.run_json([
                         settings.governance_cli,

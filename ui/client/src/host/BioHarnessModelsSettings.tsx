@@ -57,13 +57,35 @@ const DELEGATION_FIELDS: [keyof SubagentLimits, string, string][] = [
   ['token_budget', '父子共享 Token 预算', 'Shared token budget'],
   ['timeout_seconds', '单个子任务超时（秒）', 'Child timeout (seconds)'],
   ['max_child_turns', '单个子任务模型轮次', 'Child model turns'],
-  ['max_parent_turns', '父模型轮次（0 = 继承策略）', 'Parent turns (0 = inherit strategy)'],
+  ['max_parent_turns', '父模型轮次', 'Parent model turns'],
   ['child_output_tokens', '子模型单次输出 Token', 'Child output tokens per request'],
   ['parent_output_tokens', '父模型单次输出 Token', 'Parent output tokens per request'],
   ['child_context_chars', '子任务上下文字符数', 'Child context characters'],
   ['max_child_tool_calls_per_turn', '子模型每轮工具调用数', 'Child tool calls per turn'],
   ['parent_reserve_requests', '为父模型预留请求数', 'Requests reserved for parent'],
   ['parent_reserve_percent', '为父模型预留 Token（%）', 'Tokens reserved for parent (%)'],
+  ['context_compaction_tokens', '上下文自动压缩阈值（Token）', 'Automatic context compaction threshold (tokens)'],
+  ['context_compaction_keep_tokens', '压缩保留尾部 Token（留空为阈值一半）', 'Compaction retained tail tokens (blank = half threshold)'],
+  ['parent_context_chars', '父模型工具上下文字符数', 'Parent tool context characters'],
+  ['tool_timeout_seconds', 'CLI 执行超时（秒）', 'CLI timeout (seconds)'],
+  ['core_call_timeout_seconds', 'Core 写入调用超时（秒）', 'Core mutation timeout (seconds)'],
+  ['core_read_timeout_seconds', 'Core 读取超时（秒）', 'Core read timeout (seconds)'],
+  ['module_tool_timeout_seconds', 'Module 执行超时（秒）', 'Module timeout (seconds)'],
+  ['cli_output_bytes', 'CLI 输出字节数', 'CLI output bytes'],
+  ['cli_concurrency', 'CLI 并发数', 'CLI concurrency'],
+  ['max_message_chars', '单条用户消息字符数', 'User message characters'],
+  ['max_attachments', '单条消息附件数', 'Attachments per message'],
+  ['max_upload_bytes', '单文件上传字节数', 'Upload bytes per file'],
+  ['max_listed_files', '文件列表数量', 'Listed files'],
+  ['table_max_columns', '表格预览列数', 'Table preview columns'],
+  ['table_max_cell_chars', '单元格预览字符数', 'Table cell preview characters'],
+  ['report_max_chars', '子任务报告总字符数', 'Child report characters'],
+  ['report_item_max_chars', '报告单项字符数', 'Report item characters'],
+  ['report_max_findings', '报告发现数', 'Report findings'],
+  ['report_max_evidence_refs', '报告证据引用数', 'Report evidence references'],
+  ['report_max_counterevidence', '报告反证数', 'Report counterevidence'],
+  ['report_max_limitations', '报告局限数', 'Report limitations'],
+  ['report_max_unresolved_questions', '报告未解决问题数', 'Report unresolved questions'],
 ];
 
 export default function BioHarnessModelsSettings() {
@@ -107,7 +129,7 @@ export default function BioHarnessModelsSettings() {
       embedding: { ...EMPTY_SLOTS.embedding, ...(data.slots?.embedding ?? {}) },
     });
     setLimitDraft(Object.fromEntries(Object.entries(data.subagent_limits ?? {}).map(
-      ([key, value]) => [key, String(value)],
+      ([key, value]) => [key, value == null ? '' : String(value)],
     )));
     setSelectedId((prev) =>
       prev && data.providers.some((p) => p.id === prev) ? prev : (data.providers[0]?.id ?? null),
@@ -139,7 +161,7 @@ export default function BioHarnessModelsSettings() {
       api_key_masked: '',
       models: [],
       enabled: true,
-      timeout_seconds: 300,
+      timeout_seconds: null,
       source: 'user',
       draft_api_key: '',
       clear_api_key: false,
@@ -211,12 +233,15 @@ export default function BioHarnessModelsSettings() {
         const values = { ...data.subagent_limits };
         for (const [key, zh, en] of DELEGATION_FIELDS) {
           const raw = limitDraft[key];
+          if (raw == null || !raw.trim()) { values[key] = null; continue; }
           const value = Number(raw);
-          const constraint = data.subagent_limits_schema?.properties[key];
-          if (raw == null || !raw.trim() || !Number.isFinite(value)
+          const schema = data.subagent_limits_schema?.properties[key];
+          const constraint = schema?.anyOf?.find((item) => item.type === 'number' || item.type === 'integer') ?? schema;
+          if (!Number.isFinite(value)
               || (constraint?.type === 'integer' && !Number.isInteger(value))
               || (constraint?.minimum != null && value < constraint.minimum)
-              || (constraint?.maximum != null && value > constraint.maximum)) {
+              || (constraint?.maximum != null && value > constraint.maximum)
+              || (constraint?.exclusiveMinimum != null && value <= constraint.exclusiveMinimum)) {
             throw new Error(tr(`无效的运行设置：${zh}`, `Invalid run setting: ${en}`));
           }
           values[key] = value;
@@ -361,17 +386,23 @@ export default function BioHarnessModelsSettings() {
       )}
 
       {data.subagent_limits && (
-        <section className="border-border-light space-y-3 rounded-xl border p-3" data-testid="bh-subagent-limits">
-          <div className="text-text-primary text-xs font-semibold">
-            {tr('子 Agent 运行设置', 'Subagent execution settings')}
-          </div>
+        <details className="border-border-light space-y-3 rounded-xl border p-3" data-testid="bh-subagent-limits">
+          <summary className="text-text-primary cursor-pointer text-xs font-semibold">
+            {tr('高级选项 · 运行资源与上下文', 'Advanced · Runtime resources and context')}
+          </summary>
           <p className="text-text-secondary text-xs">
-            {tr('保存后仅影响新的 ON / AUTO 运行；OFF 不受影响。并发按单次运行计算，任务可分批执行。Token 为宿主估算预算，不是供应商账单硬上限；输出仍受所选模型限制。',
-              'Saved settings apply only to new ON / AUTO runs. OFF is unchanged. Concurrency is per run, across successive batches. Token budget is a host estimate, not a provider billing cap; model limits still apply.')}
+            {tr('资源额度留空表示不限，保存后只影响新运行（含 OFF）。自动压缩阈值留空表示关闭。Token 统计不等于成本限制；供应商自身限制仍生效。',
+              'Blank resource limits mean unlimited and apply to new runs, including OFF. Blank compaction threshold disables compaction. Usage accounting is not a cost cap; provider limits still apply.')}
           </p>
+          {data.legacy_resource_limits && (
+            <p className="text-text-secondary text-xs">
+              {tr('旧版本自动预算已停用；如确有需要，请在此重新明确设置。', 'Legacy automatically seeded quotas are inactive; explicitly configure any you still need here.')}
+            </p>
+          )}
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {DELEGATION_FIELDS.map(([key, zh, en]) => {
-              const constraint = data.subagent_limits_schema?.properties[key];
+              const schema = data.subagent_limits_schema?.properties[key];
+              const constraint = schema?.anyOf?.find((item) => item.type === 'number' || item.type === 'integer') ?? schema;
               return (
                 <label key={key} className="grid gap-1 text-xs">
                   <span className="text-text-secondary">{tr(zh, en)}</span>
@@ -380,6 +411,7 @@ export default function BioHarnessModelsSettings() {
                     aria-label={tr(zh, en)}
                     data-testid={`bh-subagent-limit-${key}`}
                     value={limitDraft[key] ?? ''}
+                    placeholder={key === 'context_compaction_tokens' ? tr('关闭', 'Off') : tr('不限', 'Unlimited')}
                     min={constraint?.minimum}
                     max={constraint?.maximum}
                     step={constraint?.type === 'integer' ? 1 : 'any'}
@@ -393,7 +425,7 @@ export default function BioHarnessModelsSettings() {
               );
             })}
           </div>
-        </section>
+        </details>
       )}
 
       {/* Providers list + detail */}

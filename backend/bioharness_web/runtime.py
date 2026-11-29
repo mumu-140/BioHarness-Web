@@ -15,46 +15,26 @@ import json
 import logging
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import count
 from typing import Any
 
 from . import inputs, mcp_tools, subagents
 from .cli import ToolError
 from .core import MODEL_TOOLS, MUTATING, CoreHost
 from .ledger import Ledger, RunActive, bounded
-from .provider import ModelClient, ProviderError, ToolCall, ToolSpec
-from .settings import HubEndpoint, ModelSettings, Settings, SubagentLimits, Workspace
+from .provider import ModelClient, ProviderError, ToolCall, ToolSpec, context_tokens
+from .settings import HubEndpoint, ModelSettings, Settings, SubagentLimits, Workspace, current_resource_limits, active_resource_limits
 
 
 def run_strategies(settings: Settings) -> list[dict[str, Any]]:
-    """Real host execution-budget strategies (never alter Core's five-call mainline or evidence rules)."""
-    base_turns = max(1, int(settings.max_model_turns_per_run))
-    base_chars = max(10_000, int(settings.model_context_chars))
-    return [
-        {
-            "id": "standard",
-            "label": "标准预算",
-            "label_en": "Standard",
-            "max_turns": base_turns,
-            "context_chars": base_chars,
-            "description": "默认宿主轮次与上下文预算，保持 Core 五调用主线与全部证据要求不变。",
-        },
-        {
-            "id": "concise",
-            "label": "快速紧凑",
-            "label_en": "Concise",
-            "max_turns": min(max(24, int(base_turns * 0.6)), base_turns),
-            "context_chars": min(max(120_000, int(base_chars * 0.5)), base_chars),
-            "description": "适度收紧单次运行的宿主轮次与上下文预算，保留完整 Core 五调用闭环空间而不轻易中断，与 Memory FAST/STANDARD 检索独立。",
-        },
-        {
-            "id": "thorough",
-            "label": "深度扩展",
-            "label_en": "Thorough",
-            "max_turns": max(base_turns, 80),
-            "context_chars": max(base_chars, 360_000),
-            "description": "扩展单次运行的宿主轮次与上下文窗口，适合多步分析、文献/统计验证与综合；不改变 Core 五调用或科学审查边界。",
-        },
-    ]
+    """Keep existing selection identifiers without imposing implicit quotas."""
+    return [{"id": ident, "label": zh, "label_en": en,
+             "max_turns": settings.max_model_turns_per_run,
+             "context_chars": settings.model_context_chars,
+             "description": "科研完成由 Core 决定；只有用户明确配置的资源限制才生效。"}
+            for ident, zh, en in (("standard", "标准", "Standard"),
+                                   ("concise", "快速紧凑", "Concise"),
+                                   ("thorough", "深度扩展", "Thorough"))]
 
 
 def resolve_strategy_budget(settings: Settings, strategy_id: str | None) -> dict[str, Any]:
@@ -98,7 +78,6 @@ def _exists_in(workspace: Workspace, value: str) -> bool:
         return False
 
 
-HISTORY_CHARS = 60_000
 CORE_CLIP_MARK = " …[PREVIEW]"  # how Core marks a question it shortened in its open-request list
 SUBSCRIBER_QUEUE = 2000
 
@@ -527,6 +506,11 @@ class Runtime:
         else:
             run_model = self.model.snapshot() if hasattr(self.model, "snapshot") else self.model
         provider_id = provider_id or run_model.settings.provider_id
+        limits = subagent_limits or self.settings.default_subagent_limits()
+        if limits.max_message_chars is not None and text is not None and len(text) > limits.max_message_chars:
+            raise RuntimeRefusal("MESSAGE_TOO_LARGE", "Message exceeds the explicitly configured limit.", 422)
+        budget = {**budget, "max_turns": limits.max_parent_turns or None,
+                  "context_chars": limits.parent_context_chars, "resource_limits": limits}
         delegation = None
         if subagent_mode != "off":
             child_model = ModelClient(subagent_model_override) if subagent_model_override else run_model
@@ -535,9 +519,6 @@ class Runtime:
                 child_model = child_model.with_reasoning_effort(subagent_effort)
             elif subagent_effort == "default" and child_model.settings.reasoning_effort is not None:
                 child_model = child_model.with_reasoning_effort(None)
-            limits = subagent_limits or self.settings.default_subagent_limits()
-            if limits.max_parent_turns:
-                budget = {**budget, "max_turns": limits.max_parent_turns}
             delegation = RunDelegation(subagent_mode, child_model, subagent_provider_id or provider_id,
                                        subagent_effort, limits)
         try:
@@ -545,10 +526,14 @@ class Runtime:
         except RunActive:
             raise RuntimeRefusal("RUN_ACTIVE", "a run is already in progress for this conversation") from None
         self._cancels[run_id] = asyncio.Event()
-        task = asyncio.get_running_loop().create_task(
-            self._run(conversation, run_id, text, scope, run_model=run_model,
-                      provider_id=provider_id, budget=budget, attachments=attachments, delegation=delegation)
-        )
+        policy_token = active_resource_limits.set(limits)
+        try:
+            task = asyncio.get_running_loop().create_task(
+                self._run(conversation, run_id, text, scope, run_model=run_model,
+                          provider_id=provider_id, budget=budget, attachments=attachments, delegation=delegation)
+            )
+        finally:
+            active_resource_limits.reset(policy_token)
         self._tasks[run_id] = task
         task.add_done_callback(lambda _task: (self._tasks.pop(run_id, None), self._cancels.pop(run_id, None),
                                               self._module_tools.pop(run_id, None),
@@ -635,8 +620,9 @@ class Runtime:
                        attachments: list[dict[str, Any]] | None = None,
                        delegation: RunDelegation | None = None, provider_id: str | None = None) -> None:
         active_budget = budget or resolve_strategy_budget(self.settings, None)
-        max_turns = int(active_budget["max_turns"])
-        context_chars = int(active_budget["context_chars"])
+        max_turns = active_budget["max_turns"]
+        context_chars = active_budget["context_chars"]
+        limits = active_budget.get("resource_limits") or self.settings.default_subagent_limits()
         conversation_id = conversation["id"]
         redact = self._cleaner(workspace)
         notes: list[dict] = []  # host notices for the model, in the order they arose
@@ -775,13 +761,13 @@ class Runtime:
         except ToolError as error:
             raise _Stop("FAILED", f"Core's rules or tool definitions could not be read ({error.code})") from None
         specs += await self._module_specs(conversation_id, run_id, workspace)
-        pool = None
-        if delegation is not None:
-            run_model = run_model.with_output_limit(delegation.limits.parent_output_tokens)
-            pool = subagents.BudgetPool(delegation.limits, run_model.settings.max_tokens)
+        run_model = run_model.with_output_limit(limits.parent_output_tokens)
+        pool = subagents.BudgetPool(limits, run_model.settings.max_tokens) if (
+            delegation is not None or limits.token_budget is not None or limits.max_requests is not None
+        ) else None
         history = self._history(conversation_id) + notes
         run_start = len(history)
-        for turn_number in range(1, max_turns + 1):
+        for turn_number in count(1) if max_turns is None else range(1, max_turns + 1):
             self._check_cancel(run_id)
             self._fit(history, run_start, context_chars)
             instructions = (PREAMBLE + "\n# Research rules of BioHarness Core\n" + rules
@@ -789,7 +775,7 @@ class Runtime:
                             + json.dumps(redact(last), ensure_ascii=False))
             turn_state = last
             offered = (delegation is not None and pool is not None and pool.can_delegate()
-                       and pool.batch_capacity(pending_parent_requests=1) > 0
+                       and pool.batch_capacity(pending_parent_requests=1) != 0
                        and self._delegation_step(last))
             turn_specs = specs + [subagents.spec_for_batch(pool.batch_capacity(pending_parent_requests=1))] if offered and pool else specs
             reads_offered = delegation is not None and pool is not None and pool.children > 0
@@ -809,8 +795,10 @@ class Runtime:
                                      "step; prefer direct execution for simple or dependent work.")
             turn = await self._model_op(conversation_id, run_id, turn_number,
                                         self._scrub(instructions, run_model.settings.api_key),
-                                        history, turn_specs, run_model, budget_pool=pool, provider_id=provider_id)
-            history.append({"role": "assistant", "text": turn.text, "tool_calls": [
+                                        history, turn_specs, run_model, budget_pool=pool, provider_id=provider_id,
+                                        compaction_tokens=limits.context_compaction_tokens,
+                                        compaction_keep_tokens=limits.context_compaction_keep_tokens)
+            history.append({"role": "assistant", "text": turn.text, "usage": turn.usage, "tool_calls": [
                 {"id": call.id, "name": call.name, "arguments": call.arguments if call.arguments is not None else {}}
                 for call in turn.tool_calls]})
             if not turn.tool_calls:
@@ -873,11 +861,18 @@ class Runtime:
         raise _Stop("INTERRUPTED", "technical turn limit reached")
 
     def _history(self, conversation_id: str) -> list[dict]:
-        """The user's messages and the model's answers so far, most recent first within a
-        character bound. Earlier tool traffic is not replayed: Core's state carries the work."""
+        """Reconstruct retained user messages and model answers without a host history quota.
+        Core remains authoritative; historical tool calls are not replayed."""
         items: list[dict] = []
-        used = 0
         for event in reversed(self.ledger.events(conversation_id)):
+            if event["type"] == "context.compacted":
+                data = event["data"]
+                if data.get("parent_operation_id") is None and isinstance(data.get("history"), list):
+                    # A derived model context checkpoint, not a replacement for
+                    # any original event. Never reuse child context as parent context.
+                    items.extend(reversed(data["history"]))
+                    break
+                continue
             if event["type"] == "user.message":
                 item = {"role": "user", "text": event["data"]["text"]}
                 atts = event["data"].get("attachments")
@@ -894,9 +889,6 @@ class Runtime:
                 continue
             if not isinstance(item["text"], str):
                 continue  # an oversized entry kept only as a stand-in
-            used += len(item["text"])
-            if items and used > HISTORY_CHARS:
-                break
             items.append(item)
         return list(reversed(items))
 
@@ -950,7 +942,9 @@ class Runtime:
     def _fit(self, history: list[dict], run_start: int, max_chars: int | None = None) -> None:
         """Keep this run's tool traffic within the configured bound by dropping the oldest tool
         results first. Core's current state is always given in full with every request."""
-        limit = max_chars if max_chars is not None else self.settings.model_context_chars
+        limit = max_chars
+        if limit is None:
+            return
         def size() -> int:
             return sum(len(json.dumps(item, ensure_ascii=False, default=str)) for item in history[run_start:])
 
@@ -1032,7 +1026,8 @@ class Runtime:
         try:
             if call.arguments is None:
                 raise ValueError("missing arguments")
-            if len(json.dumps(call.arguments, ensure_ascii=False)) > delegation.limits.child_context_chars:
+            if (delegation.limits.child_context_chars is not None
+                    and len(json.dumps(call.arguments, ensure_ascii=False)) > delegation.limits.child_context_chars):
                 raise ValueError("arguments too large")
             batch = subagents.Delegation.model_validate(
                 call.arguments, context={"max_tasks": pool.batch_capacity()})
@@ -1079,7 +1074,7 @@ class Runtime:
         child_model = delegation.child_model
         context = self._scrub(redact(context), child_model.settings.api_key)
         context_json = json.dumps(context, ensure_ascii=False)
-        if len(context_json) > delegation.limits.child_context_chars:
+        if delegation.limits.child_context_chars is not None and len(context_json) > delegation.limits.child_context_chars:
             return {"host_error": "Current Core context exceeds the bounded delegation size; work directly."}, fresh, False
 
         # No recursive delegation, no Core calls, no arbitrary shell. A tool is
@@ -1184,7 +1179,9 @@ class Runtime:
         # Parent's remaining tool calls were proposed BEFORE seeing these results.
         # Always let the parent assess the candidate evidence in a fresh model turn
         # before it may choose any Core mutation or further tool operation.
-        inline_limit = min(12_000, max(2_000, context_chars // 4))
+        # A bounded inline preview is not a scientific result limit; all records
+        # remain independently readable by exact identity.
+        inline_limit = 12_000 if context_chars is None else min(12_000, max(2_000, context_chars // 4))
         inline = len(json.dumps(results, ensure_ascii=False)) <= inline_limit
         visible_results = results if inline else {"omitted_by_host": True, "count": len(results)}
         return {"batch_id": batch_id, "results": visible_results,
@@ -1214,22 +1211,25 @@ class Runtime:
         correcting_report = False
         history = [{"role": "user", "text": json.dumps({
             "core_context": context, "assigned_task": task}, ensure_ascii=False)}]
-        instructions = subagents.CHILD_INSTRUCTIONS
         limits = pool.limits
+        instructions = subagents.child_instructions(limits)
         child_model = run_model.with_output_limit(limits.child_output_tokens)
         try:
             async with asyncio.timeout(limits.timeout_seconds):
-                for turn_number in range(1, limits.max_child_turns + 1):
+                for turn_number in count(1) if limits.max_child_turns is None else range(1, limits.max_child_turns + 1):
                     self._check_cancel(run_id)
                     self._fit(history, 1, limits.child_context_chars)
-                    if len(json.dumps(history, ensure_ascii=False, default=str)) > 2 * limits.child_context_chars:
+                    if (limits.child_context_chars is not None and
+                            len(json.dumps(history, ensure_ascii=False, default=str)) > 2 * limits.child_context_chars):
                         reason = "Delegate context limit reached."
                         state = "FAILED"
                         break
                     turn = await self._model_op(conversation_id, run_id, turn_number, instructions,
                                                 history, [] if correcting_report else specs, child_model,
                                                 parent_operation_id=child_id, budget_pool=pool,
-                                                provider_id=provider_id)
+                                                provider_id=provider_id,
+                                                compaction_tokens=limits.context_compaction_tokens,
+                                                compaction_keep_tokens=limits.context_compaction_keep_tokens)
                     candidate_text = self._scrub(redact(turn.text), run_model.settings.api_key)
                     if candidate_text.strip():
                         last_text = candidate_text
@@ -1240,16 +1240,19 @@ class Runtime:
                         break
                     if not turn.tool_calls:
                         try:
-                            report, envelope = subagents.parse_child_report(candidate_text)
+                            report, envelope = subagents.parse_child_report(candidate_text, limits)
                             validation_attempts.append({"turn": turn_number, "status": "accepted",
                                                         "envelope": envelope})
                             state, reason = "SUCCEEDED", "Structured candidate report received."
                         except subagents.ReportFormatError as error:
                             validation_attempts.append({"turn": turn_number, "status": "rejected",
                                                         "errors": error.errors})
-                            state, reason = "FAILED", "Delegate did not return a valid bounded report."
-                            if turn_number < limits.max_child_turns:
-                                # Existing request/token/turn/time budgets also bound correction.
+                            state, reason = "FAILED", "Delegate did not return a valid report."
+                            repeated = correcting_report and any(
+                                item.get("role") == "assistant" and item.get("text") == candidate_text
+                                for item in history)
+                            if not repeated and (limits.max_child_turns is None or turn_number < limits.max_child_turns):
+                                # An identical invalid response is no progress, not a numeric quota.
                                 # Do not rerun investigations or dispatch tools while reformatting.
                                 if candidate_text.strip():
                                     history.append({"role": "assistant", "text": candidate_text, "tool_calls": []})
@@ -1257,10 +1260,11 @@ class Runtime:
                                 correcting_report = True
                                 continue
                         break
-                    if len(turn.tool_calls) > limits.max_child_tool_calls_per_turn:
+                    if (limits.max_child_tool_calls_per_turn is not None and
+                            len(turn.tool_calls) > limits.max_child_tool_calls_per_turn):
                         state, reason = "FAILED", "Delegate proposed too many calls in a single turn."
                         break
-                    history.append({"role": "assistant", "text": turn.text,
+                    history.append({"role": "assistant", "text": turn.text, "usage": turn.usage,
                                     "tool_calls": [{"id": c.id, "name": c.name,
                                                     "arguments": c.arguments if c.arguments is not None else {}}
                                                    for c in turn.tool_calls]})
@@ -1299,8 +1303,8 @@ class Runtime:
                 observed["report_validation"] = bounded(validation_attempts, 12_000)
                 observed["report_validation_count"] = len(validation_attempts)
             if not report and last_text:
-                observed["unstructured_output"] = last_text[:subagents.MAX_CHILD_RESULT_CHARS]
-                observed["output_truncated"] = len(last_text) > subagents.MAX_CHILD_RESULT_CHARS
+                observed["unstructured_output"] = last_text
+                observed["output_truncated"] = False
             # Keep the bounded candidate in its existing independent terminal event.
             # A large batch's aggregate preview may be omitted, never its individual report.
             if report and state == "SUCCEEDED":
@@ -1316,10 +1320,76 @@ class Runtime:
         return observed
 
     # ---- operations --------------------------------------------------------
+    async def _compact_context(self, conversation_id: str, run_id: str,
+                               history: list[dict], instructions: str, specs: list[ToolSpec],
+                               run_model: ModelClient, threshold: int | None,
+                               keep_tokens: int | None, parent_operation_id: str | None,
+                               pool: subagents.BudgetPool | None, provider_id: str | None) -> None:
+        if threshold is None or context_tokens(history, instructions, specs) <= threshold:
+            return
+        reservation = None
+        if pool is not None:
+            reservation = pool.reserve(instructions, history, [], parent_operation_id is not None,
+                                       run_model.settings.max_tokens, provider_id=provider_id,
+                                       model=run_model.settings.name)
+            if reservation is None:
+                raise _Stop("INTERRUPTED", "explicit model request or token budget exhausted")
+        operation_id = self.ledger.start_operation(run_id, "model", run_model.settings.name,
+                                                   parent_operation_id)
+        identity = {"parent_operation_id": parent_operation_id, "purpose": "context_compaction",
+                    **({"provider_id": provider_id} if provider_id else {})}
+        self._emit(conversation_id, run_id, "operation.started", {
+            "operation_id": operation_id, "kind": "model", "name": run_model.settings.name,
+            "initiator": "host", **identity})
+        job = asyncio.ensure_future(run_model.compact_history(history, instructions, specs, threshold, keep_tokens))
+        cancelled = asyncio.ensure_future(self._cancels[run_id].wait())
+        state, detail = "CANCELLED", {"note": "compaction cancelled; original context retained"}
+        performed = None
+        try:
+            await asyncio.wait({job, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+            if not job.done():
+                raise _Stop("CANCELLED", "cancelled at the user's request")
+            try:
+                performed = job.result()
+                detail = {k: performed[k] for k in ("before_tokens", "after_tokens", "requests", "usage")}
+                detail["applied"] = performed["history"] is not None
+                state = "SUCCEEDED"
+                if performed["history"] is not None:
+                    clean = self._scrub(performed["history"], run_model.settings.api_key)
+                    self._emit(conversation_id, run_id, "context.compacted", {
+                        "operation_id": operation_id, **identity, "threshold_tokens": threshold,
+                        "before_tokens": performed["before_tokens"], "after_tokens": performed["after_tokens"],
+                        "history": clean, "scientific_verification": "unverified_summary"})
+                    history[:] = clean
+            except Exception as exc:
+                state, detail = "FAILED", {"error": {"code": "COMPACTION_FAILED",
+                    "message": type(exc).__name__}, "note": "original context retained"}
+                self._emit(conversation_id, run_id, "notice", {"source": "host",
+                    "code": "COMPACTION_FAILED", "text": "Context compaction failed; original context retained."})
+        finally:
+            cancelled.cancel()
+            if not job.done():
+                job.cancel()
+            await asyncio.gather(job, cancelled, return_exceptions=True)
+            if pool is not None and reservation is not None:
+                # A safe cutoff may need no API request. Do not invent usage.
+                if performed is not None and performed["requests"] == 0:
+                    pool.reserved -= reservation.tokens
+                    pool.requests -= 1
+                else:
+                    pool.settle(reservation, detail.get("usage"))
+                detail["shared_budget"] = pool.observed()
+            self._finish_operation(operation_id, state, {**identity, **detail})
+
     async def _model_op(self, conversation_id: str, run_id: str, turn_number: int, instructions: str,
                         history: list[dict], specs: list[ToolSpec], run_model: ModelClient,
                         *, parent_operation_id: str | None = None,
-                        budget_pool: subagents.BudgetPool | None = None, provider_id: str | None = None):
+                        budget_pool: subagents.BudgetPool | None = None, provider_id: str | None = None,
+                        compaction_tokens: int | None = None, compaction_keep_tokens: int | None = None):
+        await self._compact_context(conversation_id, run_id, history, instructions, specs, run_model,
+                                    compaction_tokens, compaction_keep_tokens, parent_operation_id,
+                                    budget_pool, provider_id)
+        self._check_cancel(run_id)
         reservation = None
         if budget_pool is not None:
             reservation = budget_pool.reserve(instructions, history, specs, parent_operation_id is not None,
@@ -1545,7 +1615,7 @@ class Runtime:
         try:
             result = await mcp_tools.call_tool(
                 self._module_routes[run_id][server], call.name, arguments,
-                timeout=self.settings.module_tool_timeout_seconds,
+                timeout=current_resource_limits(self.settings).module_tool_timeout_seconds,
                 env_passthrough=self.settings.tool_env_passthrough, cwd=str(workspace.path),
                 **({"reviewed_spec": _spec} if parent_operation_id is not None else
                    {"expected_spec": _spec} if isinstance(self._module_routes[run_id][server], mcp_tools.PinnedHub)

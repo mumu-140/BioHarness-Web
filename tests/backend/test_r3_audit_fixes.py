@@ -248,10 +248,7 @@ def test_audit3_budgets_continuation_strategy_and_midwork_recovery(tmp_path: Pat
     from bioharness_web.runtime import run_strategies
     default_s = Settings(service_id="s", workspaces={}, access_token=TOKEN)
     by_strat = {s["id"]: s for s in run_strategies(default_s)}
-    assert by_strat["concise"]["max_turns"] >= 24
-    assert by_strat["concise"]["context_chars"] >= 120_000
-    assert by_strat["thorough"]["max_turns"] >= 80
-    assert by_strat["thorough"]["context_chars"] >= 360_000
+    assert all(s["max_turns"] is None and s["context_chars"] is None for s in by_strat.values())
 
     # 1. Single mid-work pause completes cleanly without unnecessary interruption
     script = Script(
@@ -295,7 +292,7 @@ def test_audit3_budgets_continuation_strategy_and_midwork_recovery(tmp_path: Pat
         ev2 = h.events(cid)
         started_events = [e["data"] for e in ev2 if e["type"] == "run.started"]
         assert started_events[-1]["strategy"] == "thorough"
-        assert started_events[-1]["max_turns"] >= 80
+        assert started_events[-1]["max_turns"] is None
         assert finished(ev2)[-1]["state"] == "FINISHED"
         assert h.now(state2["conversation"]["request_id"])["phase"] == "DELIVERED"
 

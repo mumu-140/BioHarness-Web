@@ -10,6 +10,8 @@ Strict architectural boundaries:
 """
 from __future__ import annotations
 
+from .settings import current_resource_limits
+
 import hashlib
 import json
 import logging
@@ -648,7 +650,7 @@ def _persist_literature_pdfs(
     out_dir: Path,
     payload: dict[str, Any],
     *,
-    max_upload_bytes: int,
+    max_upload_bytes: int | None,
     save_output: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Preserve the exact file named by each module-owned download record.
@@ -709,9 +711,9 @@ def _persist_literature_pdfs(
                             opened = Path(os.readlink(f"/proc/self/fd/{fh.fileno()}"))
                             if opened != resolved or not stat.S_ISREG(st.st_mode):
                                 raise ValueError("DOWNLOAD_PATH_CHANGED")
-                            if not 0 < st.st_size <= max_upload_bytes:
+                            if st.st_size <= 0 or (max_upload_bytes is not None and st.st_size > max_upload_bytes):
                                 raise ValueError("DOWNLOAD_SIZE_LIMIT")
-                            data = fh.read(max_upload_bytes + 1)
+                            data = fh.read() if max_upload_bytes is None else fh.read(max_upload_bytes + 1)
                             end = os.fstat(fh.fileno())
                             if len(data) != st.st_size or end.st_mtime_ns != st.st_mtime_ns or end.st_ctime_ns != st.st_ctime_ns:
                                 raise ValueError("DOWNLOAD_CHANGED")
@@ -842,7 +844,7 @@ async def run_literature_cli(
         try:
             argv = [*await module_bindings.resolve_cli(settings, workspace, "literature", operation,
                                                        settings.literature_cli), *argv[1:]]
-            payload = await runner.run_json(argv, timeout=min(120.0, settings.module_tool_timeout_seconds))
+            payload = await runner.run_json(argv, timeout=current_resource_limits(settings).module_tool_timeout_seconds)
             if not isinstance(payload, dict):
                 raise ToolError("TOOL_BAD_OUTPUT", "bioharness-literature did not return a JSON object")
         except ToolError as exc:
@@ -886,7 +888,7 @@ async def run_literature_cli(
                     pass
             saved_pdfs, final_payload = _persist_literature_pdfs(
                 workspace, out_dir, raw_downloads,
-                max_upload_bytes=settings.max_upload_bytes, save_output=save_output)
+                max_upload_bytes=current_resource_limits(settings).max_upload_bytes, save_output=save_output)
             retention = final_payload["retention"]
             if retention["status"] == "MANIFEST_UNAVAILABLE":
                 save_note = "模块未返回可核对的下载条目，不能确认 PDF 完整留存。"
@@ -1071,7 +1073,7 @@ async def run_statistics_report_binding(
         try:
             argv = [*await module_bindings.resolve_cli(settings, workspace, "statistics", action,
                                                        settings.statistics_cli), *argv[1:]]
-            stdout, stderr, returncode = await runner.run_raw(argv, timeout=min(60.0, settings.tool_timeout_seconds))
+            stdout, stderr, returncode = await runner.run_raw(argv, timeout=current_resource_limits(settings).tool_timeout_seconds)
         except ToolError as exc:
             if ledger is not None and ledger_ev_id is not None:
                 ledger.finish_module_operation(
@@ -1277,7 +1279,7 @@ async def run_protein_methods_cli(
         try:
             argv = [*await module_bindings.resolve_cli(settings, workspace, "protein-methods", operation,
                                                        settings.protein_cli), *argv[1:]]
-            result = await runner.run_json(argv, timeout=min(120.0, settings.module_tool_timeout_seconds))
+            result = await runner.run_json(argv, timeout=current_resource_limits(settings).module_tool_timeout_seconds)
             if not isinstance(result, dict):
                 raise ToolError("TOOL_BAD_OUTPUT", "bioharness-protein-methods did not return a JSON object")
         except ToolError as exc:

@@ -96,6 +96,7 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     await page.setViewportSize({ width: 1024, height: 800 });
     await page.getByTestId('bh-header-models-btn').click();
     await page.getByTestId('bh-subagent-limits').waitFor();
+    await page.getByTestId('bh-subagent-limits').locator('summary').click();
     const limit = key => page.getByTestId('bh-subagent-limit-' + key);
     const configured = { max_concurrency: 12, token_budget: 50000000, timeout_seconds: 7200,
       child_output_tokens: 32768, parent_reserve_percent: 0 };
@@ -117,6 +118,7 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByTestId('bh-header-models-btn').click();
     await page.getByTestId('bh-subagent-limits').waitFor();
+    await page.getByTestId('bh-subagent-limits').locator('summary').click();
     for (const [key, value] of Object.entries(configured)) {
       assert.equal(await limit(key).inputValue(), String(value));
     }

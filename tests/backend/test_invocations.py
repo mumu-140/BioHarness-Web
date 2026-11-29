@@ -70,7 +70,7 @@ def test_timeline_has_real_identity_bounded_payload_and_no_scientific_inference(
     assert page["next_before"] is None
 
 
-def test_delegate_report_read_is_exact_even_if_the_aggregate_is_omitted(host):
+def test_delegate_report_read_is_exact_with_full_aggregate(host):
     client, runtime, conversation = host
     ledger = runtime.ledger
     cid, req = conversation["id"], conversation["request_id"]
@@ -96,7 +96,7 @@ def test_delegate_report_read_is_exact_even_if_the_aggregate_is_omitted(host):
     ledger.finish_run_event(rid, "FINISHED", "fixture")
     page = client.get(url(conversation) + "/invocations", headers=AUTH).json()
     aggregate = next(x for x in page["items"] if x["id"] == batch)
-    assert aggregate["output"]["omitted"] is True
+    assert aggregate["output"] == outputs
     for output in outputs:
         manifest = output["report_artifact"]
         endpoint = url(conversation) + f"/runs/{rid}/subagents/{manifest['operation_id']}/report"
@@ -244,7 +244,7 @@ def test_oversized_record_and_credentials_are_not_reconstructed_or_leaked(host):
     response = client.get(url(conversation) + "/invocations", headers=AUTH)
     assert KEY not in response.text and TOKEN not in response.text
     assert workspace_path not in response.text
-    assert response.json()["items"][1]["output"]["omitted"] is True
+    assert response.json()["items"][1]["output"] == {"blob": "x" * 100_000}
 
 
 def test_projection_routes_keep_existing_access_and_workspace_boundaries(host):

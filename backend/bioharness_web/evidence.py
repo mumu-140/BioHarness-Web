@@ -10,6 +10,8 @@ is reported separately; neither says anything about scientific validity.
 """
 from __future__ import annotations
 
+from .settings import active_resource_limits
+
 import csv
 import hashlib
 import io
@@ -430,8 +432,11 @@ def table_page(
         result["unavailable_reason"] = "TABLE_PARSE_ERROR"
         return result
 
-    if len(header) > TABLE_MAX_COLUMNS:
-        header = header[:TABLE_MAX_COLUMNS]
+    policy = active_resource_limits.get()
+    max_columns = policy.table_max_columns if policy else None
+    max_cell = policy.table_max_cell_chars if policy else None
+    if max_columns is not None and len(header) > max_columns:
+        header = header[:max_columns]
         columns_truncated = True
     else:
         columns_truncated = False
@@ -452,8 +457,8 @@ def table_page(
                 record: dict[str, Any] = {"__row_index": seen_data_rows + 1}
                 for idx, col in enumerate(columns):
                     val = raw_row[idx] if idx < len(raw_row) else ""
-                    if len(val) > TABLE_MAX_CELL_CHARS:
-                        val = val[:TABLE_MAX_CELL_CHARS] + "…"
+                    if max_cell is not None and len(val) > max_cell:
+                        val = val[:max_cell] + "…"
                         cells_truncated = True
                     record[col["id"]] = val
                 page_rows.append(record)

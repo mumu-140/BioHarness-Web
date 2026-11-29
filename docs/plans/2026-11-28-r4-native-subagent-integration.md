@@ -285,3 +285,38 @@ S5 仍开放：核对既有 S3 实际 DeepSeek 网关两条 HTTP 200、served mo
 **S5 第二阶段首轮：真实父模型公开数据 pilot（2026-11-29）。** 候选 b7ebce3，隔离 Web/public Core CLI/native Pydantic AI Direct；通过先前获授权的同主机常规 Provider 配置入口使用 DeepSeek，不复制凭据、不改生产配置。实际 served model 为 deepseek-v4.1-flash-1017，默认 effort。公开已知 R datasets::PlantGrowth（[R documentation](https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/PlantGrowth.html)，[30-row data](https://github.com/vincentarelbundock/Rdatasets/blob/master/csv/datasets/PlantGrowth.csv)；输入 CSV SHA-256 dace88fb1b5455476bcb285bf4905e856d55591064f66c67bc0a81cec4e3d00a），两个处理相对同一对照的均值、绝对及百分比差异与 pooled masking。独立 Decimal 复算锁定 11 项数值；本题是小规模公开数据校验，不属于 Eval 正式盲测。相同问题、模型、4096 单次输出上限、测试请求与保守传输边界；非相同实际总 Token、非同墙钟时间实验。OFF 初次测试在 wire 前发现模型配置默认 slot 未继承测试设置的输出 cap，0 次请求；仅在隔离夹具使用现有 ModelClient.reconfigure 显式配置相同 cap 后重测，保留首次失败。ON 3 次实际 HTTP 200，全部为父模型，Core plan 与一次 submit 成功；第三次上游 stop=length，Web PROVIDER_INCOMPLETE，Run FAILED / Core WORK，62.246 s，0 活动 Run，无候选最终答案，不评分。OFF 重测 5 次实际 HTTP 200，全部父模型，Run FINISHED / Core DELIVERED，83.010 s，11/11 数值正确，明确区分描述性统计与未执行的推断/机制，未产生独立科研复核或可重跑计算脚本。网关用量（含 cache read）OFF 70595 输入 + 14288 输出 = 84883，Web 一致；ON 27518 输入 + 11251 输出 = 38769，Web 仅报告两个完整请求的 15408+7155=22563，第三次未确认用量保守保留 50510、unknown_requests=1、reserved=0；真实网关差额 16206，不将 reservation 视为真实消费。合计实际网关 123652 tokens，不重复计 reasoning。无实际子任务派发，无法证明 Subagent 科研收益，也不能以输出截断造成的差异判定 ON 科研能力较差。
 
 正式 Eval 预检：现有 PaperQA 本地 checkout c692d0d 与 LitQA2 frozen 57e89f7 不符，后者在该本地 checkout 未检出；已发现的 BixBench3 仓库与 frozen v1.5 不同。未确认其他 source staging 或官方评价入口，未改写数据、下载大规模 capsule 或读隐藏 Gold。后续优先采用符合当前模型实际输出需求的可配置上限，在相同约束下验证简单负例与真正可独立分解的复杂任务，分开冻结同总预算与同墙钟实验；正式 Eval 必须先核实原始数据版本、授权和原生 evaluator。显式 effort、真实 owner-confirmed version 仍未验证。S5 工程通过，科学效果未通过验收，不开启生产或合并。所有本轮输入、独立 reference/score、Core 公开最终响应、脱敏网关收据与失败记录保存在独立私有验收目录。
+
+
+### Owner-approved resource policy revision (2026-11-29)
+
+Resource quotas are optional settings, never implicit scientific termination criteria.
+The existing model configuration store owns nullable resource fields; blank means no
+BioHarness quota. Legacy automatically seeded quotas are inactive until explicitly
+configured. The same policy applies to OFF, ON and AUTO, and is snapshotted at run
+admission. The advanced settings section is collapsed by default. Configured provider
+and physical limits still apply; authentication, path/evidence custody, identity,
+cancellation, and Core scientific decisions are unchanged. Bounded previews are not
+scientific result limits; full recorded tool responses and candidate reports remain
+in Ledger. Previously omitted historical bytes cannot be reconstructed.
+
+Context compaction is the owner-approved automatic exception: default trigger
+256000 estimated tokens, configurable or disabled. Reuse official
+pydantic-ai-harness 0.75.0 SummarizingCompaction with pydantic-ai-slim 2.75.0
+(MIT; upstream ffbcf3ec5fbf4cf2044ebb7366e3554c82e27a5f).
+The verified PyPI wheel SHA-256 is
+f8b0444375ee74d05660d3ce200face6b681c94a6356918a57daa8903c3ce6bd.
+Its text-only summary call has no scientific tools; default retained-tail target
+is half the configured trigger. Token counts may be estimated when provider
+usage is unavailable; if a safe smaller context cannot be produced, retain the
+original rather than inventing or discarding evidence. Derived checkpoints are
+not scientific findings, never replace the original events, and child
+checkpoints cannot replace the parent context.
+
+Candidate isolated from 95d468c. Focused Python acceptance 48/48, subsequent
+regression recheck 5/5, TypeScript and host Jest 58/58 passed. Earlier full
+regression was started before the old fixed-quota assertions were revised and
+does not constitute acceptance of this candidate. Full final-source regression,
+browser advanced settings acceptance, real-provider long-context behavior,
+external Core/Modules limits, and deployment remain open. S5 must be revalidated
+after this policy change. No new real-provider request, Core/Modules/Eval
+modification, main merge, or production deployment.

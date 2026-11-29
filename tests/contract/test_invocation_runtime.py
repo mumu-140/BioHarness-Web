@@ -27,7 +27,7 @@ def test_actual_module_discovery_and_structured_calls_survive_restart(tmp_path):
         assert [(item["name"], item["state"]) for item in calls] == [
             ("big_structured", "SUCCEEDED"), ("structured_error", "FAILED"), ("structured", "SUCCEEDED")]
         assert all(item["server"] == "fixture" for item in calls)
-        assert calls[0]["output"]["structured_content"]["omitted"] is True
+        assert calls[0]["output"]["structured_content"] == {"blob": "x" * 200_000}
         assert calls[1]["output"]["structured_content"] == {"error": "fixture failure"}
         assert calls[2]["output"]["structured_content"]["use"] == "not recorded"
         assert calls[2]["output"]["structured_content"]["execution_verified"] is False

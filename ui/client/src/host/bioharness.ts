@@ -42,8 +42,8 @@ export interface RunStrategyOption {
   id: 'standard' | 'concise' | 'thorough';
   label: string;
   label_en: string;
-  max_turns: number;
-  context_chars: number;
+  max_turns: number | null;
+  context_chars: number | null;
   description: string;
 }
 
@@ -78,7 +78,7 @@ export interface WorkspaceInputsResponse {
   workspace: string;
   upload_enabled: boolean;
   upload_disabled_reason: string | null;
-  max_upload_bytes: number;
+  max_upload_bytes: number | null;
   allowed_extensions: string[];
   files: WorkspaceInputFile[];
   truncated: boolean;
@@ -530,7 +530,7 @@ export interface ProviderItem {
   api_key_masked: string;
   models: string[];
   enabled: boolean;
-  timeout_seconds: number;
+  timeout_seconds: number | null;
   source: 'env' | 'user';
 }
 
@@ -568,19 +568,41 @@ export interface PresetItem {
 }
 
 export interface SubagentLimits {
-  max_concurrency: number;
-  max_children: number;
-  max_requests: number;
-  max_child_turns: number;
-  max_parent_turns: number;
-  token_budget: number;
-  timeout_seconds: number;
-  child_output_tokens: number;
-  parent_output_tokens: number;
-  child_context_chars: number;
-  max_child_tool_calls_per_turn: number;
-  parent_reserve_requests: number;
-  parent_reserve_percent: number;
+  max_concurrency: number | null;
+  max_children: number | null;
+  max_requests: number | null;
+  max_child_turns: number | null;
+  max_parent_turns: number | null;
+  token_budget: number | null;
+  timeout_seconds: number | null;
+  child_output_tokens: number | null;
+  parent_output_tokens: number | null;
+  child_context_chars: number | null;
+  max_child_tool_calls_per_turn: number | null;
+  parent_reserve_requests: number | null;
+  parent_reserve_percent: number | null;
+  context_compaction_tokens: number | null;
+  context_compaction_keep_tokens: number | null;
+  parent_context_chars: number | null;
+  tool_timeout_seconds: number | null;
+  core_call_timeout_seconds: number | null;
+  core_read_timeout_seconds: number | null;
+  module_tool_timeout_seconds: number | null;
+  cli_output_bytes: number | null;
+  cli_concurrency: number | null;
+  max_message_chars: number | null;
+  max_attachments: number | null;
+  max_upload_bytes: number | null;
+  max_listed_files: number | null;
+  table_max_columns: number | null;
+  table_max_cell_chars: number | null;
+  report_max_chars: number | null;
+  report_item_max_chars: number | null;
+  report_max_findings: number | null;
+  report_max_evidence_refs: number | null;
+  report_max_counterevidence: number | null;
+  report_max_limitations: number | null;
+  report_max_unresolved_questions: number | null;
 }
 
 export interface ModelConfigResponse {
@@ -596,8 +618,11 @@ export interface ModelConfigResponse {
       type?: 'integer' | 'number';
       minimum?: number;
       maximum?: number;
+      exclusiveMinimum?: number;
+      anyOf?: Array<{ type?: string; minimum?: number; maximum?: number; exclusiveMinimum?: number }>;
     }>>;
   };
+  legacy_resource_limits?: Partial<SubagentLimits> | null;
   presets: PresetItem[];
 }
 
@@ -908,7 +933,7 @@ export async function saveModelConfig(payload: {
     clear_api_key?: boolean;
     models: string[];
     enabled: boolean;
-    timeout_seconds: number;
+    timeout_seconds: number | null;
   }>;
   slots: SlotsState;
   subagent_limits?: SubagentLimits;

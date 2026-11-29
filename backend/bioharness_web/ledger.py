@@ -96,8 +96,10 @@ def new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(8)}"
 
 
-def bounded(value: Any, max_chars: int = MAX_EVENT_CHARS) -> Any:
+def bounded(value: Any, max_chars: int | None = None) -> Any:
     """`value`, or a marked stand-in when its JSON form is too long to keep."""
+    if max_chars is None:
+        return value
     text = json.dumps(value, ensure_ascii=False, default=str)
     if len(text) <= max_chars:
         return value

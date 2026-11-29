@@ -11,7 +11,8 @@ dependencies = [
   "fastapi>=0.116,<1",
   "pydantic>=2.12,<3",
   "uvicorn[standard]>=0.35,<1",
-  "pydantic-ai-slim[openai]>=2.75,<3",
+  "pydantic-ai-slim[openai]==2.75.0",
+  "pydantic-ai-harness==0.75.0",
   "mcp>=2.3,<3",
 ]
 

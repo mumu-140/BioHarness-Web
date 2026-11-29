@@ -17,11 +17,9 @@ async def test_structured_module_result_is_retained_without_interpretation(tmp_p
         "evidence": [{"source": "fixture", "text": "synthetic only"}]}
 
 
-async def test_large_structured_output_is_explicitly_omitted(tmp_path):
+async def test_large_structured_output_is_retained(tmp_path):
     result = await call_tool(SERVER, "big_structured", {}, timeout=10, cwd=str(tmp_path))
-    assert result["structured_content"]["omitted"] is True
-    assert result["structured_content"]["characters"] > MAX_EVENT_CHARS
-    assert len(result["structured_content"]["head"]) <= 2000
+    assert result["structured_content"] == {"blob": "x" * 200_000}
 
 
 async def test_module_error_keeps_its_actual_structured_answer(tmp_path):

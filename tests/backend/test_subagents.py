@@ -80,14 +80,15 @@ def test_task_contract_rejects_model_supplied_identity_and_unbounded_batch():
 def test_child_report_prompt_uses_the_actual_validation_schema():
     schema = json.loads(CHILD_INSTRUCTIONS.split("Report JSON Schema:\n", 1)[1])
     assert schema == ChildReport.model_json_schema()
-    assert f"at most {MAX_CHILD_RESULT_CHARS} characters" in CHILD_INSTRUCTIONS
+    assert "maxItems" not in schema["properties"]["unresolved_questions"]
     assert schema["additionalProperties"] is False
-    assert schema["properties"]["unresolved_questions"]["maxItems"] == 4
     valid = {"summary": "A candidate finding.", "findings": [], "evidence_refs": [],
              "counterevidence": [], "limitations": [], "unresolved_questions": ["Unknown"] * 4}
     ChildReport.model_validate_json(json.dumps(valid))
-    with pytest.raises(ValidationError):
-        ChildReport.model_validate_json(json.dumps({**valid, "unresolved_questions": ["Unknown"] * 5}))
+    large = {**valid, "unresolved_questions": ["Unknown"] * 50, "findings": ["x" * 9000]}
+    assert parse_child_report(json.dumps(large))[0] == large
+    with pytest.raises(ReportFormatError):
+        parse_child_report(json.dumps(large), SubagentLimits(report_max_unresolved_questions=4))
 
 
 REPORT = {"summary": "表达量: 17 vs 23", "findings": ["A \"quoted\" value"],
@@ -142,7 +143,7 @@ def test_report_rejects_ambiguous_or_lossy_repairs(case, code):
     elif case == "oversize":
         raw = json.dumps({**REPORT, "findings": ["x" * 1200] * 6})
     with pytest.raises(ReportFormatError) as exc:
-        parse_child_report(raw)
+        parse_child_report(raw, SubagentLimits(report_max_unresolved_questions=4, report_max_chars=MAX_CHILD_RESULT_CHARS))
     assert code in [e["code"] for e in exc.value.errors]
     assert "private-untrusted" not in report_retry_notice(exc.value.errors)
     if case == "overfull":

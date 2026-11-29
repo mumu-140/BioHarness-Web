@@ -196,8 +196,7 @@ def test_model_override_validation_and_strategies(tmp_path: Path):
 
     strats = {s["id"]: s for s in run_strategies(settings)}
     assert set(strats) == {"standard", "concise", "thorough"}
-    assert strats["concise"]["max_turns"] < strats["standard"]["max_turns"]
-    assert strats["thorough"]["max_turns"] >= strats["standard"]["max_turns"]
+    assert all(x["max_turns"] is None and x["context_chars"] is None for x in strats.values())
 
 
 def test_ledger_conversations_returns_readable_first_message_and_updated_at(tmp_path: Path):

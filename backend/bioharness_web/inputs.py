@@ -6,6 +6,8 @@ inputs (`evidence_verified: false`), never Core-verified scientific evidence.
 """
 from __future__ import annotations
 
+from .settings import active_resource_limits
+
 import hashlib
 import os
 import re
@@ -85,11 +87,13 @@ def _iso_mtime(st: os.stat_result) -> str:
     return datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
 
 
-def list_workspace_inputs(workspace: Workspace, *, max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES) -> dict[str, Any]:
+def list_workspace_inputs(workspace: Workspace, *, max_upload_bytes: int | None = None) -> dict[str, Any]:
     redact = path_redactor(workspace)
     files: list[dict[str, Any]] = []
     seen_real: set[Path] = set()
     truncated = False
+    policy = active_resource_limits.get()
+    max_files = policy.max_listed_files if policy else None
 
     def scan_dir(base: Path, source_kind: str, max_depth: int) -> None:
         nonlocal truncated
@@ -125,7 +129,7 @@ def list_workspace_inputs(workspace: Workspace, *, max_upload_bytes: int = DEFAU
                 ext = entry.suffix.lower()
                 if ext not in ALLOWED_UPLOAD_EXTENSIONS:
                     continue
-                if len(files) >= MAX_LISTED_FILES:
+                if max_files is not None and len(files) >= max_files:
                     truncated = True
                     return
                 try:
@@ -170,7 +174,7 @@ def save_workspace_input(
     data: bytes,
     *,
     scope_id: str | None = None,
-    max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
+    max_upload_bytes: int | None = None,
 ) -> dict[str, Any]:
     if workspace.upload_root is None:
         raise InputError(
@@ -182,7 +186,7 @@ def save_workspace_input(
     safe_scope = sanitize_scope_segment(scope_id)
     if not data:
         raise InputError("INPUT_EMPTY", "文件内容为空，无法上传。", 422)
-    if len(data) > max_upload_bytes:
+    if max_upload_bytes is not None and len(data) > max_upload_bytes:
         raise InputError(
             "INPUT_TOO_LARGE",
             f"文件超过单文件上传上限（{max_upload_bytes // (1024 * 1024)} MiB）；大型数据集请保留在服务器存储并使用路径引用。",
@@ -340,10 +344,12 @@ def validate_attachments(
     """
     if not raw_items:
         return []
-    if len(raw_items) > MAX_ATTACHMENTS_PER_MESSAGE:
+    policy = active_resource_limits.get()
+    max_attachments = policy.max_attachments if policy else None
+    if max_attachments is not None and len(raw_items) > max_attachments:
         raise InputError(
             "TOO_MANY_ATTACHMENTS",
-            f"单条消息最多绑定 {MAX_ATTACHMENTS_PER_MESSAGE} 个研究资料附件。",
+            f"单条消息最多绑定 {max_attachments} 个研究资料附件。",
             422,
         )
     redact = path_redactor(workspace)

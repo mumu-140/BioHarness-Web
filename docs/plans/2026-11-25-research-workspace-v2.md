@@ -487,3 +487,14 @@ Old `frontend/` and superseded browser scripts are absent from the source tree; 
 ## 18. Change control
 
 This is the single active BioHarness-Web roadmap index (V2 delivery through V3 R1–R4). Keep stage status and cross-stage decisions here; the linked R3 and R4.1 detailed implementation plans each own only their respective subordinate checklist and acceptance summaries. No duplicated checklist, competing roadmap, repeated architecture plan or run-log document. Keep stable rules in AGENTS.md and architecture in docs/architecture.md.
+
+
+**R4.1 resource policy correction (2026-11-29).** The owner superseded the previous
+mandatory resource budgets: Web runtime resource quotas must be optional,
+unlimited by default, configurable in the existing collapsed advanced model
+settings, and independent of scientific completion. Automatic context compaction
+at 256000 estimated tokens is the explicit exception, using the fixed official
+Pydantic AI companion summarizer. Retain raw observations and authoritative
+Core context. See the existing R4.1 implementation plan for the isolated
+candidate and evidence. S5 engineering and scientific acceptance are reopened
+for the changed source; do not inherit previous full-regression acceptance.

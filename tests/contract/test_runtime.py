@@ -466,7 +466,7 @@ def test_module_tool_paths_stay_inside_the_workspace_and_results_are_bounded(tmp
         assert first["given"]["path"] == "$WORKSPACE/notes.txt" and first["cwd"] == "$WORKSPACE"
         assert json.loads(results[6]["text"])["given"]["path"] == "notes.txt"
         big = results[7]
-        assert len(big["text"]) == 60_000 and big["truncated_characters"] == 140_000
+        assert big["text"] == "x" * 200_000 and "truncated_characters" not in big
 
 
 def test_reading_another_request_does_not_move_the_conversation_to_it(tmp_path):

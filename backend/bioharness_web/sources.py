@@ -6,6 +6,8 @@ here computes step eligibility, requirement coverage or any scientific status.
 """
 from __future__ import annotations
 
+from .settings import current_resource_limits
+
 import asyncio
 import hashlib
 import json
@@ -262,7 +264,7 @@ class Sources:
         endpoint = self.settings.module_hubs.get(workspace.id)
         if endpoint is not None:
             return await mcp_tools.read_json_object(endpoint, "governance_" + view, selector,
-                timeout=self.settings.tool_timeout_seconds, max_bytes=self.runner.max_output_bytes)
+                timeout=current_resource_limits(self.settings).tool_timeout_seconds, max_bytes=current_resource_limits(self.settings).cli_output_bytes)
         argv = [self.settings.governance_cli, f"--workspace={workspace.path}", view]
         for name, value in selector.items():
             flag = "--" + name.replace("_", "-")

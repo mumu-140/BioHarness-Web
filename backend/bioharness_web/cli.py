@@ -11,6 +11,8 @@ import asyncio
 import json
 import logging
 import os
+from contextlib import nullcontext
+from .settings import active_resource_limits
 from typing import Sequence
 
 log = logging.getLogger(__name__)
@@ -37,7 +39,7 @@ class ToolError(Exception):
         self.message = message
 
 
-async def _read_bounded(stream: asyncio.StreamReader, limit: int, on_overflow) -> bytes | None:
+async def _read_bounded(stream: asyncio.StreamReader, limit: int | None, on_overflow) -> bytes | None:
     """The whole stream, or None once it exceeds the limit.
 
     It keeps reading (and discarding) to the end either way: an unread pipe
@@ -46,15 +48,15 @@ async def _read_bounded(stream: asyncio.StreamReader, limit: int, on_overflow) -
     chunks: list[bytes] = []
     total = 0
     while chunk := await stream.read(65536):
-        if total > limit:
+        if limit is not None and total > limit:
             continue
         total += len(chunk)
-        if total > limit:
+        if limit is not None and total > limit:
             chunks.clear()
             on_overflow()
         else:
             chunks.append(chunk)
-    return None if total > limit else b"".join(chunks)
+    return None if limit is not None and total > limit else b"".join(chunks)
 
 
 def _kill(process: asyncio.subprocess.Process) -> None:
@@ -86,9 +88,9 @@ class CliRunner:
     def __init__(
         self,
         *,
-        timeout_seconds: float = 60.0,
-        max_output_bytes: int = 16 * 1024 * 1024,
-        concurrency: int = 4,
+        timeout_seconds: float | None = None,
+        max_output_bytes: int | None = None,
+        concurrency: int | None = None,
         env_passthrough: Sequence[str] = (),
         core_cli: str | None = None,
     ):
@@ -96,7 +98,8 @@ class CliRunner:
         self.max_output_bytes = max_output_bytes
         self.env_passthrough = tuple(env_passthrough)
         self.core_cli = core_cli
-        self._slots = asyncio.Semaphore(concurrency)
+        self._concurrency = concurrency
+        self._slots: dict[int, asyncio.Semaphore] = {}
 
     async def run_json(self, argv: Sequence[str], stdin: dict | None = None, *,
                        timeout: float | None = None, empty_ok: bool = False) -> dict | None:
@@ -148,7 +151,14 @@ class CliRunner:
             reference = os.environ.get("BIOHARNESS_ADVISOR_BINDINGS")
             if reference:
                 env["BIOHARNESS_ADVISOR_BINDINGS"] = reference
-        async with self._slots:
+        policy = active_resource_limits.get()
+        concurrency = policy.cli_concurrency if policy is not None else self._concurrency
+        slots = (self._slots.setdefault(concurrency, asyncio.Semaphore(concurrency))
+                 if concurrency is not None else nullcontext())
+        effective_timeout = timeout if timeout is not None else (
+            policy.tool_timeout_seconds if policy is not None else self.timeout_seconds)
+        output_limit = policy.cli_output_bytes if policy is not None else self.max_output_bytes
+        async with slots:
             try:
                 process = await asyncio.create_subprocess_exec(
                     *argv,
@@ -161,7 +171,7 @@ class CliRunner:
                 raise ToolError("TOOL_UNAVAILABLE", f"{tool} could not be started") from None
             try:
                 stdout, stderr = await asyncio.wait_for(
-                    self._exchange(process, payload), timeout or self.timeout_seconds
+                    self._exchange(process, payload, output_limit), effective_timeout
                 )
             except asyncio.TimeoutError:
                 raise ToolError("TOOL_TIMEOUT", f"{tool} did not answer in time") from None
@@ -173,7 +183,7 @@ class CliRunner:
         return stdout, stderr, process.returncode
 
     async def _exchange(
-        self, process: asyncio.subprocess.Process, payload: bytes
+        self, process: asyncio.subprocess.Process, payload: bytes, output_limit: int | None
     ) -> tuple[bytes | None, bytes | None]:
         assert process.stdin and process.stdout and process.stderr
         try:
@@ -184,8 +194,8 @@ class CliRunner:
         finally:
             process.stdin.close()
         stdout, stderr = await asyncio.gather(
-            _read_bounded(process.stdout, self.max_output_bytes, lambda: _kill(process)),
-            _read_bounded(process.stderr, self.max_output_bytes, lambda: _kill(process)),
+            _read_bounded(process.stdout, output_limit, lambda: _kill(process)),
+            _read_bounded(process.stderr, output_limit, lambda: _kill(process)),
         )
         await process.wait()
         return stdout, stderr

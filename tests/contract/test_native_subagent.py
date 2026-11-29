@@ -113,7 +113,7 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
                    e["data"].get("kind") == "delegation")
         assert [r["status"] for r in end["output"]] == ["SUCCEEDED", "SUCCEEDED", "FAILED"]
         assert end["output"][2]["unstructured_output"].startswith("Unstructured")
-        assert len(end["output"][2]["report_validation"]) == 12
+        assert len(end["output"][2]["report_validation"]) == 2  # repeated identical invalid report: no progress
         assert all(a["status"] == "rejected" for a in end["output"][2]["report_validation"])
         assert end["shared_budget"]["reserved_tokens"] == 0
         assert all(r["report_sha256"] == subagents.digest({k: v for k, v in r.items()
@@ -149,11 +149,11 @@ def test_report_normalization_and_retry_share_child_budget_and_cannot_dispatch(t
         if counts[task] == 1:
             assert names(tools) == ["structured"]
             bad = json.loads(corrected)
-            bad["unresolved_questions"] = ["Unknown"] * 5
+            bad["unresolved_questions"] = "not an array"
             return {"text": json.dumps(bad)}
         assert tools == []
         assert "unresolved_questions" in messages[-1]["content"]
-        assert "too_long" in messages[-1]["content"]
+        assert "list_type" in messages[-1]["content"]
         assert any(m["role"] == "assistant" and "unresolved_questions" in m["content"] for m in messages)
         if task == "refused correction":
             return tool("structured", {})
@@ -184,7 +184,7 @@ def test_report_normalization_and_retry_share_child_budget_and_cannot_dispatch(t
         assert "report_artifact" not in outputs[2]
         assert outputs[0]["report_validation"] == [{"turn": 1, "status": "accepted", "envelope": "json_fence"}]
         assert outputs[1]["report_validation"] == [
-            {"turn": 1, "status": "rejected", "errors": [{"field": "unresolved_questions", "code": "too_long"}]},
+            {"turn": 1, "status": "rejected", "errors": [{"field": "unresolved_questions", "code": "list_type"}]},
             {"turn": 2, "status": "accepted", "envelope": "json"},
         ]
         assert outputs[2]["report_validation"][-1]["errors"] == [{"code": "correction_tool_call"}]

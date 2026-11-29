@@ -43,7 +43,7 @@ async def _http_session(endpoint: HubEndpoint):
     # redirects, model-provided URL or authentication fallback.
     async with httpx2.AsyncClient(
         headers={"Authorization": "Bearer " + endpoint.token},
-        trust_env=False, follow_redirects=False, timeout=httpx2.Timeout(600.0, connect=10.0),
+        trust_env=False, follow_redirects=False, timeout=httpx2.Timeout(None),
     ) as http:
         async with streamable_http_client(endpoint.url, http_client=http) as (read, write):
             async with ClientSession(read, write) as session:
@@ -82,7 +82,7 @@ class PinnedHub:
             self._session = None
             self._ready.set()
 
-    async def open(self, timeout: float = 30.0):
+    async def open(self, timeout: float | None = None):
         if self._owner is not None:
             raise RuntimeError("A run Hub session cannot be reopened")
         self._owner = asyncio.create_task(self._own())
@@ -196,7 +196,7 @@ async def _specs(client, route: Route) -> list[ToolSpec]:
     raise ToolError("TOOL_UNAVAILABLE", "MCP tool discovery did not complete")
 
 
-async def list_tools(argv: Route, *, timeout: float = 30.0,
+async def list_tools(argv: Route, *, timeout: float | None = None,
                      env_passthrough: Sequence[str] = (), cwd: str | None = None) -> list[ToolSpec]:
     async def ask() -> list[ToolSpec]:
         async def discover(client):
@@ -218,7 +218,7 @@ async def list_tools(argv: Route, *, timeout: float = 30.0,
                         f"({type(error).__name__})") from None
 
 
-async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeout: float,
+async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeout: float | None,
                     env_passthrough: Sequence[str] = (), cwd: str | None = None,
                     reviewed_spec: ToolSpec | None = None,
                     expected_spec: ToolSpec | None = None) -> dict[str, Any]:
@@ -243,9 +243,7 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
         other = [getattr(item, "type", "unknown") for item in result.content
                  if getattr(item, "type", "") != "text"]
         text = _scrub("\n".join(texts), _token(argv))
-        answer: dict[str, Any] = {"is_error": bool(result.is_error), "text": text[:MAX_RESULT_CHARS]}
-        if len(text) > MAX_RESULT_CHARS:
-            answer["truncated_characters"] = len(text) - MAX_RESULT_CHARS
+        answer: dict[str, Any] = {"is_error": bool(result.is_error), "text": text}
         if other:
             answer["non_text_content_not_shown"] = other
         if result.structured_content is not None:
@@ -274,7 +272,7 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
         raise ToolError("TOOL_FAILED", f"{name} could not be called ({type(error).__name__})") from None
 
 async def read_json_object(endpoint: HubEndpoint, name: str, arguments: dict[str, Any],
-                           *, timeout: float, max_bytes: int) -> dict:
+                           *, timeout: float | None, max_bytes: int | None) -> dict:
     """Full bounded owner projection, separate from the model's excerpt budget."""
     async def read(client):
         matches = [s for s in await _specs(client, endpoint) if s.name == name]
@@ -284,13 +282,13 @@ async def read_json_object(endpoint: HubEndpoint, name: str, arguments: dict[str
         raw = result.structured_content
         if raw is None:
             texts = [i.text for i in result.content if getattr(i, "type", "") == "text"]
-            if len(texts) != 1 or len(texts[0].encode("utf-8")) > max_bytes:
+            if len(texts) != 1 or (max_bytes is not None and len(texts[0].encode("utf-8")) > max_bytes):
                 raise ToolError("TOOL_BAD_OUTPUT", "Owner projection is missing or exceeds the read bound")
             raw = json.loads(texts[0])
         if not isinstance(raw, dict):
             raise ToolError("TOOL_BAD_OUTPUT", "Owner projection is not an object")
         encoded = json.dumps(raw, ensure_ascii=False).encode("utf-8")
-        if len(encoded) > max_bytes:
+        if max_bytes is not None and len(encoded) > max_bytes:
             raise ToolError("TOOL_OUTPUT_TOO_LARGE", "Owner projection exceeds the read bound")
         if any(t and t.encode() in encoded for t in (endpoint.token, endpoint.management_token)):
             raise ToolError("TOOL_BAD_OUTPUT", "Owner projection contains a private credential")

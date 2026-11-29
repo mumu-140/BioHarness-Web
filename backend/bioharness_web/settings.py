@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 import os
 import re
 import stat
@@ -19,26 +20,60 @@ SUBAGENT_EFFORT_LEVELS = ("low", "high")
 
 
 class SubagentLimits(BaseModel):
-    """User-editable operational limits, frozen at admission of each delegated Run.
+    """Optional user-authorized limits. None means no host-imposed resource quota.
 
-    These are per Run, not a provider billing limit or a scientific gate.
-    The broad ranges protect host resources without imposing a small task quota.
+    Snapshot at admission; the Core scientific completion contract is unchanged.
     """
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-    max_concurrency: int = Field(default=8, ge=1, le=256)
-    max_children: int = Field(default=64, ge=1, le=100_000)
-    max_requests: int = Field(default=200, ge=1, le=100_000)
-    max_child_turns: int = Field(default=12, ge=1, le=10_000)
-    # Zero inherits the selected existing run strategy's parent-turn limit.
-    max_parent_turns: int = Field(default=0, ge=0, le=10_000)
-    token_budget: int = Field(default=1_000_000, ge=1, le=1_000_000_000_000)
-    timeout_seconds: float = Field(default=300.0, ge=1, le=86_400)
-    child_output_tokens: int = Field(default=8192, ge=64, le=200_000)
-    parent_output_tokens: int = Field(default=32768, ge=64, le=200_000)
-    child_context_chars: int = Field(default=64_000, ge=4096, le=4_000_000)
-    max_child_tool_calls_per_turn: int = Field(default=32, ge=1, le=1000)
-    parent_reserve_requests: int = Field(default=2, ge=0, le=100_000)
-    parent_reserve_percent: int = Field(default=10, ge=0, le=100)
+    max_concurrency: int | None = Field(default=None, ge=1)
+    max_children: int | None = Field(default=None, ge=1)
+    max_requests: int | None = Field(default=None, ge=1)
+    max_child_turns: int | None = Field(default=None, ge=1)
+    # Legacy 0 meant inherit. It now inherits an unlimited default.
+    max_parent_turns: int | None = Field(default=None, ge=0)
+    token_budget: int | None = Field(default=None, ge=1)
+    timeout_seconds: float | None = Field(default=None, gt=0)
+    child_output_tokens: int | None = Field(default=None, ge=1)
+    parent_output_tokens: int | None = Field(default=None, ge=1)
+    child_context_chars: int | None = Field(default=None, ge=1)
+    max_child_tool_calls_per_turn: int | None = Field(default=None, ge=1)
+    parent_reserve_requests: int | None = Field(default=None, ge=0)
+    parent_reserve_percent: int | None = Field(default=None, ge=0, le=100)
+    # The only automatic context policy requested by the owner is token based.
+    context_compaction_tokens: int | None = Field(default=256_000, ge=1)
+    context_compaction_keep_tokens: int | None = Field(default=None, ge=0)
+    parent_context_chars: int | None = Field(default=None, ge=1)
+    tool_timeout_seconds: float | None = Field(default=None, gt=0)
+    core_call_timeout_seconds: float | None = Field(default=None, gt=0)
+    core_read_timeout_seconds: float | None = Field(default=None, gt=0)
+    module_tool_timeout_seconds: float | None = Field(default=None, gt=0)
+    cli_output_bytes: int | None = Field(default=None, ge=1)
+    cli_concurrency: int | None = Field(default=None, ge=1)
+    max_message_chars: int | None = Field(default=None, ge=1)
+    max_attachments: int | None = Field(default=None, ge=1)
+    max_upload_bytes: int | None = Field(default=None, ge=1)
+    max_listed_files: int | None = Field(default=None, ge=1)
+    table_max_columns: int | None = Field(default=None, ge=1)
+    table_max_cell_chars: int | None = Field(default=None, ge=1)
+    report_max_chars: int | None = Field(default=None, ge=1)
+    report_item_max_chars: int | None = Field(default=None, ge=1)
+    report_max_findings: int | None = Field(default=None, ge=0)
+    report_max_evidence_refs: int | None = Field(default=None, ge=0)
+    report_max_counterevidence: int | None = Field(default=None, ge=0)
+    report_max_limitations: int | None = Field(default=None, ge=0)
+    report_max_unresolved_questions: int | None = Field(default=None, ge=0)
+
+
+# Request-local policy, inherited by the admitted run and its child tasks.
+# The existing ModelConfigStore is the only persisted configuration.
+active_resource_limits: ContextVar[SubagentLimits | None] = ContextVar(
+    "active_resource_limits", default=None)
+
+
+def current_resource_limits(settings: "Settings") -> SubagentLimits:
+    return active_resource_limits.get() or settings.default_subagent_limits()
+
+
 
 
 @dataclass(frozen=True)
@@ -61,7 +96,7 @@ class ModelSettings:
     base_url: str
     api_key: str
     name: str
-    request_timeout_seconds: float = 300.0
+    request_timeout_seconds: float | None = None
     temperature: float | None = None
     max_tokens: int | None = None
     reasoning_effort: str | None = None
@@ -114,9 +149,9 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8080
     poll_interval_seconds: float = 5.0
-    tool_timeout_seconds: float = 60.0
+    tool_timeout_seconds: float | None = None
     evidence_preview_max_bytes: int = 131072
-    max_upload_bytes: int = 20 * 1024 * 1024
+    max_upload_bytes: int | None = None
     # ---- native runtime (W2); disabled unless a model and a ledger are configured ----
     model: ModelSettings | None = None
     ledger_path: Path | None = None
@@ -127,26 +162,33 @@ class Settings:
     module_hubs: Mapping[str, HubEndpoint] = field(default_factory=dict)
     # A mutating Core call waits for the workspace's advisor, which Core allows up to 3600 s.
     # The bound must exceed that; when it passes, the outcome of the call is unknown.
-    core_call_timeout_seconds: float = 3900.0
+    core_call_timeout_seconds: float | None = None
     # science_now and the hooks re-hash recent evidence files, so the runtime gives them
     # more time than the 60 s of an interactive view.
-    core_read_timeout_seconds: float = 600.0
-    module_tool_timeout_seconds: float = 600.0
-    max_model_turns_per_run: int = 40
+    core_read_timeout_seconds: float | None = None
+    module_tool_timeout_seconds: float | None = None
+    max_model_turns_per_run: int | None = None
     # Upper bound, in characters, of the tool traffic of one run kept in the model's context.
-    model_context_chars: int = 240_000
+    model_context_chars: int | None = None
     # Environment variables Core and module tools may need (e.g. a proxy for an advisor).
     tool_env_passthrough: tuple[str, ...] = ()
     subagents_enabled: bool = False
     subagent_tools: Mapping[str, str] = field(default_factory=dict)
     # Reviewed endpoint|model contracts; an empty mapping enables no explicit effort.
     subagent_efforts: Mapping[str, tuple[str, ...] | list[str]] = field(default_factory=dict)
-    subagent_token_budget: int = 1_000_000
-    subagent_timeout_seconds: float = 300.0
+    subagent_token_budget: int | None = None
+    subagent_timeout_seconds: float | None = None
 
     def default_subagent_limits(self) -> SubagentLimits:
         return SubagentLimits(token_budget=self.subagent_token_budget,
-                              timeout_seconds=self.subagent_timeout_seconds)
+                              timeout_seconds=self.subagent_timeout_seconds,
+                              max_parent_turns=self.max_model_turns_per_run,
+                              parent_context_chars=self.model_context_chars,
+                              tool_timeout_seconds=self.tool_timeout_seconds,
+                              core_call_timeout_seconds=self.core_call_timeout_seconds,
+                              core_read_timeout_seconds=self.core_read_timeout_seconds,
+                              module_tool_timeout_seconds=self.module_tool_timeout_seconds,
+                              max_upload_bytes=self.max_upload_bytes)
 
     @property
     def runtime_enabled(self) -> bool:
@@ -209,9 +251,9 @@ class Settings:
         preview_max_bytes = int(get("EVIDENCE_PREVIEW_MAX_BYTES", "131072"))
         if preview_max_bytes < 4096:
             raise ValueError("evidence preview max bytes must be >= 4096")
-        max_upload_bytes = int(get("MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
-        if max_upload_bytes < 4096 or max_upload_bytes > 100 * 1024 * 1024:
-            raise ValueError("BIOHARNESS_WEB_MAX_UPLOAD_BYTES must be between 4096 and 104857600")
+        max_upload_bytes = int(get("MAX_UPLOAD_BYTES")) if get("MAX_UPLOAD_BYTES") else None
+        if max_upload_bytes is not None and max_upload_bytes <= 0:
+            raise ValueError("BIOHARNESS_WEB_MAX_UPLOAD_BYTES must be positive")
 
         model_values = {name: get("MODEL_" + name) for name in ("BASE_URL", "API_KEY", "NAME")}
         ledger = get("LEDGER")
@@ -226,10 +268,9 @@ class Settings:
             if not os.path.isabs(ledger) or not Path(ledger).parent.is_dir():
                 raise ValueError("BIOHARNESS_WEB_LEDGER must be an absolute file path in an existing directory")
 
-        call_timeout = float(get("CORE_CALL_TIMEOUT_SECONDS", "3900"))
-        if call_timeout < 60:
-            raise ValueError("BIOHARNESS_WEB_CORE_CALL_TIMEOUT_SECONDS must be at least 60 "
-                             "and above the advisor timeout of the workspace")
+        call_timeout = float(get("CORE_CALL_TIMEOUT_SECONDS")) if get("CORE_CALL_TIMEOUT_SECONDS") else None
+        if call_timeout is not None and call_timeout <= 0:
+            raise ValueError("BIOHARNESS_WEB_CORE_CALL_TIMEOUT_SECONDS must be positive")
 
         enabled = get("SUBAGENTS_ENABLED", "0")
         if enabled not in ("0", "1"):
@@ -245,8 +286,8 @@ class Settings:
             subagents_enabled=enabled == "1",
             subagent_tools=allowlist,
             subagent_efforts=efforts,
-            subagent_token_budget=int(get("SUBAGENT_TOKEN_BUDGET", "1000000")),
-            subagent_timeout_seconds=float(get("SUBAGENT_TIMEOUT_SECONDS", "300")),
+            subagent_token_budget=int(get("SUBAGENT_TOKEN_BUDGET")) if get("SUBAGENT_TOKEN_BUDGET") else None,
+            subagent_timeout_seconds=float(get("SUBAGENT_TIMEOUT_SECONDS")) if get("SUBAGENT_TIMEOUT_SECONDS") else None,
             core_call_timeout_seconds=call_timeout,
             model=model,
             ledger_path=Path(ledger) if model else None,

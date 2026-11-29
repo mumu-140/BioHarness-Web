@@ -4,6 +4,8 @@ No package registry, config parser, installation or lifecycle authority in Web.
 """
 from __future__ import annotations
 
+from .settings import current_resource_limits
+
 import asyncio
 import hashlib
 import os
@@ -211,7 +213,7 @@ async def resolve_cli(settings: Settings, workspace: Workspace, module: str,
         return [legacy]
     # A transport-only compatibility endpoint has no verified CLI binding.
     # Do not fall back to a mutable old path in a managed workspace.
-    plan = await read_cli_plan(endpoint, timeout=min(30.0, settings.tool_timeout_seconds))
+    plan = await read_cli_plan(endpoint, timeout=current_resource_limits(settings).tool_timeout_seconds)
     matches = [e for e in plan.entries if e.module == module and action in e.actions]
     if len(matches) != 1:
         raise ToolError("TOOL_UNAVAILABLE", "No unique enabled local CLI binding for this workspace and action")

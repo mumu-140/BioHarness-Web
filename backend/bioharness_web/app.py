@@ -202,7 +202,12 @@ def create_app(
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
-        response = await call_next(request)
+        from .settings import active_resource_limits
+        token = active_resource_limits.set(model_store.subagent_limits())
+        try:
+            response = await call_next(request)
+        finally:
+            active_resource_limits.reset(token)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
