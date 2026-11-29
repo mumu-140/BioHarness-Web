@@ -485,7 +485,10 @@ def test_native_delegate_uses_shared_http_hub_without_legacy_fallback(tmp_path):
             assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
             assert finished(events)[-1]["state"] == "FINISHED"
             assert operations(events, "tool") == [("structured", "SUCCEEDED")]
-            assert all(offered == ["structured"] for _, _, offered in script.children)
+            assert all(offered == ["structured"] or (task == "invalid" and offered == [])
+                       for task, _, offered in script.children)
+            assert any(task == "invalid" and offered == [] for task, _, offered in script.children)
+            assert sum(e["type"] == "run.finished" for e in events) == 1
             discovered = [e["data"]["server"] for e in events if e["type"] == "module.discovery"]
             assert discovered == ["bioharness-modules"]
             assert not h.client.app.state.runtime._module_routes
