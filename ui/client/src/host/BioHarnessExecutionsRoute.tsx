@@ -9,7 +9,7 @@
 import React, { memo, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Activity, ArrowLeft, Cpu, RefreshCw, Search } from 'lucide-react';
+import { Activity, ArrowLeft, ChevronDown, ChevronRight, Cpu, RefreshCw, Search } from 'lucide-react';
 import { Button, Spinner } from '@librechat/client';
 import type {
   InvocationItem,
@@ -23,6 +23,7 @@ import { formatOpKindLabel, formatOpStateLabel, useBhText } from './i18n';
 import { assertObservationOwner, loadedInvocations, resolveBoundConversation, useObservedInvocations } from './scientificViews';
 import { useBioHarnessConversationEvents } from './events';
 import BioHarnessRequestHeader from './BioHarnessRequestHeader';
+import { operationKey, projectExecutionHierarchy } from './executionHierarchy';
 import { ObservedDomainOutputBanner } from './BioHarnessDomainRenderers';
 
 const KIND_OPTIONS = ['all', 'core', 'hook', 'model', 'tool', 'delegation', 'subagent', 'host_read'] as const;
@@ -136,6 +137,10 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
   const [kindFilter, setKindFilter] = useState<string>('all');
   const [stateFilter, setStateFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [batchSelection, setBatchSelection] = useState<{ identity: string; key: string } | null>(null);
+  const batchFilter = batchSelection?.identity === identity ? batchSelection.key : '';
+  const [collapseState, setCollapseState] = useState<{ identity: string; keys: Set<string> } | null>(null);
+  const collapsed = collapseState?.identity === identity ? collapseState.keys : new Set<string>();
   const [selection, setSelection] = useState<{ identity: string; id: string } | null>(null);
   const linkedOperation = searchParams.get('op');
   const linkedRun = searchParams.get('run');
@@ -154,18 +159,26 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
 
   const allLoadedItems = useMemo(() => loadedInvocations(pagesQuery.data?.pages), [pagesQuery.data]);
 
-  const filteredItems = useMemo(() => {
+  const filtering = kindFilter !== 'all' || stateFilter !== 'all' || !!search.trim() || !!batchFilter;
+  const hierarchy = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return allLoadedItems.filter((item) => {
+    return projectExecutionHierarchy(allLoadedItems, (item) => {
       if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
       if (stateFilter !== 'all' && item.state !== stateFilter) return false;
-      if (needle) {
-        const hay = `${item.name} ${item.kind} ${item.state} ${item.server ?? ''} ${item.run_id}`.toLowerCase();
-        if (!hay.includes(needle)) return false;
-      }
-      return true;
-    });
-  }, [allLoadedItems, kindFilter, stateFilter, search]);
+      const task = typeof item.input === 'object' && item.input !== null &&
+        typeof (item.input as Record<string, unknown>).task === 'string'
+        ? (item.input as Record<string, unknown>).task : '';
+      const hay = `${item.name} ${item.kind} ${item.state} ${item.server ?? ''} ${item.run_id} ${task}`.toLowerCase();
+      return !needle || hay.includes(needle);
+    }, batchFilter, collapsed, filtering);
+  }, [allLoadedItems, kindFilter, stateFilter, search, batchFilter, collapsed, filtering]);
+  const batches = allLoadedItems.filter((item) => item.kind === 'delegation');
+  const toggleBranch = (key: string) => {
+    const keys = new Set(collapsed);
+    if (keys.has(key)) keys.delete(key);
+    else keys.add(key);
+    setCollapseState({ identity, keys });
+  };
 
   const selectedItem = useMemo(
     () => (selectedId ? allLoadedItems.find((item) => item.id === selectedId &&
@@ -434,6 +447,19 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
                   ))}
                 </select>
 
+                {batches.length > 0 && (
+                  <select aria-label={tr('按委派批次筛选', 'Filter by delegation batch')}
+                    data-testid="bh-exec-batch-select" value={batchFilter}
+                    onChange={(e) => setBatchSelection({ identity, key: e.target.value })}
+                    className="border-border-medium bg-surface-primary text-text-primary max-w-full rounded-md border px-2 py-1 text-xs">
+                    <option value="">{tr('全部批次', 'All batches')}</option>
+                    {batches.map((item) => (
+                      <option key={operationKey(item)} value={operationKey(item)}>
+                        {formatOpStateLabel(item.state, zh)} · {item.started_at}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <div className="relative min-w-[160px] flex-1">
                   <Search
                     className="text-text-tertiary pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
@@ -451,7 +477,7 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
                 </div>
 
                 <span className="text-text-tertiary text-[11px]" data-testid="bh-exec-page-disclosure">
-                  Showing {filteredItems.length} of {allLoadedItems.length} loaded
+                  Showing {hierarchy.matched} of {allLoadedItems.length} loaded
                   {firstPageQuery.isError ? ' (refresh unavailable)' : nextCursor !== null ? ' (more older records available)' : firstPageQuery.data ? ' (all loaded)' : ' (not yet confirmed)'}
                 </span>
               </div>
@@ -468,14 +494,25 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
                 <div role="alert" className="border-status-error-border bg-status-error-subtle rounded-xl border p-3 text-xs">
                   {(firstPageQuery.error as Error)?.message || 'Failed to load execution records.'}
                 </div>
-              ) : filteredItems.length === 0 ? (
+              ) : hierarchy.rows.length === 0 ? (
                 <div className="border-border-light bg-surface-primary/50 text-text-secondary rounded-xl border p-6 text-center text-xs">
                   No execution records match the current filter.
                 </div>
               ) : (
                 <ul className="space-y-1.5" data-testid="bh-executions-list">
-                  {filteredItems.map((item) => (
-                    <li key={item.id}>
+                  {hierarchy.rows.map(({ item, depth, contextOnly, hasChildren, parentUnavailable }) => (
+                    <li key={operationKey(item)} className="flex min-w-0 items-start gap-1"
+                      style={{ paddingInlineStart: Math.min(depth, 4) * 14 }}
+                      data-depth={depth} data-context-only={contextOnly ? 'true' : undefined}>
+                      {hasChildren && !filtering && (
+                        <button type="button" className="hover:bg-surface-hover mt-1 rounded p-1"
+                          data-testid={`bh-exec-toggle-${item.id}`}
+                          aria-expanded={!collapsed.has(operationKey(item))}
+                          aria-label={collapsed.has(operationKey(item)) ? tr('展开子记录', 'Expand children') : tr('折叠子记录', 'Collapse children')}
+                          onClick={() => toggleBranch(operationKey(item))}>
+                          {collapsed.has(operationKey(item)) ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                        </button>
+                      )}
                       <button
                         type="button"
                         data-testid={`bh-exec-row-${item.id}`}
@@ -489,6 +526,8 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
                           <span className="text-text-primary truncate font-mono font-medium">
                             {item.name}
                           </span>
+                          {contextOnly && <span className="text-text-tertiary">{tr('上级记录', 'Parent context')}</span>}
+                          {parentUnavailable && <span className="text-text-tertiary">{tr('上级未加载', 'Parent unavailable')}</span>}
                           {item.server && (
                             <span className="text-text-tertiary truncate text-[11px]">
                               @{item.server}

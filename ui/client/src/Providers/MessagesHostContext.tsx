@@ -27,6 +27,7 @@ import {
 } from '~/hooks';
 import { useHideSelectedAuthor } from '~/components/Chat/Menus/Endpoints/shown';
 import MessageContent from '~/components/Chat/Messages/Content/MessageContent';
+import { DelegateBatchMessage } from '~/host/BioHarnessDelegateBatch';
 import { useForkConvoMutation, useCachedMessages } from '~/data-provider';
 import useConversationSeenSource from '~/hooks/Conversations/seenSource';
 import useGetAddedConvo from '~/hooks/Conversations/useGetAddedConvo';
@@ -160,7 +161,11 @@ export const appMessagesHost: MessagesHost = {
   useFlatThread: () => FLAT_THREAD,
   useHideSelectedAuthor,
   useAgentsMap: useAgentsMapContext,
-  renderMessageBody: (props) => <MessageContent {...props} />,
+  renderMessageBody: (props) => (
+    <DelegateBatchMessage message={props.message}>
+      <MessageContent {...props} />
+    </DelegateBatchMessage>
+  ),
   renderWakeup: (props) => <Wakeup {...props} />,
   renderPrivateText: (props) => <PrivateText {...props} />,
   renderActivity: (props) => <EventSubagentActivityGroup {...props} />,

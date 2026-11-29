@@ -32,6 +32,13 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
       if (!requestId) await page.waitForTimeout(200);
     }
     assert.ok(requestId);
+    const chat = base + '/c/' + encodeURIComponent(cid) + '?ws=pilot&req=' + encodeURIComponent(requestId);
+    const batchCard = page.locator('[data-testid^="bh-chat-batch-"]:not([data-testid^="bh-chat-batch-detail-"])');
+    await batchCard.first().waitFor({ timeout: 30000 });
+    assert.equal(await batchCard.count(), 1);
+    await batchCard.first().locator('summary').click();
+    await batchCard.first().locator('[data-testid^="bh-chat-child-"]:not([data-testid^="bh-chat-child-detail-"])').first().waitFor();
+    console.log('PASS observed chat batch expands during the actual scripted run');
     const workflow = base + '/w/workflow?ws=pilot&req=' + encodeURIComponent(requestId) + '&convo=' + encodeURIComponent(cid);
     await page.goto(workflow);
     const canvas = page.getByTestId('bh-plan-graph-canvas');
@@ -84,6 +91,42 @@ const { chromium } = require('/usr/src/app/node_modules/playwright');
     await page.getByTestId('bh-delegate-report').getByText(/not independently scientifically verified/i).waitFor();
     await page.getByTestId('bh-delegate-report').getByText(/Canvas: .* candidate\./).first().waitFor({ timeout: 15000 });
     console.log('PASS exact operation drill-down and verified candidate retrieval');
+
+    await page.goto(chat);
+    await batchCard.first().waitFor({ timeout: 30000 });
+    assert.equal(await batchCard.count(), 1);
+    assert.match(await batchCard.first().locator('summary').innerText(), /4 observed subagents/);
+    assert.match(await batchCard.first().locator('summary').innerText(), /1 Failed/);
+    await batchCard.first().locator('summary').click();
+    const childRows = batchCard.first().locator('[data-testid^="bh-chat-child-"]:not([data-testid^="bh-chat-child-detail-"])');
+    assert.equal(await childRows.count(), 4);
+    const failed = childRows.filter({ hasText: 'Canvas: failed report' });
+    await failed.getByRole('button', { name: 'View execution details' }).click();
+    await page.getByTestId('bh-execution-detail').waitFor();
+    assert.match(new URL(page.url()).pathname, /executions/);
+    console.log('PASS replayed chat batch retains individual failure and exact child navigation');
+
+    await page.goto(base + '/w/executions?ws=pilot&req=' + encodeURIComponent(requestId) + '&convo=' + encodeURIComponent(cid));
+    await page.getByTestId('bh-executions-list').waitFor();
+    const older = page.getByTestId('bh-exec-load-older-btn');
+    for (let i = 0; i < 8 && await older.count(); i++) {
+      await older.click();
+      await page.waitForTimeout(500);
+    }
+    const batches = page.getByTestId('bh-exec-batch-select');
+    await batches.waitFor();
+    const toggle = page.locator('[data-testid^="bh-exec-toggle-"]').first();
+    const childrenBefore = await page.locator('[data-depth="1"]').count();
+    assert.ok(childrenBefore > 0);
+    const toggleId = await toggle.getAttribute('data-testid');
+    await toggle.click();
+    assert.equal(await page.getByTestId(toggleId).getAttribute('aria-expanded'), 'false');
+    await page.getByTestId(toggleId).click();
+    await batches.selectOption({ index: 1 });
+    await page.getByTestId('bh-exec-state-select').selectOption('FAILED');
+    await page.locator('[data-context-only="true"]').first().waitFor();
+    assert.match(await page.getByTestId('bh-exec-page-disclosure').innerText(), /Showing 1 of/);
+    console.log('PASS observed hierarchy collapse and exact batch/failure filter preserve parent context');
 
     await page.goto(workflow);
     await canvas.waitFor();

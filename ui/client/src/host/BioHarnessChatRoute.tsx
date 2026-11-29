@@ -53,6 +53,7 @@ import { useBioHarnessWorkspace, useOperationContextRef } from './workspace';
 import BioHarnessChatBanners from './BioHarnessChatBanners';
 import BioHarnessComposer from './BioHarnessComposer';
 import BioHarnessRequestHeader from './BioHarnessRequestHeader';
+import { DelegateBatchProvider } from './BioHarnessDelegateBatch';
 
 const EMPTY_FILES = new Map();
 const noop = () => undefined;
@@ -82,6 +83,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     openConversation,
     openNewResearch,
     openModelSettings,
+    openExecutionsView,
     getDraft,
     setDraft,
     clearDraft,
@@ -843,13 +845,21 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
                     renderMessages={renderMessages}
                     landing={landingView}
                     renderColumn={(column) => (
-                      <OwnerTextProvider
-                        messages={activeConversationId ? messages : null}
-                        conversationId={activeConversationId ?? Constants.NEW_CONVO}
-                        isSubmitting={activeRunId !== null}
-                      >
-                        {column}
-                      </OwnerTextProvider>
+                      <DelegateBatchProvider conversationId={activeConversationId}
+                        service={service} workspace={workspace} requestId={effectiveRequestId}
+                        events={log.events} connected={log.connected}
+                        inspect={(runId, operationId) => openExecutionsView({
+                          requestId: effectiveRequestId, conversationId: activeConversationId,
+                          scopeId: workspaceScopeId, runId, operationId,
+                        })}>
+                        <OwnerTextProvider
+                          messages={activeConversationId ? messages : null}
+                          conversationId={activeConversationId ?? Constants.NEW_CONVO}
+                          isSubmitting={activeRunId !== null}
+                        >
+                          {column}
+                        </OwnerTextProvider>
+                      </DelegateBatchProvider>
                     )}
                     renderComposer={() => (
                       <BioHarnessComposer

@@ -8,6 +8,7 @@
 import { Constants } from 'librechat-data-provider';
 import type { EModelEndpoint, TMessage } from 'librechat-data-provider';
 import { hostFetch } from './gate';
+import { childModelKeys, delegationRowId, isChildModelEvent } from './delegateBatchEvents';
 
 export const BIOHARNESS_ENDPOINT = 'bioharness' as unknown as EModelEndpoint;
 
@@ -1063,8 +1064,10 @@ export function eventsToMessages(
   const opModelById = new Map<string, string>();
   const runModelById = new Map<string, string>();
   const startedOps = new Map<string, string>();
+  const childModels = childModelKeys(events);
 
   for (const event of events) {
+    if (isChildModelEvent(event, childModels)) continue;
     if (event.type === 'run.started' && event.run_id) {
       const m = nonEmptyString(event.data?.model);
       if (m) {
@@ -1109,10 +1112,19 @@ export function eventsToMessages(
     createdAt?: string;
   }> = [];
 
+  const delegationRows = new Set<string>();
   for (const event of events) {
+    if (isChildModelEvent(event, childModels)) continue;
     const seq = event.seq ?? 0;
     const text = typeof event.data.text === 'string' ? event.data.text : '';
-    if (event.type === 'user.message') {
+    const delegationId = delegationRowId(event);
+    if (delegationId) {
+      if (!delegationRows.has(delegationId)) {
+        delegationRows.add(delegationId);
+        rows.push({ id: delegationId, isCreatedByUser: false, sender: 'Workspace',
+          text: 'Subagent delegation', createdAt: event.at });
+      }
+    } else if (event.type === 'user.message') {
       const rawAttachments = Array.isArray(event.data.attachments)
         ? (event.data.attachments as Array<{
             name?: string;
