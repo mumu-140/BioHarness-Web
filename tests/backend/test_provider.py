@@ -59,6 +59,16 @@ async def test_request_carries_instructions_history_tools_and_the_key_only_in_th
     assert body["stream"] is True
 
 
+async def test_provider_request_has_no_web_generated_length_or_time_caps():
+    with FakeOpenAI(lambda messages, tools: {"text": "Scientific result retained."}) as server:
+        model = client(server)
+        assert not hasattr(model, "with_output_limit")
+        await collect(model, [{"role": "user", "text": "Generate a complete evidence report."}])
+        request = server.requests[0]
+        for field in ("max_tokens", "max_completion_tokens", "max_output_tokens", "timeout"):
+            assert field not in request, (field, request)
+
+
 async def test_tool_calls_are_assembled_from_the_stream():
     arguments = {"plan": {"question_type": "EXPLAIN", "objective": "解释计数表", "steps": [{"id": "s"}]}}
     script = lambda messages, tools: {"text": "Planning.", "tool_calls": [
@@ -88,8 +98,7 @@ async def test_provider_failure_names_the_status_and_nothing_else():
 
 
 async def test_unreachable_provider():
-    model = ModelClient(ModelSettings(base_url="http://127.0.0.1:9/v1", api_key=KEY, name="m",
-                                      request_timeout_seconds=5))
+    model = ModelClient(ModelSettings(base_url="http://127.0.0.1:9/v1", api_key=KEY, name="m"))
     with pytest.raises(ProviderError) as caught:
         await collect(model, [{"role": "user", "text": "q"}])
     assert caught.value.code == "PROVIDER_UNREACHABLE" and KEY not in caught.value.message

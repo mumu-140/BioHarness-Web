@@ -216,7 +216,7 @@ def test_open_verified_content_serves_verified_pdf_and_refuses_drift(workspace, 
     assert exc.value.code == "EVIDENCE_CONTENT_DRIFT"
 
 
-def test_open_verified_content_refuses_unsupported_and_oversized_and_html_runs_as_text(workspace, workspace_dir, monkeypatch):
+def test_open_verified_content_rejects_unsupported_accepts_large_and_html_as_text(workspace, workspace_dir, monkeypatch):
     bam = workspace_dir / "reads.bam"
     bam.write_bytes(b"\x00\x01\x02")
     with pytest.raises(evidence.EvidenceContentError) as exc:
@@ -234,10 +234,11 @@ def test_open_verified_content_refuses_unsupported_and_oversized_and_html_runs_a
     big = workspace_dir / "big.pdf"
     big.write_bytes(b"%PDF-1.4\n" + b"0" * 100)
     monkeypatch.setattr(evidence, "HASH_LIMIT_BYTES", 32)
-    with pytest.raises(evidence.EvidenceContentError) as exc2:
-        evidence.read_verified_content(workspace, item(big, big.read_bytes()))
-    assert exc2.value.status == 409
-    assert exc2.value.code == "EVIDENCE_EXCEEDS_HASH_BUDGET"
+    complete, meta = evidence.read_verified_content(workspace, item(big, big.read_bytes()))
+    assert complete == big.read_bytes()
+    assert meta["current_file_identity"] == "MATCHES_RECORD"
+    with evidence.open_verified_snapshot(workspace, item(big, big.read_bytes()))[0] as snap:
+        assert snap.read() == complete
 
 
 def test_parse_byte_range_bounds_and_rejects_malformed():
@@ -245,7 +246,7 @@ def test_parse_byte_range_bounds_and_rejects_malformed():
     assert evidence.parse_byte_range("bytes=0-9", 100) == (0, 9, True)
     assert evidence.parse_byte_range("bytes=90-", 100) == (90, 99, True)
     assert evidence.parse_byte_range("bytes=-10", 100) == (90, 99, True)
-    assert evidence.parse_byte_range("bytes=0-999", 100, max_chunk=20) == (0, 19, True)
+    assert evidence.parse_byte_range("bytes=0-999", 100, max_chunk=20) == (0, 99, True)
     for bad in ("bytes=100-110", "bytes=10-5", "bytes=0-1,2-3", "items=0-5", "bytes=-0"):
         with pytest.raises(evidence.EvidenceContentError) as exc:
             evidence.parse_byte_range(bad, 100)
@@ -275,14 +276,14 @@ def test_table_page_paginates_honestly_and_never_infers_truncated_totals(workspa
     assert page2["has_more"] is False
     assert page2["rows"][0]["c0"] == "G3"
 
-    # Truncated parse cap: total_rows MUST be None and total_rows_known False!
-    trunc = evidence.table_page(workspace, item(path, data), offset=0, limit=2, parse_limit_bytes=35)
-    assert trunc["content_available"] is True
-    assert trunc["truncated"] is True
-    assert trunc["total_rows"] is None
-    assert trunc["total_rows_known"] is False
-    assert trunc["has_more"] is False
-    assert trunc["preview_rows"] == trunc["returned_rows"]
+    # Historical parse cap is soft/inert. Every row remains available by page.
+    complete_page = evidence.table_page(workspace, item(path, data), offset=0, limit=2, parse_limit_bytes=35)
+    assert complete_page["content_available"] is True
+    assert complete_page["truncated"] is False
+    assert complete_page["total_rows"] == 3
+    assert complete_page["total_rows_known"] is True
+    assert complete_page["has_more"] is True
+    assert complete_page["preview_rows"] == 3
 
     # Drift refuses serving table rows as recorded version
     path.write_bytes(data + b"G4\t9\t0\n")
@@ -295,30 +296,32 @@ def test_verified_table_never_parses_post_hash_mutation(workspace, workspace_dir
     path = workspace_dir / "table.csv"
     original = b"gene,value\nA,1\n"
     path.write_bytes(original)
-    capture = evidence._capture_verified_bytes
-    def mutate_after_capture(handle, expected_sha):
-        data, digest = capture(handle, expected_sha)
+    open_snapshot = evidence.open_verified_snapshot
+    def mutate_after_capture(ws, item):
+        snapshot, meta = open_snapshot(ws, item)
         path.write_bytes(b"gene,value\nB,9\n")
-        return data, digest
-    monkeypatch.setattr(evidence, "_capture_verified_bytes", mutate_after_capture)
+        return snapshot, meta
+    monkeypatch.setattr(evidence, "open_verified_snapshot", mutate_after_capture)
     table = evidence.table_page(workspace, item(path, original))
     assert table["rows"] == [{"__row_index": 1, "c0": "A", "c1": "1"}]
 
 
-def test_multiline_csv_truncation_stops_at_complete_record(workspace, workspace_dir):
+def test_multiline_csv_pagination_reads_complete_quoted_records(workspace, workspace_dir):
     path = workspace_dir / "multiline.csv"
     complete = b'gene,value\nA,1\nB,2\n'
     data = complete + b'C,"first line\nsecond line"\nD,4\n'
     path.write_bytes(data)
     cap = len(complete + b'C,"first line\n')
     page = evidence.table_page(workspace, item(path, data), offset=0, limit=1, parse_limit_bytes=cap)
-    assert page["truncated"] and page["total_rows"] is None
-    assert page["preview_rows"] == 2 and page["has_more"]
+    assert page["truncated"] is False and page["total_rows"] == 4
+    assert page["preview_rows"] == 4 and page["has_more"]
     end = evidence.table_page(workspace, item(path, data), offset=1, limit=1, parse_limit_bytes=cap)
     assert end["rows"][0]["c0"] == "B"
-    assert not end["has_more"]
-    empty = evidence.table_page(workspace, item(path, data), offset=2, limit=1, parse_limit_bytes=cap)
-    assert empty["rows"] == [] and not empty["has_more"]
+    assert end["has_more"]
+    third = evidence.table_page(workspace, item(path, data), offset=2, limit=1, parse_limit_bytes=cap)
+    assert third["rows"][0]["c0"] == "C" and third["has_more"]
+    fourth = evidence.table_page(workspace, item(path, data), offset=3, limit=1, parse_limit_bytes=cap)
+    assert fourth["rows"][0]["c0"] == "D" and not fourth["has_more"]
     full = evidence.table_page(workspace, item(path, data))
     assert full["rows"][2]["c1"] == "first line\nsecond line"
     assert full["total_rows"] == 4

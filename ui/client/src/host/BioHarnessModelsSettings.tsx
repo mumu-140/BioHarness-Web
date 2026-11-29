@@ -43,7 +43,7 @@ type EditableProvider = ProviderItem & {
 };
 
 const EMPTY_SLOTS: SlotsState = {
-  chat: { provider_id: null, model: '', temperature: null, max_tokens: null },
+  chat: { provider_id: null, model: '', temperature: null },
   vision: { provider_id: null, model: '', image_size: '1024x1024' },
   speech: { provider_id: null, asr_model: '', tts_model: '', voice: 'alloy' },
   embedding: { provider_id: null, model: '', dimensions: null },
@@ -51,15 +51,15 @@ const EMPTY_SLOTS: SlotsState = {
 
 // Labels only: defaults and numeric validation come from the existing server settings contract.
 const DELEGATION_FIELDS: [keyof SubagentLimits, string, string][] = [
-  ['max_concurrency', '每批并发子任务数', 'Concurrent children per batch'],
-  ['max_children', '单次运行子任务总数', 'Children per run'],
-  ['max_requests', '父子共享模型请求数', 'Shared model requests'],
-  ['token_budget', '父子共享 Token 预算', 'Shared token budget'],
-  ['timeout_seconds', '单个子任务超时（秒）', 'Child timeout (seconds)'],
-  ['max_child_turns', '单个子任务模型轮次', 'Child model turns'],
-  ['max_parent_turns', '父模型轮次', 'Parent model turns'],
-  ['child_output_tokens', '子模型单次输出 Token', 'Child output tokens per request'],
-  ['parent_output_tokens', '父模型单次输出 Token', 'Parent output tokens per request'],
+  ['max_concurrency', '子任务并发数（仅监测）', 'Concurrent children (observation only)'],
+  ['max_children', '子任务数（仅监测）', 'Children (observation only)'],
+  ['max_requests', '模型请求数软告警阈值', 'Model requests soft-alert threshold'],
+  ['token_budget', 'Token 用量软告警阈值', 'Token usage soft-alert threshold'],
+  ['timeout_seconds', '子任务耗时观察值（秒）', 'Child duration observation (seconds)'],
+  ['max_child_turns', '子任务轮次软告警阈值', 'Child turns soft-alert threshold'],
+  ['max_parent_turns', '父任务轮次软告警阈值', 'Parent turns soft-alert threshold'],
+  ['child_output_tokens', '子模型输出 Token 观察值', 'Child output-token observation'],
+  ['parent_output_tokens', '父模型输出 Token 观察值', 'Parent output-token observation'],
   ['child_context_chars', '子任务上下文字符数', 'Child context characters'],
   ['max_child_tool_calls_per_turn', '子模型每轮工具调用数', 'Child tool calls per turn'],
   ['parent_reserve_requests', '为父模型预留请求数', 'Requests reserved for parent'],
@@ -67,15 +67,15 @@ const DELEGATION_FIELDS: [keyof SubagentLimits, string, string][] = [
   ['context_compaction_tokens', '上下文自动压缩阈值（Token）', 'Automatic context compaction threshold (tokens)'],
   ['context_compaction_keep_tokens', '压缩保留尾部 Token（留空为阈值一半）', 'Compaction retained tail tokens (blank = half threshold)'],
   ['parent_context_chars', '父模型工具上下文字符数', 'Parent tool context characters'],
-  ['tool_timeout_seconds', 'CLI 执行超时（秒）', 'CLI timeout (seconds)'],
-  ['core_call_timeout_seconds', 'Core 写入调用超时（秒）', 'Core mutation timeout (seconds)'],
-  ['core_read_timeout_seconds', 'Core 读取超时（秒）', 'Core read timeout (seconds)'],
-  ['module_tool_timeout_seconds', 'Module 执行超时（秒）', 'Module timeout (seconds)'],
-  ['cli_output_bytes', 'CLI 输出字节数', 'CLI output bytes'],
+  ['tool_timeout_seconds', 'CLI 耗时观察值（秒）', 'CLI duration observation (seconds)'],
+  ['core_call_timeout_seconds', 'Core 写入耗时观察值（秒）', 'Core mutation duration observation (seconds)'],
+  ['core_read_timeout_seconds', 'Core 读取耗时观察值（秒）', 'Core read duration observation (seconds)'],
+  ['module_tool_timeout_seconds', 'Module 耗时观察值（秒）', 'Module duration observation (seconds)'],
+  ['cli_output_bytes', 'CLI 输出体量观察值', 'CLI output size observation'],
   ['cli_concurrency', 'CLI 并发数', 'CLI concurrency'],
   ['max_message_chars', '单条用户消息字符数', 'User message characters'],
   ['max_attachments', '单条消息附件数', 'Attachments per message'],
-  ['max_upload_bytes', '单文件上传字节数', 'Upload bytes per file'],
+  ['max_upload_bytes', '上传体量观察值', 'Upload size observation'],
   ['max_listed_files', '文件列表数量', 'Listed files'],
   ['table_max_columns', '表格预览列数', 'Table preview columns'],
   ['table_max_cell_chars', '单元格预览字符数', 'Table cell preview characters'],
@@ -161,7 +161,6 @@ export default function BioHarnessModelsSettings() {
       api_key_masked: '',
       models: [],
       enabled: true,
-      timeout_seconds: null,
       source: 'user',
       draft_api_key: '',
       clear_api_key: false,
@@ -258,7 +257,6 @@ export default function BioHarnessModelsSettings() {
           clear_api_key: p.clear_api_key,
           models: p.models,
           enabled: p.enabled,
-          timeout_seconds: p.timeout_seconds,
         })),
         slots,
         subagent_limits: limits,
@@ -391,12 +389,12 @@ export default function BioHarnessModelsSettings() {
             {tr('高级选项 · 运行资源与上下文', 'Advanced · Runtime resources and context')}
           </summary>
           <p className="text-text-secondary text-xs">
-            {tr('资源额度留空表示不限，保存后只影响新运行（含 OFF）。自动压缩阈值留空表示关闭。Token 统计不等于成本限制；供应商自身限制仍生效。',
-              'Blank resource limits mean unlimited and apply to new runs, including OFF. Blank compaction threshold disables compaction. Usage accounting is not a cost cap; provider limits still apply.')}
+            {tr('以下数值仅作为运行观察与软告警，绝不限制模型输出、工具、时长或数据，也不触发自动截断或取消。留空不告警；上下文压缩为独立的可追溯管理机制；供应商自身真实边界仍有效。',
+              'These values are observation-only soft warnings. They never cap output, tools, duration or data and never trigger truncation/cancellation. Blank means no warning; context compaction is a separately traceable mechanism. Provider-native boundaries still apply.')}
           </p>
           {data.legacy_resource_limits && (
             <p className="text-text-secondary text-xs">
-              {tr('旧版本自动预算已停用；如确有需要，请在此重新明确设置。', 'Legacy automatically seeded quotas are inactive; explicitly configure any you still need here.')}
+              {tr('旧版硬配额和模型输出上限均已失效；历史数值不再执行。', 'Legacy hard quotas and output-token caps are inert; historical values are not enforced.')}
             </p>
           )}
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">

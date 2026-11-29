@@ -6,9 +6,8 @@ inputs (`evidence_verified: false`), never Core-verified scientific evidence.
 """
 from __future__ import annotations
 
-from .settings import active_resource_limits
-
 import hashlib
+import io
 import os
 import re
 from datetime import datetime, timezone
@@ -91,12 +90,10 @@ def list_workspace_inputs(workspace: Workspace, *, max_upload_bytes: int | None 
     redact = path_redactor(workspace)
     files: list[dict[str, Any]] = []
     seen_real: set[Path] = set()
+    # Authorized roots define the listing, never a configured item budget.
     truncated = False
-    policy = active_resource_limits.get()
-    max_files = policy.max_listed_files if policy else None
 
     def scan_dir(base: Path, source_kind: str, max_depth: int) -> None:
-        nonlocal truncated
         if not base.is_dir() or base.is_symlink():
             return
         base_resolved = base.resolve()
@@ -129,9 +126,6 @@ def list_workspace_inputs(workspace: Workspace, *, max_upload_bytes: int | None 
                 ext = entry.suffix.lower()
                 if ext not in ALLOWED_UPLOAD_EXTENSIONS:
                     continue
-                if max_files is not None and len(files) >= max_files:
-                    truncated = True
-                    return
                 try:
                     st = entry.stat()
                 except OSError:
@@ -171,7 +165,7 @@ def list_workspace_inputs(workspace: Workspace, *, max_upload_bytes: int | None 
 def save_workspace_input(
     workspace: Workspace,
     filename: str | None,
-    data: bytes,
+    data: bytes | Any,
     *,
     scope_id: str | None = None,
     max_upload_bytes: int | None = None,
@@ -184,14 +178,11 @@ def save_workspace_input(
         )
     safe_name = sanitize_filename(filename)
     safe_scope = sanitize_scope_segment(scope_id)
-    if not data:
-        raise InputError("INPUT_EMPTY", "文件内容为空，无法上传。", 422)
-    if max_upload_bytes is not None and len(data) > max_upload_bytes:
-        raise InputError(
-            "INPUT_TOO_LARGE",
-            f"文件超过单文件上传上限（{max_upload_bytes // (1024 * 1024)} MiB）；大型数据集请保留在服务器存储并使用路径引用。",
-            413,
-        )
+    # Byte thresholds are purely observational; accept a stream and hash while
+    # writing instead of retaining the entire upload in memory.
+    source = io.BytesIO(data) if isinstance(data, bytes) else data
+    if not hasattr(source, "read"):
+        raise InputError("INPUT_INVALID", "需要可读取的研究输入文件流。", 422)
 
     root = workspace.upload_root.resolve()
     if workspace.upload_root.is_symlink() or not root.is_dir() or _is_under_state_dir(root, workspace):
@@ -211,7 +202,7 @@ def save_workspace_input(
     if not target.resolve(strict=False).is_relative_to(root):
         raise InputError("UPLOAD_PATH_OUTSIDE_ROOT", "目标文件超出授权上传根目录。", 400)
 
-    digest = hashlib.sha256(data).hexdigest()
+    hasher = hashlib.sha256()
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -229,10 +220,12 @@ def save_workspace_input(
     written = 0
     try:
         with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
+            while chunk := source.read(1024 * 1024):
+                handle.write(chunk)
+                hasher.update(chunk)
+                written += len(chunk)
             handle.flush()
             os.fsync(handle.fileno())
-            written = len(data)
     except Exception:
         try:
             target.unlink(missing_ok=True)
@@ -240,6 +233,10 @@ def save_workspace_input(
             pass
         raise InputError("UPLOAD_WRITE_FAILED", "上传写入中断，已清理不完整文件，请重试。", 500) from None
 
+    if written == 0:
+        target.unlink(missing_ok=True)
+        raise InputError("INPUT_EMPTY", "文件内容为空，无法上传。", 422)
+    digest = hasher.hexdigest()
     st = target.stat()
     if st.st_size != written:
         target.unlink(missing_ok=True)
@@ -310,19 +307,15 @@ def _capture_fd_bounded(fd: int, prefix_limit: int = 0) -> tuple[str | None, byt
     prefix is at most the caller's small text budget, not a full dataset copy.
     """
     before = os.fstat(fd)
-    if before.st_size > evidence.HASH_LIMIT_BYTES:
-        return None, b"", before.st_size
     os.lseek(fd, 0, os.SEEK_SET)
     hasher = hashlib.sha256()
     prefix = bytearray()
     total = 0
-    while total <= evidence.HASH_LIMIT_BYTES:
-        chunk = os.read(fd, min(65536, evidence.HASH_LIMIT_BYTES + 1 - total))
+    while True:
+        chunk = os.read(fd, 65536)
         if not chunk:
             break
         total += len(chunk)
-        if total > evidence.HASH_LIMIT_BYTES:
-            return None, b"", os.fstat(fd).st_size
         hasher.update(chunk)
         if len(prefix) < prefix_limit:
             prefix.extend(chunk[:prefix_limit - len(prefix)])
@@ -340,18 +333,10 @@ def validate_attachments(
     """Validate structured user-attached workspace input files without altering the user's question.
 
     Reuses `evidence._open_checked` (O_RDONLY | O_NOFOLLOW | O_NONBLOCK + descriptor verification)
-    and streams SHA-256 within `evidence.HASH_LIMIT_BYTES` so large files never exhaust memory.
+    and streams SHA-256 without an artificial byte cutoff.
     """
     if not raw_items:
         return []
-    policy = active_resource_limits.get()
-    max_attachments = policy.max_attachments if policy else None
-    if max_attachments is not None and len(raw_items) > max_attachments:
-        raise InputError(
-            "TOO_MANY_ATTACHMENTS",
-            f"单条消息最多绑定 {max_attachments} 个研究资料附件。",
-            422,
-        )
     redact = path_redactor(workspace)
     ws_root = workspace.path.resolve()
     validated: list[dict[str, Any]] = []

@@ -130,12 +130,16 @@ def test_inputs_upload_csv_fasta_pdf_no_overwrite_and_security_guards(tmp_path: 
             )
             assert r.status_code == expected_status
 
+        large_data = b"x" * (settings.max_upload_bytes + 1)
         too_big = client.post(
             "/api/workspaces/demo/inputs",
             headers={**HEADERS, "X-BioHarness-Filename": "huge.csv"},
-            content=b"x" * (settings.max_upload_bytes + 1),
+            content=large_data,
         )
-        assert too_big.status_code == 413
+        assert too_big.status_code == 201
+        assert too_big.json()["bytes"] == len(large_data)
+        assert too_big.json()["sha256"] == hashlib.sha256(large_data).hexdigest()
+        assert (settings.workspaces["demo"].upload_root / "huge.csv").read_bytes() == large_data
 
         # Symlink inside upload root is rejected
         target_outside = tmp_path / "outside.csv"

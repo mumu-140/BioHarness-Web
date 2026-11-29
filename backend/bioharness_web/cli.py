@@ -1,9 +1,7 @@
-"""Run one configured public CLI: fixed argv, JSON on stdin, JSON object on stdout.
+"""Run a configured public CLI without resource quotas or output truncation.
 
-No shell is involved and nothing from a browser or a model becomes a command.
-A call that does not answer in time is killed. For a read that is the end of it;
-for a mutating Core call the caller must treat the outcome as unknown and re-read
-Core, because the write may or may not have happened before the kill.
+The command/arguments are fixed by the authorized host; no model shell.
+Only explicit cancellation or real OS/tool failure ends its exchange.
 """
 from __future__ import annotations
 
@@ -11,8 +9,6 @@ import asyncio
 import json
 import logging
 import os
-from contextlib import nullcontext
-from .settings import active_resource_limits
 from typing import Sequence
 
 log = logging.getLogger(__name__)
@@ -37,26 +33,6 @@ class ToolError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
-
-
-async def _read_bounded(stream: asyncio.StreamReader, limit: int | None, on_overflow) -> bytes | None:
-    """The whole stream, or None once it exceeds the limit.
-
-    It keeps reading (and discarding) to the end either way: an unread pipe
-    would keep the transport open and the process could never be reaped.
-    """
-    chunks: list[bytes] = []
-    total = 0
-    while chunk := await stream.read(65536):
-        if limit is not None and total > limit:
-            continue
-        total += len(chunk)
-        if limit is not None and total > limit:
-            chunks.clear()
-            on_overflow()
-        else:
-            chunks.append(chunk)
-    return None if limit is not None and total > limit else b"".join(chunks)
 
 
 def _kill(process: asyncio.subprocess.Process) -> None:
@@ -98,8 +74,8 @@ class CliRunner:
         self.max_output_bytes = max_output_bytes
         self.env_passthrough = tuple(env_passthrough)
         self.core_cli = core_cli
-        self._concurrency = concurrency
-        self._slots: dict[int, asyncio.Semaphore] = {}
+        # Legacy numeric settings remain accepted for source compatibility
+        # but are deliberately never enforced as runtime cutoffs.
 
     async def run_json(self, argv: Sequence[str], stdin: dict | None = None, *,
                        timeout: float | None = None, empty_ok: bool = False) -> dict | None:
@@ -130,7 +106,7 @@ class CliRunner:
 
     async def run_raw(self, argv: Sequence[str], stdin: dict | None = None, *,
                       timeout: float | None = None) -> tuple[bytes, bytes, int | None]:
-        """Run one configured CLI and return bounded (stdout, stderr, returncode), preserving ToolError codes."""
+        """Run one authorized CLI and return complete stdout/stderr/returncode."""
         return await self._run(argv, stdin, timeout)
 
     async def run_text(self, argv: Sequence[str], *, timeout: float | None = None) -> str:
@@ -151,51 +127,23 @@ class CliRunner:
             reference = os.environ.get("BIOHARNESS_ADVISOR_BINDINGS")
             if reference:
                 env["BIOHARNESS_ADVISOR_BINDINGS"] = reference
-        policy = active_resource_limits.get()
-        concurrency = policy.cli_concurrency if policy is not None else self._concurrency
-        slots = (self._slots.setdefault(concurrency, asyncio.Semaphore(concurrency))
-                 if concurrency is not None else nullcontext())
-        effective_timeout = timeout if timeout is not None else (
-            policy.tool_timeout_seconds if policy is not None else self.timeout_seconds)
-        output_limit = policy.cli_output_bytes if policy is not None else self.max_output_bytes
-        async with slots:
-            try:
-                process = await asyncio.create_subprocess_exec(
-                    *argv,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=env,
-                )
-            except (OSError, ValueError):
-                raise ToolError("TOOL_UNAVAILABLE", f"{tool} could not be started") from None
-            try:
-                stdout, stderr = await asyncio.wait_for(
-                    self._exchange(process, payload, output_limit), effective_timeout
-                )
-            except asyncio.TimeoutError:
-                raise ToolError("TOOL_TIMEOUT", f"{tool} did not answer in time") from None
-            finally:
-                if process.returncode is None:
-                    await asyncio.shield(_reap(process, tool))
-        if stdout is None or stderr is None:
-            raise ToolError("TOOL_OUTPUT_TOO_LARGE", f"{tool} output exceeded the size limit")
-        return stdout, stderr, process.returncode
-
-    async def _exchange(
-        self, process: asyncio.subprocess.Process, payload: bytes, output_limit: int | None
-    ) -> tuple[bytes | None, bytes | None]:
-        assert process.stdin and process.stdout and process.stderr
+        # Numerical timeout/output/concurrency settings are NONBINDING. A CLI
+        # must never be killed merely because it ran longer or wrote more bytes.
         try:
-            process.stdin.write(payload)
-            await process.stdin.drain()
-        except (BrokenPipeError, ConnectionResetError):
-            pass  # the tool exited before reading (e.g. rejected its arguments)
+            process = await asyncio.create_subprocess_exec(
+                *argv,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+            )
+        except (OSError, ValueError):
+            raise ToolError("TOOL_UNAVAILABLE", f"{tool} could not be started") from None
+        try:
+            stdout, stderr = await process.communicate(payload)
         finally:
-            process.stdin.close()
-        stdout, stderr = await asyncio.gather(
-            _read_bounded(process.stdout, output_limit, lambda: _kill(process)),
-            _read_bounded(process.stderr, output_limit, lambda: _kill(process)),
-        )
-        await process.wait()
-        return stdout, stderr
+            # Reap only an abandoned/cancelled process, not a live research task
+            # that reached an arbitrary numeric policy.
+            if process.returncode is None:
+                await asyncio.shield(_reap(process, tool))
+        return stdout, stderr, process.returncode

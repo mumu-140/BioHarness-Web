@@ -63,7 +63,6 @@ def test_live_harness_runtime_defaults_have_no_artificial_quotas():
         model=ModelSettings(
             base_url="https://example.org/v1",
             api_key="fixture-only-not-real", name="fixture",
-            max_tokens=None, request_timeout_seconds=None,
         ),
     )
     accept_settings(settings)
@@ -90,9 +89,8 @@ def test_live_harness_source_does_not_inject_hard_limits():
     for call in function_calls:
         if named(call.func) == "ModelSettings":
             kw = {k.arg: k.value for k in call.keywords}
-            for field in ("max_tokens", "request_timeout_seconds"):
-                assert field in kw and isinstance(kw[field], ast.Constant)
-                assert kw[field].value is None
+            assert "max_tokens" not in kw
+            assert "request_timeout_seconds" not in kw
         if named(call.func) == "Settings":
             disallowed = {
                 "max_model_turns_per_run", "subagent_token_budget", "subagent_timeout_seconds",

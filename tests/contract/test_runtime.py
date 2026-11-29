@@ -409,7 +409,7 @@ def test_core_delivery_skips_same_turn_later_actions_without_guessing(tmp_path):
 
 # ---- an answer that never arrives ------------------------------------------------
 def slow_begin_cli(tmp_path: Path) -> str:
-    """A stand-in command that lets Core open the request and then never answers."""
+    """Core opens a request, but its wrapper loses the response (no timeout)."""
     script = tmp_path / "slow-host"
     script.write_text(
         f"#!{sys.executable}\n"
@@ -417,7 +417,7 @@ def slow_begin_cli(tmp_path: Path) -> str:
         f"real = {shutil.which('bioharness-host')!r}\n"
         "if 'science_begin' in sys.argv:\n"
         "    subprocess.run([real, *sys.argv[1:]], stdin=sys.stdin, capture_output=True)\n"
-        "    time.sleep(120)\n"
+        "    raise SystemExit(0)\n"
         "raise SystemExit(subprocess.run([real, *sys.argv[1:]], stdin=sys.stdin).returncode)\n")
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return str(script)
@@ -425,7 +425,7 @@ def slow_begin_cli(tmp_path: Path) -> str:
 
 def test_an_unanswered_science_begin_is_never_repeated_and_is_reconciled_by_the_user(tmp_path):
     script = Script(tool("science_plan", {"plan": PLAN}))
-    with Harness(tmp_path, script, core_cli=slow_begin_cli(tmp_path), core_call_timeout_seconds=3) as h:
+    with Harness(tmp_path, script, core_cli=slow_begin_cli(tmp_path)) as h:
         conversation_id = h.post(text=QUESTION).json()["conversation"]["id"]
         state = h.wait(conversation_id)
         events = h.events(conversation_id)

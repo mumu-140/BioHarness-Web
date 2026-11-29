@@ -170,13 +170,6 @@ class ModelClient:
         settings, model = self._binding
         return ModelClient(settings, _model=model)
 
-    def with_output_limit(self, limit: int | None) -> ModelClient:
-        settings, model = self._binding
-        if limit is None:
-            return self.snapshot()
-        cap = min(limit, settings.max_tokens) if settings.max_tokens is not None else limit
-        return ModelClient(replace(settings, max_tokens=cap), _model=model)
-
     def with_reasoning_effort(self, effort: str | None) -> ModelClient:
         settings, model = self._binding
         return ModelClient(replace(settings, reasoning_effort=effort), _model=model)
@@ -200,9 +193,9 @@ class ModelClient:
         usage = RunUsage()
         ctx = RunContext(deps=None, model=model, usage=usage,
                          usage_limits=UsageLimits(request_limit=None), messages=messages)
-        model_settings = {"timeout": settings.request_timeout_seconds}
-        if settings.max_tokens is not None:
-            model_settings["max_tokens"] = settings.max_tokens
+        # The summarizer's max_tokens below describes the context to condense,
+        # NOT an output-token or wall-clock limit on the provider request.
+        model_settings: dict[str, Any] = {}
         if settings.reasoning_effort is not None:
             model_settings["openai_reasoning_effort"] = settings.reasoning_effort
         summary_model = _SummaryWindowGuard(model, input_capacity) if input_capacity is not None else model
@@ -250,11 +243,11 @@ class ModelClient:
         ])
         settings, model = self._binding
         started = time.monotonic()
-        req_settings: dict[str, Any] = {"timeout": settings.request_timeout_seconds}
+        # No artificial timeout or generated-token quota. The provider's
+        # actual context/output capability and errors are observed, not overridden.
+        req_settings: dict[str, Any] = {}
         if settings.temperature is not None:
             req_settings["temperature"] = settings.temperature
-        if settings.max_tokens is not None:
-            req_settings["max_tokens"] = settings.max_tokens
         if settings.reasoning_effort is not None:
             req_settings["openai_reasoning_effort"] = settings.reasoning_effort
         try:

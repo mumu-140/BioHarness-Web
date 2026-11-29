@@ -18,7 +18,6 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.client.stdio import StdioServerParameters
 
 from .cli import ToolError, _child_env
-from .ledger import bounded
 from .provider import ToolSpec
 from .settings import HubEndpoint
 
@@ -175,12 +174,12 @@ def _check_hub_identity(route: Route, meta) -> int | None:
 
 
 async def _specs(client, route: Route) -> list[ToolSpec]:
-    # Official MCP pagination. Bound the complete discovery in the caller,
-    # rejecting a malformed/repeated cursor rather than hanging or guessing.
+    # Follow all official MCP pages; only reject an actual repeated cursor.
+    # No artificial page count or discovery-result quota.
     cursor = None
     seen = set()
     specs = []
-    for _ in range(128):
+    while True:
         if isinstance(client, ClientSession):
             result = await client.list_tools(params=types.PaginatedRequestParams(cursor=cursor) if cursor else None)
         else:
@@ -191,9 +190,8 @@ async def _specs(client, route: Route) -> list[ToolSpec]:
         if not cursor:
             return specs
         if cursor in seen:
-            break
+            raise ToolError("TOOL_UNAVAILABLE", "MCP returned a repeated pagination cursor")
         seen.add(cursor)
-    raise ToolError("TOOL_UNAVAILABLE", "MCP tool discovery did not complete")
 
 
 async def list_tools(argv: Route, *, timeout: float | None = None,
@@ -207,9 +205,7 @@ async def list_tools(argv: Route, *, timeout: float | None = None,
             raise ToolError("TOOL_UNAVAILABLE", "Tool metadata contains a private credential")
         return specs
     try:
-        return await asyncio.wait_for(ask(), timeout)
-    except asyncio.TimeoutError:
-        raise ToolError("TOOL_TIMEOUT", f"{_label(argv)} did not list its tools in time") from None
+        return await ask()
     except ToolError:
         raise
     except Exception as error:
@@ -247,7 +243,7 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
         if other:
             answer["non_text_content_not_shown"] = other
         if result.structured_content is not None:
-            answer["structured_content"] = bounded(_scrub(result.structured_content, _token(argv)))
+            answer["structured_content"] = _scrub(result.structured_content, _token(argv))
         if managed and not result.is_error:
             # The successful result itself carries the Hub-owned exact
             # route identity. Do not attribute old/unidentified tool calls.
@@ -263,9 +259,7 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
                     pass  # execution observed, exact installation attribution unavailable
         return answer
     try:
-        return await asyncio.wait_for(_with_client(argv, env_passthrough, cwd, ask), timeout)
-    except asyncio.TimeoutError:
-        raise ToolError("TOOL_TIMEOUT", f"{name} did not answer in time") from None
+        return await _with_client(argv, env_passthrough, cwd, ask)
     except ToolError:
         raise
     except Exception as error:
@@ -273,7 +267,7 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
 
 async def read_json_object(endpoint: HubEndpoint, name: str, arguments: dict[str, Any],
                            *, timeout: float | None, max_bytes: int | None) -> dict:
-    """Full bounded owner projection, separate from the model's excerpt budget."""
+    """Return a complete owner projection with exact contract and credential checks."""
     async def read(client):
         matches = [s for s in await _specs(client, endpoint) if s.name == name]
         if len(matches) != 1 or not matches[0].read_only_hint or matches[0].destructive_hint:
@@ -282,21 +276,19 @@ async def read_json_object(endpoint: HubEndpoint, name: str, arguments: dict[str
         raw = result.structured_content
         if raw is None:
             texts = [i.text for i in result.content if getattr(i, "type", "") == "text"]
-            if len(texts) != 1 or (max_bytes is not None and len(texts[0].encode("utf-8")) > max_bytes):
-                raise ToolError("TOOL_BAD_OUTPUT", "Owner projection is missing or exceeds the read bound")
+            if len(texts) != 1:
+                raise ToolError("TOOL_BAD_OUTPUT", "Owner projection is missing or ambiguous")
             raw = json.loads(texts[0])
         if not isinstance(raw, dict):
             raise ToolError("TOOL_BAD_OUTPUT", "Owner projection is not an object")
         encoded = json.dumps(raw, ensure_ascii=False).encode("utf-8")
-        if max_bytes is not None and len(encoded) > max_bytes:
-            raise ToolError("TOOL_OUTPUT_TOO_LARGE", "Owner projection exceeds the read bound")
         if any(t and t.encode() in encoded for t in (endpoint.token, endpoint.management_token)):
             raise ToolError("TOOL_BAD_OUTPUT", "Owner projection contains a private credential")
         if result.is_error and raw.get("ok") is not False:
             raise ToolError("TOOL_FAILED", "Owner projection failed")
         return raw
     try:
-        return await asyncio.wait_for(_with_client(endpoint, (), None, read), timeout)
+        return await _with_client(endpoint, (), None, read)
     except ToolError:
         raise
     except Exception:

@@ -6,6 +6,7 @@ from .settings import current_resource_limits
 import asyncio
 import os
 import shutil
+import tempfile
 
 from typing import Annotated, Any, Literal
 from urllib.parse import unquote
@@ -877,31 +878,17 @@ def create_router(
             raise _http_error(error) from None
         raw_filename = unquote(request.headers.get("x-bioharness-filename", ""))
         raw_scope = unquote(request.headers.get("x-bioharness-scope", "")) or None
-        limit = current_resource_limits(settings).max_upload_bytes
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in request.stream():
-            if not chunk:
-                continue
-            total += len(chunk)
-            if limit is not None and total > limit:
-                raise HTTPException(
-                    413,
-                    {
-                        "origin": "web",
-                        "code": "INPUT_TOO_LARGE",
-                        "message": f"文件超过单文件上传上限（{limit // (1024 * 1024)} MiB）；大型数据集请保留在服务器存储并使用路径引用。",
-                    },
-                )
-            chunks.append(chunk)
         try:
-            return inputs.save_workspace_input(
-                workspace,
-                raw_filename,
-                b"".join(chunks),
-                scope_id=raw_scope,
-                max_upload_bytes=limit,
-            )
+            # Spool incrementally to an unlinked temporary file. The model,
+            # server and operator do not impose a length quota and the request
+            # body is never held as one large bytes allocation.
+            with tempfile.TemporaryFile(mode="w+b") as stream:
+                async for chunk in request.stream():
+                    if chunk:
+                        stream.write(chunk)
+                stream.seek(0)
+                return inputs.save_workspace_input(
+                    workspace, raw_filename, stream, scope_id=raw_scope)
         except inputs.InputError as error:
             raise HTTPException(
                 error.status,
@@ -990,7 +977,7 @@ def create_router(
         if not raw or raw.get("ok") is not True or not isinstance(item, dict):
             raise HTTPException(404, redact(source_error(GOVERNANCE, raw or {})))
         try:
-            data, meta = await asyncio.to_thread(evidence.read_verified_content, workspace, item)
+            snapshot, meta = await asyncio.to_thread(evidence.open_verified_snapshot, workspace, item)
         except evidence.EvidenceContentError as err:
             raise HTTPException(err.status, {"origin": "web", "code": err.code,
                                              "message": err.message, **err.extra}) from None
@@ -1003,6 +990,7 @@ def create_router(
         try:
             start, end, is_partial = evidence.parse_byte_range(range_header, size)
         except evidence.EvidenceContentError as err:
+            snapshot.close()
             headers = {"Content-Range": f"bytes */{size}", "Accept-Ranges": "bytes", "Cache-Control": "no-store"}
             raise HTTPException(416, {"origin": "web", "code": err.code, "message": err.message},
                                 headers=headers) from None
@@ -1023,16 +1011,27 @@ def create_router(
         status_code = 206 if is_partial else 200
 
         if request.method == "HEAD":
+            snapshot.close()
             return Response(status_code=status_code, media_type=meta["media_type"], headers=headers)
 
-        # Return only bytes from the immutable buffer whose exact SHA-256 was
-        # checked. Each range request independently verifies that same anchor.
-        return Response(
-            content=data[start:end + 1] if length else b"",
-            status_code=status_code,
-            media_type=meta["media_type"],
-            headers=headers,
-        )
+        async def verified_bytes():
+            # Exact bytes are read only from the checked immutable snapshot,
+            # never re-opened from a mutable original path.
+            remaining = length
+            try:
+                await asyncio.to_thread(snapshot.seek, start)
+                while remaining > 0:
+                    chunk = await asyncio.to_thread(snapshot.read, min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise OSError("Verified evidence snapshot ended unexpectedly")
+                    remaining -= len(chunk)
+                    yield chunk
+            finally:
+                snapshot.close()
+
+        return StreamingResponse(
+            verified_bytes(), status_code=status_code, media_type=meta["media_type"],
+            headers=headers)
 
     @router.get("/workspaces/{workspace_id}/evidence-table")
     async def evidence_table(
@@ -1041,8 +1040,8 @@ def create_router(
         submission_index: int,
         evidence_id: str,
         sha256: str,
-        offset: int = Query(0, ge=0, le=1_000_000),
-        limit: int = Query(100, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1),
     ):
         try:
             workspace = sources.workspace(workspace_id)

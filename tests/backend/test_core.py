@@ -39,8 +39,8 @@ async def test_calls_use_fixed_argv_json_stdin_and_the_bound_for_their_kind(sett
     await core.call(workspace, "science_now", {"request_id": "r1"})
     await core.call(workspace, "science_submit", {"request_id": "r1", "summary": "x; rm -rf /"})
     assert runner.calls[0] == {"argv": ["bioharness-host", "call", f"--workspace={workspace_dir}", "science_now", "-"],
-                               "stdin": {"request_id": "r1"}, "timeout": 77.0, "empty_ok": False}
-    assert runner.calls[1]["argv"][3:] == ["science_submit", "-"] and runner.calls[1]["timeout"] == 1234.0
+                               "stdin": {"request_id": "r1"}, "timeout": None, "empty_ok": False}
+    assert runner.calls[1]["argv"][3:] == ["science_submit", "-"] and runner.calls[1]["timeout"] is None
     assert runner.calls[1]["stdin"]["summary"] == "x; rm -rf /"  # data, never part of a command
 
 

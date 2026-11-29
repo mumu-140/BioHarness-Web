@@ -56,7 +56,6 @@ def test_model_config_masks_keys_and_hot_reloads_chat(tmp_path: Path):
                         "api_key": None,  # preserve existing key
                         "models": ["env/default-model", "auto/gpt-5"],
                         "enabled": True,
-                        "timeout_seconds": 180.0,
                     },
                     {
                         "id": "ollama",
@@ -66,7 +65,6 @@ def test_model_config_masks_keys_and_hot_reloads_chat(tmp_path: Path):
                         "api_key": "ollama-local-key",
                         "models": ["bge-m3"],
                         "enabled": True,
-                        "timeout_seconds": 120.0,
                     },
                 ],
                 "slots": {
@@ -74,7 +72,6 @@ def test_model_config_masks_keys_and_hot_reloads_chat(tmp_path: Path):
                         "provider_id": "env-default",
                         "model": "auto/gpt-5",
                         "temperature": 0.2,
-                        "max_tokens": 4096,
                     },
                     "vision": {
                         "provider_id": "env-default",
@@ -115,6 +112,42 @@ def test_model_config_masks_keys_and_hot_reloads_chat(tmp_path: Path):
         assert reset.status_code == 200
         assert reset.json()["active_chat_model"] == "env/default-model"
         assert not cfg_path.exists()
+
+
+def test_legacy_chat_token_and_provider_time_caps_are_never_active(tmp_path: Path):
+    import json
+
+    from bioharness_web.model_config import ModelConfigStore
+
+    app, client, headers, cfg_path = _make_app(tmp_path)
+    with client:
+        initial = client.get("/api/settings/models", headers=headers).json()
+        payload = {
+            "providers": [{"id": "env-default", "name": "fixture",
+                           "base_url": "http://127.0.0.1:9999/v1",
+                           "models": ["env/default-model"], "enabled": True}],
+            "slots": initial["slots"],
+        }
+        assert client.put("/api/settings/models", headers=headers, json=payload).status_code == 200
+        # A new client must not re-enable a forbidden hard quota.
+        payload["providers"][0]["timeout_seconds"] = 0.001
+        payload["slots"]["chat"]["max_tokens"] = 1
+        assert client.put("/api/settings/models", headers=headers, json=payload).status_code == 422
+        assert not hasattr(app.state.runtime.model.settings, "max_tokens")
+        assert not hasattr(app.state.runtime.model.settings, "request_timeout_seconds")
+        # Old persisted settings are still historically inspectable on disk;
+        # loading into a fresh store strips them from the effective public view.
+        saved = json.loads(cfg_path.read_text())
+        saved["providers"][0]["timeout_seconds"] = 0.001
+        saved["slots"]["chat"]["max_tokens"] = 1
+        cfg_path.write_text(json.dumps(saved))
+        restored = ModelConfigStore(app.state.runtime.settings)
+        view = restored.public_view("env/default-model")
+        assert "max_tokens" not in view["slots"]["chat"]
+        assert "timeout_seconds" not in view["providers"][0]
+        assert not hasattr(restored.resolve_chat_settings(), "max_tokens")
+        assert not hasattr(restored.resolve_chat_settings(), "request_timeout_seconds")
+        assert json.loads(cfg_path.read_text())["slots"]["chat"]["max_tokens"] == 1
 
 
 def test_subagent_limits_persist_and_legacy_updates_preserve_them(tmp_path: Path):

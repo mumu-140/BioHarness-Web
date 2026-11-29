@@ -6,8 +6,6 @@ neither interprets Core's answers nor decides what happens next.
 """
 from __future__ import annotations
 
-from .settings import current_resource_limits
-
 import asyncio
 from collections import defaultdict
 from typing import Any
@@ -36,14 +34,14 @@ class CoreHost:
         argv = [self.settings.core_cli, "call", f"--workspace={workspace.path}", tool, "-"]
         if tool not in MUTATING:
             answer = await self.runner.run_json(
-                argv, arguments, timeout=current_resource_limits(self.settings).core_read_timeout_seconds)
+                argv, arguments)
         else:
             # Mutations of one request from this host go one at a time; other hosts stay
             # independent and Core answers STATE_CHANGED when they got there first.
             key = (workspace.id, str(arguments.get("request_id") or ""))
             async with self._locks[key]:
                 answer = await self.runner.run_json(
-                    argv, arguments, timeout=current_resource_limits(self.settings).core_call_timeout_seconds)
+                    argv, arguments)
         assert answer is not None
         return answer
 
@@ -55,7 +53,7 @@ class CoreHost:
         # Core keeps one unlocked record per session: its hooks must not overlap.
         async with self._locks[(workspace.id, "session:" + str(payload.get("session_id")))]:
             return await self.runner.run_json(
-                argv, payload, timeout=current_resource_limits(self.settings).core_read_timeout_seconds, empty_ok=True)
+                argv, payload, empty_ok=True)
 
     async def rules(self, workspace: Workspace) -> str:
         if workspace.id not in self._rules:

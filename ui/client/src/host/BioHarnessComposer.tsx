@@ -257,8 +257,8 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                 </button>
                 <span className="text-text-tertiary text-[11px]">
                   {tr(
-                    `${inputsState.max_upload_bytes == null ? "单文件不限" : "单文件 ≤ " + (inputsState.max_upload_bytes / 1048576) + " MiB"}，禁止覆盖同名文件；上传后仍需 Core 核验方成为证据。`,
-                    `${inputsState.max_upload_bytes == null ? "No per-file quota" : "Max " + (inputsState.max_upload_bytes / 1048576) + " MiB per file"}, no overwrite; uploaded inputs are not Core-verified evidence.`,
+                    "无人工单文件体量上限；上传按流写入、SHA-256 完整核验，不覆盖同名文件；后续仍需 Core 核验。",
+                    "No artificial upload-size cutoff; streamed upload, full SHA-256, no overwrite. Core verification remains required.",
                   )}
                 </span>
               </div>

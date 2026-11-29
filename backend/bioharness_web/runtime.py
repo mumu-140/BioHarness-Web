@@ -798,7 +798,7 @@ class Runtime:
             raise _Stop("FAILED", f"Core's rules or tool definitions could not be read ({error.code})") from None
         specs += await self._module_specs(conversation_id, run_id, workspace)
         # Resource thresholds are telemetry, not provider output caps.
-        pool = subagents.BudgetPool(limits, run_model.settings.max_tokens) if (
+        pool = subagents.BudgetPool(limits, None) if (
             delegation is not None or limits.token_budget is not None or limits.max_requests is not None
         ) else None
         history = self._history(conversation_id) + notes
@@ -1042,30 +1042,13 @@ class Runtime:
         return [spec for _, spec in found.values()]
 
     def _fit(self, history: list[dict], run_start: int, max_chars: int | None = None) -> None:
-        """Keep this run's tool traffic within the configured bound by dropping the oldest tool
-        results first. Core's current state is always given in full with every request."""
-        limit = max_chars
-        if limit is None:
-            return
-        def size() -> int:
-            return sum(len(json.dumps(item, ensure_ascii=False, default=str)) for item in history[run_start:])
+        """Legacy call seam: never discard prior scientific tool observations.
 
-        for item in history[run_start:]:
-            if size() <= limit:
-                return
-            if item["role"] == "tool" and not (isinstance(item["result"], dict)
-                                               and item["result"].get("omitted_by_host")):
-                batch_id = (item["result"].get("batch_id") if item.get("name") == subagents.NAME
-                            and isinstance(item["result"], dict) else None)
-                item["result"] = {"omitted_by_host": True,
-                                  "note": "This earlier tool result was dropped to keep the request "
-                                          "within its size limit. Do not replay calls with side effects "
-                                          "to recover omitted content. Use Core's current state or a "
-                                          "configured read-only result/status query; if the outcome "
-                                          "cannot be reconciled, report it as unknown."}
-                if isinstance(batch_id, str):
-                    item["result"]["batch_id"] = batch_id
-                    item["result"]["note"] += " Use list_delegate_records for this batch; do not delegate again merely to recover it."
+        The original Web ledger and exact recorded references are the durable
+        source; only an independently verified provider context policy may
+        create an explicit, recoverable model-visible context checkpoint.
+        """
+        return
 
     @staticmethod
     def _path_outside(workspace: Workspace, tool: str, arguments: dict) -> str | None:
@@ -1443,7 +1426,7 @@ class Runtime:
         if threshold is None:
             return read_specs if existing else specs
         window = self.settings.verified_model_window(run_model.settings)
-        capacity = window.usable_input(run_model.settings.max_tokens) if window is not None else None
+        capacity = window.usable_input(None) if window is not None else None
         trigger = min(threshold, capacity) if capacity is not None else threshold
         current_specs = read_specs if existing else specs
         before = context_tokens(history, instructions, current_specs)
@@ -1493,14 +1476,14 @@ class Runtime:
         if threshold is None:  # explicit disable: do not override the user's decision
             return
         window = self.settings.verified_model_window(run_model.settings)
-        input_capacity = window.usable_input(run_model.settings.max_tokens) if window is not None else None
+        input_capacity = window.usable_input(None) if window is not None else None
         effective_threshold = min(threshold, input_capacity) if input_capacity is not None else threshold
         if context_tokens(history, instructions, specs) <= effective_threshold:
             return
         reservation = None
         if pool is not None:
             reservation = pool.reserve(instructions, history, [], parent_operation_id is not None,
-                                       run_model.settings.max_tokens, provider_id=provider_id,
+                                       None, provider_id=provider_id,
                                        model=run_model.settings.name)
         operation_id = self.ledger.start_operation(run_id, "model", run_model.settings.name,
                                                    parent_operation_id)
@@ -1582,7 +1565,7 @@ class Runtime:
                                     budget_pool, provider_id)
         self._check_cancel(run_id)
         window = self.settings.verified_model_window(run_model.settings)
-        input_capacity = window.usable_input(run_model.settings.max_tokens) if window is not None else None
+        input_capacity = window.usable_input(None) if window is not None else None
         if input_capacity is not None:
             estimate = context_tokens(history, instructions, specs)
             if estimate > input_capacity:
@@ -1593,7 +1576,7 @@ class Runtime:
         reservation = None
         if budget_pool is not None:
             reservation = budget_pool.reserve(instructions, history, specs, parent_operation_id is not None,
-                                              run_model.settings.max_tokens, provider_id=provider_id,
+                                              None, provider_id=provider_id,
                                               model=run_model.settings.name)
         model_name = run_model.settings.name
         model_key = run_model.settings.api_key

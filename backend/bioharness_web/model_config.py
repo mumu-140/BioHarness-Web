@@ -80,7 +80,6 @@ class ProviderPayload(BaseModel):
     clear_api_key: bool = False
     models: list[str] = Field(default_factory=list, max_length=500)
     enabled: bool = True
-    timeout_seconds: float | None = Field(default=None, gt=0)
 
 
 class ChatSlotPayload(BaseModel):
@@ -88,7 +87,6 @@ class ChatSlotPayload(BaseModel):
     provider_id: str | None = Field(default=None, max_length=64)
     model: str = Field(default="", max_length=200)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
-    max_tokens: int | None = Field(default=None, ge=1)
 
 
 class VisionSlotPayload(BaseModel):
@@ -158,7 +156,6 @@ class ModelConfigStore:
             "provider_id": None,
             "model": "",
             "temperature": None,
-            "max_tokens": None,
         }
         if self._settings.model is not None:
             m = self._settings.model
@@ -171,7 +168,6 @@ class ModelConfigStore:
                     "api_key": m.api_key,
                     "models": [m.name],
                     "enabled": True,
-                    "timeout_seconds": m.request_timeout_seconds,
                     "source": "env",
                 }
             )
@@ -202,10 +198,15 @@ class ModelConfigStore:
                 if raw.get("version", 1) == 1:
                     raw["legacy_resource_limits"] = raw.get("subagent_limits", {})
                     raw["subagent_limits"] = base["subagent_limits"]
-                    for provider in raw["providers"]:
-                        if isinstance(provider, dict) and provider.get("timeout_seconds") == 300.0:
-                            provider["timeout_seconds"] = None
                     raw["version"] = 2
+                # Old saved settings are preserved on disk until the next
+                # explicit save, but cannot control generated tokens or timeout.
+                for provider in raw["providers"]:
+                    if isinstance(provider, dict):
+                        provider.pop("timeout_seconds", None)
+                chat = raw["slots"].get("chat")
+                if isinstance(chat, dict):
+                    chat.pop("max_tokens", None)
                 if "subagent_limits" in raw:
                     try:
                         raw["subagent_limits"] = SubagentLimits.model_validate(
@@ -258,7 +259,6 @@ class ModelConfigStore:
                     "api_key_masked": mask_api_key(key),
                     "models": list(p.get("models") or []),
                     "enabled": bool(p.get("enabled", True)),
-                    "timeout_seconds": p.get("timeout_seconds"),
                     "source": p.get("source", "user"),
                 }
             )
@@ -351,9 +351,7 @@ class ModelConfigStore:
             api_key=api_key,
             name=clean_model,
             provider_id=pid,
-            request_timeout_seconds=provider.get("timeout_seconds"),
             temperature=chat_slot.get("temperature"),
-            max_tokens=chat_slot.get("max_tokens"),
         )
 
     def resolve_chat_settings(self) -> ModelSettings | None:
@@ -377,9 +375,7 @@ class ModelConfigStore:
             api_key=api_key,
             name=model_name,
             provider_id=pid,
-            request_timeout_seconds=provider.get("timeout_seconds"),
             temperature=chat.get("temperature"),
-            max_tokens=chat.get("max_tokens"),
         )
 
     def resolve_provider_credentials(
@@ -431,7 +427,6 @@ class ModelConfigStore:
                     "api_key": key,
                     "models": models,
                     "enabled": item.enabled,
-                    "timeout_seconds": item.timeout_seconds,
                     "source": (prev or {}).get("source", "user"),
                 }
             )
@@ -466,7 +461,8 @@ def _fetch_remote_models_sync(base_url: str, api_key: str) -> dict[str, Any]:
     req = urllib.request.Request(target, headers=headers, method="GET")
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=15.0) as resp:
+        # User-invoked discovery; no Web-imposed wall-clock deadline.
+        with urllib.request.urlopen(req) as resp:
             status_code = getattr(resp, "status", 200)
             raw_body = resp.read().decode("utf-8", errors="replace")
         latency_ms = int((time.monotonic() - started) * 1000)

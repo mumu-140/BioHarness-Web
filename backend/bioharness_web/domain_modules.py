@@ -711,9 +711,11 @@ def _persist_literature_pdfs(
                             opened = Path(os.readlink(f"/proc/self/fd/{fh.fileno()}"))
                             if opened != resolved or not stat.S_ISREG(st.st_mode):
                                 raise ValueError("DOWNLOAD_PATH_CHANGED")
-                            if st.st_size <= 0 or (max_upload_bytes is not None and st.st_size > max_upload_bytes):
-                                raise ValueError("DOWNLOAD_SIZE_LIMIT")
-                            data = fh.read() if max_upload_bytes is None else fh.read(max_upload_bytes + 1)
+                            if st.st_size <= 0:
+                                raise ValueError("DOWNLOAD_EMPTY")
+                            # An old upload-byte threshold is never authority to
+                            # drop an otherwise valid scientific PDF.
+                            data = fh.read()
                             end = os.fstat(fh.fileno())
                             if len(data) != st.st_size or end.st_mtime_ns != st.st_mtime_ns or end.st_ctime_ns != st.st_ctime_ns:
                                 raise ValueError("DOWNLOAD_CHANGED")

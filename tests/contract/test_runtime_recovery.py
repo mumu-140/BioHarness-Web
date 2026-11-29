@@ -115,18 +115,14 @@ def test_incomplete_model_response_does_not_mutate_core(tmp_path, ending):
         assert h.now(state["conversation"]["request_id"])["phase"] == "NEEDS_PLAN"
 
 
-def test_context_omission_does_not_recommend_replaying_side_effects():
+def test_context_soft_limit_does_not_drop_tool_observations():
     host = SimpleNamespace(settings=SimpleNamespace(model_context_chars=1024))
-    history = [{"role": "tool", "id": "call-1", "name": "science_submit",
-                "result": {"host_error": "outcome unknown", "large": "x" * 5000}}]
+    source = {"host_error": "outcome unknown", "large": "x" * 5000}
+    history = [{"role": "tool", "id": "call-1", "name": "science_submit", "result": source}]
     Runtime._fit(host, history, 0)
-    assert history[0]["result"]["large"] == "x" * 5000
-    Runtime._fit(host, history, 0, 1024)  # an explicitly configured presentation bound
-    omitted = history[0]["result"]
-    assert omitted["omitted_by_host"] is True
-    assert "call the tool again" not in omitted["note"]
-    assert "side effects" in omitted["note"] and "read-only" in omitted["note"]
-
+    Runtime._fit(host, history, 0, 1)
+    assert history[0]["result"] == source
+    assert history[0]["result"].get("omitted_by_host") is None
 
 def test_in_stream_api_error_never_dispatches_its_tool_calls(tmp_path):
     reply = {**tool("science_plan", {"plan": PLAN}),

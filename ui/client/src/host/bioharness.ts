@@ -530,7 +530,6 @@ export interface ProviderItem {
   api_key_masked: string;
   models: string[];
   enabled: boolean;
-  timeout_seconds: number | null;
   source: 'env' | 'user';
 }
 
@@ -539,7 +538,6 @@ export interface SlotsState {
     provider_id: string | null;
     model: string;
     temperature: number | null;
-    max_tokens: number | null;
   };
   vision: {
     provider_id: string | null;
@@ -933,7 +931,6 @@ export async function saveModelConfig(payload: {
     clear_api_key?: boolean;
     models: string[];
     enabled: boolean;
-    timeout_seconds: number | null;
   }>;
   slots: SlotsState;
   subagent_limits?: SubagentLimits;

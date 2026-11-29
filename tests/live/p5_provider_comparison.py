@@ -128,10 +128,10 @@ def accept_settings(settings: Settings) -> None:
     active = settings.default_subagent_limits().model_dump()
     if active.pop("context_compaction_tokens") != 500_000 or any(v is not None for v in active.values()):
         raise ValueError("Live acceptance must use default unlimited Web resources.")
-    if settings.model is None or settings.model.max_tokens is not None:
-        raise ValueError("Live acceptance must not force a provider output cap.")
-    if settings.model.request_timeout_seconds is not None:
-        raise ValueError("Live acceptance must not force a provider request deadline.")
+    if settings.model is None:
+        raise ValueError("Live acceptance needs a configured model.")
+    if hasattr(settings.model, "max_tokens") or hasattr(settings.model, "request_timeout_seconds"):
+        raise ValueError("Live acceptance model settings must not expose human resource caps.")
 
 
 def run(root: Path, mode: str, *, warn_requests: int | None = None,
@@ -172,8 +172,7 @@ def run(root: Path, mode: str, *, warn_requests: int | None = None,
         del cfg
         if not all((api_base, key, name)) or urlsplit(api_base).scheme not in {"http", "https"}:
             raise RuntimeError("Configured provider API endpoint, key or model is unavailable.")
-        model = ModelSettings(base_url=api_base, api_key=key, name=name,
-                              request_timeout_seconds=None, max_tokens=None)
+        model = ModelSettings(base_url=api_base, api_key=key, name=name)
         token = secrets.token_urlsafe(32)
         settings = Settings(
             service_id="s5-unlimited-" + mode, access_token=token,
@@ -190,6 +189,8 @@ def run(root: Path, mode: str, *, warn_requests: int | None = None,
             body = json.loads(request.content)
             if body.get("model") != name:
                 raise RuntimeError("The requested model differs from the frozen model.")
+            if any(field in body for field in ("max_tokens", "max_completion_tokens", "max_output_tokens", "timeout")):
+                raise RuntimeError("Web requested an artificial token or time cap.")
             messages = body.get("messages") or []
             system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
             with guard:
@@ -203,8 +204,10 @@ def run(root: Path, mode: str, *, warn_requests: int | None = None,
                 })
 
         def instrument(snapshot: ModelSettings) -> OpenAIChatModel:
-            if snapshot.name != name or snapshot.base_url != api_base or snapshot.max_tokens is not None:
-                raise RuntimeError("Model settings drift or artificial output cap detected.")
+            if snapshot.name != name or snapshot.base_url != api_base:
+                raise RuntimeError("Model settings drift detected.")
+            if hasattr(snapshot, "max_tokens") or hasattr(snapshot, "request_timeout_seconds"):
+                raise RuntimeError("Unexpected Web-generated resource limit in model settings.")
             client = httpx.AsyncClient(timeout=None, trust_env=False, event_hooks={"request": [capture]})
             clients.append(client)
             return OpenAIChatModel(snapshot.name, provider=OpenAIProvider(

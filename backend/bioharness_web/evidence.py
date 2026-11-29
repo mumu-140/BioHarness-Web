@@ -10,8 +10,6 @@ is reported separately; neither says anything about scientific validity.
 """
 from __future__ import annotations
 
-from .settings import active_resource_limits
-
 import csv
 import hashlib
 import io
@@ -19,12 +17,14 @@ import re
 import json
 import os
 import stat
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from .settings import Workspace
 
-# Above this size the current file is not re-hashed for a preview.
+# Legacy advisory constant; it does not gate cryptographic verification.
 HASH_LIMIT_BYTES = 64 * 1024 * 1024
 _OMITTED = "\n\n…… 中间内容已省略 ……\n\n".encode("utf-8")
 
@@ -125,33 +125,34 @@ def preview(workspace: Workspace, item: dict[str, Any], max_bytes: int) -> dict[
         result["unavailable_reason"] = "NOT_AVAILABLE_IN_CONFIGURED_ROOTS"
         return result
     with os.fdopen(descriptor, "rb") as handle:
-        size = os.fstat(handle.fileno()).st_size
-        captured = None
-        if size <= HASH_LIMIT_BYTES:
-            # Hash and display the same bounded immutable bytes. An opened fd alone
-            # does not protect against in-place writes by another process.
-            data = handle.read(HASH_LIMIT_BYTES + 1)
-            if len(data) <= HASH_LIMIT_BYTES:
-                captured = data
-                size = len(data)
-                digest = hashlib.sha256(data).hexdigest()
-                result["current_file_identity"] = (
-                    "MATCHES_RECORD" if digest == item.get("sha256") else "DIFFERS_FROM_RECORD")
-        if captured is not None:
-            truncated = size > max_bytes
-            raw = (captured[:max_bytes // 2] + _OMITTED +
-                   captured[-(max_bytes - max_bytes // 2):]) if truncated else captured
-        else:
-            # Large or growing live files are only unverified bounded excerpts.
-            size = os.fstat(handle.fileno()).st_size
-            handle.seek(0)
-            truncated = size > max_bytes
-            if truncated:
-                head = handle.read(max_bytes // 2)
-                handle.seek(max(0, size - (max_bytes - max_bytes // 2)))
-                raw = head + _OMITTED + handle.read(max_bytes - max_bytes // 2)
-            else:
-                raw = handle.read(max_bytes)
+        before = os.fstat(handle.fileno())
+        hasher = hashlib.sha256()
+        head = bytearray()
+        tail = bytearray()
+        whole = bytearray()
+        left = max(0, max_bytes // 2)
+        right = max(0, max_bytes - left)
+        total = 0
+        while chunk := handle.read(1024 * 1024):
+            hasher.update(chunk)
+            total += len(chunk)
+            if len(head) < left:
+                head.extend(chunk[:left - len(head)])
+            if right:
+                tail = (tail + chunk)[-right:]
+            if len(whole) <= max_bytes:
+                whole.extend(chunk[:max(0, max_bytes + 1 - len(whole))])
+        after = os.fstat(handle.fileno())
+        identity = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if total != before.st_size or identity(before) != identity(after):
+            result.update(size_bytes=total, unavailable_reason="SOURCE_CHANGED_DURING_VERIFICATION",
+                          current_file_identity="NOT_CHECKED", truncated=False)
+            return result
+        result["current_file_identity"] = (
+            "MATCHES_RECORD" if hasher.hexdigest() == item.get("sha256") else "DIFFERS_FROM_RECORD")
+        size = total
+        truncated = size > max_bytes
+        raw = (bytes(head) + _OMITTED + bytes(tail)) if truncated else bytes(whole)
     result.update(size_bytes=size, truncated=truncated, format=_format_for(path.name))
     if b"\x00" in raw:
         result["unavailable_reason"] = "BINARY_PREVIEW_NOT_SUPPORTED"
@@ -168,7 +169,8 @@ def preview(workspace: Workspace, item: dict[str, Any], max_bytes: int) -> dict[
     return result
 
 
-# Bounded transfer & table parsing limits for Step 4 viewers.
+# Legacy UI paging knobs. No numeric threshold can reject or lose file content.
+# Authenticated evidence-content download streams complete verified snapshots.
 MAX_CONTENT_RANGE_BYTES = 8 * 1024 * 1024
 TABLE_PARSE_LIMIT_BYTES = 16 * 1024 * 1024
 TABLE_MAX_COLUMNS = 200
@@ -212,6 +214,15 @@ _TABLE_DELIMITERS: dict[str, str] = {
     ".tsv": "\t",
     ".tab": "\t",
 }
+
+# Text and structured inputs remain downloadable under the same exact
+# workspace/request/evidence/SHA-256 anchor; a short UI preview is not the
+# only route to the full original text.
+for _suffix in (".csv", ".tsv", ".json", ".txt", ".md", ".log",
+                ".fasta", ".fa", ".faa", ".fna", ".fastq", ".fq",
+                ".bed", ".gff", ".gff3", ".gtf", ".vcf", ".sam",
+                ".tree", ".treefile", ".nwk", ".newick"):
+    _CONTENT_MIME_BY_SUFFIX[_suffix] = ("text/plain; charset=utf-8", False)
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -259,82 +270,87 @@ def parse_byte_range(
         start, end = int(start_s), int(end_s)
         if start > end or start >= size:
             raise EvidenceContentError(416, "RANGE_NOT_SATISFIABLE", "requested byte range out of bounds", size_bytes=size)
-        end = min(end, size - 1, start + max_chunk - 1)
+        end = min(end, size - 1)
     elif start_s:
         start = int(start_s)
         if start >= size:
             raise EvidenceContentError(416, "RANGE_NOT_SATISFIABLE", "requested byte range out of bounds", size_bytes=size)
-        end = min(size - 1, start + max_chunk - 1)
+        end = size - 1
     else:
         suffix = int(end_s)
         if suffix <= 0:
             raise EvidenceContentError(416, "RANGE_NOT_SATISFIABLE", "requested byte range out of bounds", size_bytes=size)
-        length = min(suffix, size, max_chunk)
+        length = min(suffix, size)
         start = size - length
         end = size - 1
     return (start, end, True)
 
 
-def _capture_verified_bytes(handle, expected_sha: str) -> tuple[bytes, str]:
-    """Verify exactly the bounded immutable bytes that will be parsed or returned.
+def open_verified_snapshot(workspace: Workspace, item: dict[str, Any]):
+    """Stream a cryptographically checked, immutable temporary file snapshot.
 
-    The caller owns the open, containment-checked file. Never hash an fd then
-    reread mutable source bytes under the old digest. No persistent copy/cache.
+    No size quota or in-memory full-file capture. The caller must close the
+    returned anonymous file; it is never substituted with a changed source.
     """
-    size = os.fstat(handle.fileno()).st_size
-    data = None if size > HASH_LIMIT_BYTES else handle.read(HASH_LIMIT_BYTES + 1)
-    if data is None or len(data) > HASH_LIMIT_BYTES:
-        raise EvidenceContentError(
-            409, "EVIDENCE_EXCEEDS_HASH_BUDGET",
-            "file exceeds the verification budget and cannot be verified as the recorded snapshot",
-            current_file_identity="NOT_CHECKED", size_bytes=max(size, len(data or b"")),
-            hash_limit_bytes=HASH_LIMIT_BYTES,
-        )
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != expected_sha:
-        raise EvidenceContentError(
-            409, "EVIDENCE_CONTENT_DRIFT",
-            "current file bytes differ from the recorded SHA-256 snapshot; refusing to serve drifted bytes as recorded",
-            current_file_identity="DIFFERS_FROM_RECORD", recorded_sha256=expected_sha,
-            size_bytes=len(data),
-        )
-    return data, digest
-
-
-def read_verified_content(workspace: Workspace, item: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
-    """Capture a verified file version for bounded byte/range delivery."""
     kind = str(item.get("kind"))
     source = str(item.get("source") or "")
     expected_sha = str(item.get("sha256") or "")
     if kind != "file":
-        raise EvidenceContentError(
-            404, "CONTENT_NOT_EXPOSED_BY_PUBLIC_INTERFACE",
-            "only recorded file evidence can be streamed; text snapshots are not exposed by public CLI",
-        )
+        raise EvidenceContentError(404, "CONTENT_NOT_EXPOSED_BY_PUBLIC_INTERFACE",
+                                   "only recorded file evidence has authenticated bytes")
     path = _allowed_file(workspace, source)
     descriptor = _open_checked(workspace, path) if path is not None else None
     if descriptor is None or path is None:
-        raise EvidenceContentError(
-            404, "NOT_AVAILABLE_IN_CONFIGURED_ROOTS",
-            "recorded file is not available inside configured workspace roots",
-            current_file_identity="NOT_CHECKED",
-        )
-    with os.fdopen(descriptor, "rb") as handle:
-        suffix = path.suffix.lower()
-        mime_entry = _CONTENT_MIME_BY_SUFFIX.get(suffix)
-        if mime_entry is None:
-            raise EvidenceContentError(
-                415, "UNSUPPORTED_MEDIA_FORMAT",
-                f"format '{suffix or 'unknown'}' is not supported for direct browser viewing",
-                current_file_identity="NOT_CHECKED",
-            )
-        data, digest = _capture_verified_bytes(handle, expected_sha)
-    media_type, is_inline = mime_entry
-    return data, {
-        "name": path.name, "safe_name": safe_disposition_name(path.name),
-        "media_type": media_type, "inline": is_inline, "size_bytes": len(data),
-        "sha256": digest, "current_file_identity": "MATCHES_RECORD",
-    }
+        raise EvidenceContentError(404, "NOT_AVAILABLE_IN_CONFIGURED_ROOTS",
+                                   "recorded evidence unavailable in configured workspace roots")
+    suffix = path.suffix.lower()
+    mime_entry = _CONTENT_MIME_BY_SUFFIX.get(suffix)
+    if mime_entry is None:
+        os.close(descriptor)
+        raise EvidenceContentError(415, "UNSUPPORTED_MEDIA_FORMAT",
+                                   "file format is not enabled for authenticated download")
+    try:
+        snapshot = tempfile.TemporaryFile(mode="w+b")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            before = os.fstat(handle.fileno())
+            hasher = hashlib.sha256()
+            total = 0
+            while chunk := handle.read(1024 * 1024):
+                snapshot.write(chunk)
+                hasher.update(chunk)
+                total += len(chunk)
+            after = os.fstat(handle.fileno())
+            identity = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            if total != before.st_size or identity(before) != identity(after):
+                raise EvidenceContentError(409, "EVIDENCE_CONTENT_DRIFT",
+                    "source file changed while creating the verified snapshot",
+                    current_file_identity="NOT_CHECKED", size_bytes=total)
+        digest = hasher.hexdigest()
+        if digest != expected_sha:
+            raise EvidenceContentError(409, "EVIDENCE_CONTENT_DRIFT",
+                "current file differs from recorded SHA-256",
+                current_file_identity="DIFFERS_FROM_RECORD",
+                recorded_sha256=expected_sha, size_bytes=total)
+        snapshot.seek(0)
+        mime, inline = mime_entry
+        return snapshot, {
+            "name": path.name, "safe_name": safe_disposition_name(path.name),
+            "media_type": mime, "inline": inline, "size_bytes": total,
+            "sha256": digest, "current_file_identity": "MATCHES_RECORD"}
+    except BaseException:
+        snapshot.close()
+        raise
+
+
+def read_verified_content(workspace: Workspace, item: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+    """Compatibility reader; the HTTP route uses open_verified_snapshot directly."""
+    snapshot, meta = open_verified_snapshot(workspace, item)
+    with snapshot:
+        return snapshot.read(), meta
 
 
 def table_page(
@@ -343,140 +359,85 @@ def table_page(
     *,
     offset: int = 0,
     limit: int = 100,
-    parse_limit_bytes: int = TABLE_PARSE_LIMIT_BYTES,
+    parse_limit_bytes: int | None = None,
 ) -> dict[str, Any]:
-    """Return a bounded page of structured rows from a verified CSV/TSV evidence file.
+    """Page a complete SHA-256-verified CSV/TSV snapshot without truncation.
 
-    Never infers total row count from a truncated prefix and never serves drifted bytes as
-    the recorded table.
+    Paging affects only which rows are displayed in this request, never which
+    input rows are parsed or counted. Past parse-limit values are inert.
     """
     kind = str(item.get("kind"))
     source = str(item.get("source") or "")
     expected_sha = str(item.get("sha256") or "")
     result: dict[str, Any] = {
-        "evidence_id": item.get("id"),
-        "kind": kind,
+        "evidence_id": item.get("id"), "kind": kind,
         "name": Path(source).name if kind == "file" else source,
         "recorded_sha256": expected_sha,
         "recorded_bytes": item.get("bytes"),
-        "content_available": False,
-        "unavailable_reason": None,
+        "content_available": False, "unavailable_reason": None,
         "current_file_identity": "NOT_CHECKED",
-        "columns": [],
-        "rows": [],
-        "offset": offset,
-        "limit": limit,
-        "returned_rows": 0,
-        "has_more": False,
-        "total_rows": None,
-        "total_rows_known": False,
-        "truncated": False,
-        "row_semantics": "bounded_page",
-        "sort_scope": "loaded_rows_only",
-        "filter_scope": "loaded_rows_only",
-    }
+        "columns": [], "rows": [], "offset": offset,
+        "limit": limit, "returned_rows": 0, "has_more": False,
+        "total_rows": None, "total_rows_known": False, "truncated": False,
+        "row_semantics": "complete_file_paginated",
+        "sort_scope": "loaded_rows_only", "filter_scope": "loaded_rows_only"}
     if kind != "file":
         result["unavailable_reason"] = "CONTENT_NOT_EXPOSED_BY_PUBLIC_INTERFACE"
         return result
-    path = _allowed_file(workspace, source)
-    descriptor = _open_checked(workspace, path) if path is not None else None
-    if descriptor is None or path is None:
-        result["unavailable_reason"] = "NOT_AVAILABLE_IN_CONFIGURED_ROOTS"
-        return result
-
-    suffix = path.suffix.lower()
-    delimiter = _TABLE_DELIMITERS.get(suffix)
+    delimiter = _TABLE_DELIMITERS.get(Path(source).suffix.lower())
     if delimiter is None:
-        os.close(descriptor)
         result["unavailable_reason"] = "UNSUPPORTED_TABLE_FORMAT"
         return result
-
-    with os.fdopen(descriptor, "rb") as handle:
-        try:
-            data, _ = _capture_verified_bytes(handle, expected_sha)
-        except EvidenceContentError as err:
-            result.update(err.extra)
-            result["unavailable_reason"] = (
-                "CONTENT_DIFFERS_FROM_RECORD" if err.code == "EVIDENCE_CONTENT_DRIFT" else err.code)
-            return result
-    result["size_bytes"] = len(data)
+    try:
+        snapshot, meta = open_verified_snapshot(workspace, item)
+    except EvidenceContentError as error:
+        result.update(error.extra)
+        result["unavailable_reason"] = (
+            "CONTENT_DIFFERS_FROM_RECORD" if error.code == "EVIDENCE_CONTENT_DRIFT" else error.code)
+        return result
+    result["size_bytes"] = meta["size_bytes"]
     result["current_file_identity"] = "MATCHES_RECORD"
-    truncated = len(data) > parse_limit_bytes
-    raw = data[:parse_limit_bytes]
-    if truncated:
-        # csv.reader handles quoted multiline records. A physical newline is
-        # only a safe *input* bound, not a guarantee of a complete CSV record.
-        last_nl = max(raw.rfind(b"\n"), raw.rfind(b"\r"))
-        raw = raw[:last_nl + 1] if last_nl >= 0 else b""
-    if b"\x00" in raw:
-        result["unavailable_reason"] = "BINARY_PREVIEW_NOT_SUPPORTED"
-        return result
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        result["unavailable_reason"] = "UNSUPPORTED_TABLE_ENCODING"
-        return result
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
-    try:
-        header = next(reader)
-    except StopIteration:
-        result.update(
-            content_available=not truncated,
-            unavailable_reason="TABLE_HEADER_OUTSIDE_PREVIEW_BUDGET" if truncated else None,
-            delimiter="tab" if delimiter == "\t" else "comma",
-            total_rows=0 if not truncated else None, total_rows_known=not truncated,
-            truncated=truncated, preview_rows=0,
-        )
-        return result
-    except csv.Error:
-        result["unavailable_reason"] = "TABLE_PARSE_ERROR"
-        return result
-
-    policy = active_resource_limits.get()
-    max_columns = policy.table_max_columns if policy else None
-    max_cell = policy.table_max_cell_chars if policy else None
-    if max_columns is not None and len(header) > max_columns:
-        header = header[:max_columns]
-        columns_truncated = True
-    else:
-        columns_truncated = False
-
-    columns = [
-        {"id": f"c{idx}", "name": (col.strip() or f"col_{idx + 1}")[:200], "index": idx}
-        for idx, col in enumerate(header)
-    ]
-
-    page_rows: list[dict[str, Any]] = []
-    seen_data_rows = 0
-    cells_truncated = False
-    try:
-        for raw_row in reader:
-            if not raw_row and seen_data_rows == 0:
-                continue
-            if seen_data_rows >= offset and len(page_rows) < limit:
-                record: dict[str, Any] = {"__row_index": seen_data_rows + 1}
-                for idx, col in enumerate(columns):
-                    val = raw_row[idx] if idx < len(raw_row) else ""
-                    if max_cell is not None and len(val) > max_cell:
-                        val = val[:max_cell] + "…"
-                        cells_truncated = True
-                    record[col["id"]] = val
-                page_rows.append(record)
-            seen_data_rows += 1
-    except csv.Error as err:
-        # Only ignore a torn final quoted record at the deliberately cut boundary.
-        # Other malformed or over-budget records are not silently treated as data.
-        if not (truncated and str(err) == "unexpected end of data"):
+    with snapshot:
+        prefix = snapshot.read(4096)
+        if b"\x00" in prefix:
+            result["unavailable_reason"] = "BINARY_PREVIEW_NOT_SUPPORTED"
+            return result
+        snapshot.seek(0)
+        text_stream = io.TextIOWrapper(snapshot, encoding="utf-8-sig", newline="", errors="strict")
+        # The csv module has a legacy ~128 KiB cell default; that is an
+        # artificial content cutoff for sequence-bearing scientific tables.
+        csv.field_size_limit(sys.maxsize)
+        reader = csv.reader(text_stream, delimiter=delimiter, strict=True)
+        try:
+            header = next(reader)
+        except StopIteration:
+            result.update(content_available=True, delimiter="tab" if delimiter == "\t" else "comma",
+                          total_rows=0, total_rows_known=True, preview_rows=0)
+            return result
+        except (UnicodeError, csv.Error):
+            result["unavailable_reason"] = "TABLE_PARSE_ERROR"
+            return result
+        columns = [{"id": f"c{idx}", "name": col.strip() or f"col_{idx + 1}", "index": idx}
+                   for idx, col in enumerate(header)]
+        page_rows = []
+        total = 0
+        try:
+            for raw_row in reader:
+                if not raw_row and total == 0:
+                    continue
+                if total >= offset and len(page_rows) < limit:
+                    entry = {"__row_index": total + 1}
+                    for idx, column in enumerate(columns):
+                        entry[column["id"]] = raw_row[idx] if idx < len(raw_row) else ""
+                    page_rows.append(entry)
+                total += 1
+        except (UnicodeError, csv.Error):
             result["unavailable_reason"] = "TABLE_PARSE_ERROR"
             return result
     result.update(
-        content_available=True,
-        delimiter="tab" if delimiter == "\t" else "comma",
-        columns=columns, columns_truncated=columns_truncated,
-        cells_truncated=cells_truncated, rows=page_rows, returned_rows=len(page_rows),
-        has_more=seen_data_rows > offset + len(page_rows),
-        preview_rows=seen_data_rows,
-        total_rows=None if truncated else seen_data_rows,
-        total_rows_known=not truncated, truncated=truncated,
-    )
+        content_available=True, delimiter="tab" if delimiter == "\t" else "comma",
+        columns=columns, columns_truncated=False,
+        cells_truncated=False, rows=page_rows, returned_rows=len(page_rows),
+        has_more=total > offset + len(page_rows),
+        preview_rows=total, total_rows=total, total_rows_known=True, truncated=False)
     return result

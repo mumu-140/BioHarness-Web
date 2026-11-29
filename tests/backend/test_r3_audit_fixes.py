@@ -648,10 +648,15 @@ def test_correctness_attachment_digest_and_excerpt_are_one_stream(tmp_path, monk
     path.write_bytes(b"abcd")
     fd = os.open(path, os.O_RDONLY)
     read = os.read
+    changed = False
     try:
         def grow(f, size):
+            nonlocal changed
             chunk = read(f, size)
-            if f == fd and chunk:
+            if f == fd and chunk and not changed:
+                # Mutate exactly ONCE. A perpetually growing synthetic file
+                # has no EOF and is not a valid resource-unrestricted test.
+                changed = True
                 with path.open("ab") as fh:
                     fh.write(b"x")
             return chunk
@@ -675,9 +680,9 @@ def test_correctness_attachment_budget_and_large_reference(tmp_path, monkeypatch
     assert exhausted["file_identity"] == "MATCHES_RECORD" and not exhausted["readable"]
     monkeypatch.setattr(inputs.evidence, "HASH_LIMIT_BYTES", 10)
     bound = inputs.validate_attachments(ws, [attachment])[0]
-    assert bound["hash_skipped"] and bound["file_identity"] == "NOT_CHECKED"
+    assert bound["hash_skipped"] is False and bound["file_identity"] == "MATCHES_RECORD"
     assert bound["sha256"] == attachment["sha256"]
-    assert not inputs.read_attachment_for_model(ws, bound)["readable"]
+    assert inputs.read_attachment_for_model(ws, bound)["file_identity"] == "MATCHES_RECORD"
 
 
 def test_correctness_literature_exact_paths_and_partial_retention(tmp_path):

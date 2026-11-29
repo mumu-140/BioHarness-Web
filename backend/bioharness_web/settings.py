@@ -133,9 +133,7 @@ class ModelSettings:
     base_url: str
     api_key: str
     name: str
-    request_timeout_seconds: float | None = None
     temperature: float | None = None
-    max_tokens: int | None = None
     reasoning_effort: str | None = None
     provider_id: str | None = None
 
