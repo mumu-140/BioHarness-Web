@@ -3,7 +3,7 @@
 # render & drift verify, Scientific Review honest gap disclosure, real Protein Methods
 # structure-inventory CLI, Execution inspector domain card, and 390/320px responsiveness.
 set -u
-export PATH="/home/yangs/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 IMAGE="${1:?container image with Node and Playwright Chromium}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"

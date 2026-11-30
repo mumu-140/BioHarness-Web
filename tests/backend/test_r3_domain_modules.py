@@ -24,7 +24,7 @@ def _find_cli(name: str) -> str | None:
     found = shutil.which(name)
     if found:
         return found
-    local_bin = Path("/home/yangs/.local/bin") / name
+    local_bin = (Path.home() / ".local" / "bin") / name
     return str(local_bin) if local_bin.is_file() else None
 
 

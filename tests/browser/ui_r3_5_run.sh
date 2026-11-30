@@ -4,7 +4,7 @@
 # in one unified isolated researcher session against real Core, Governance, Memory MCP,
 # Literature, Statistics report_binding, and Protein Methods CLIs.
 set -u
-export PATH="/home/yangs/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 IMAGE="${1:?container image with Node and Playwright Chromium}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
@@ -19,7 +19,7 @@ chmod 700 "$MEM_DIR" "$SRC_DIR"
 TOKEN="r35-token-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 API_KEY_SECRET="sk-r35-secret-do-not-leak-7741"
 PORT="${BHWEB_R35_PORT:-$("$REPO/.venv/bin/python" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')}"
-MEMORY_PY="/home/yangs/.local/share/bioharness-modules/memory/current/venv/bin/python"
+MEMORY_PY="${BIOHARNESS_TEST_MEMORY_PYTHON:-$HOME/.local/share/bioharness-modules/memory/current/venv/bin/python}"
 [ -f "$REPO/ui/client/dist/index.html" ] || { echo "ui/client/dist is not built"; exit 1; }
 [ -x "$MEMORY_PY" ] || { echo "bioharness-module-memory missing"; exit 1; }
 

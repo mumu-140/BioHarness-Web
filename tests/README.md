@@ -31,7 +31,7 @@
 ### Linux 独立真实模型验收（需要实际授权、已配置的 API）
 
 ```bash
-# 在 fwq10 等获授权 Linux 上；目录必须在 Web Git 仓库之外。
+# 在 获授权的 Linux 服务器 等获授权 Linux 上；目录必须在 Web Git 仓库之外。
 # 先指定已获授权、容量可监测且持久保存证据的 Linux 隔离测试父目录。
 : "${BH_WEB_TEST_RUNS_ROOT:?Set authorized Linux isolated test-run parent directory}"
 RUN_ROOT=$(mktemp -d "$BH_WEB_TEST_RUNS_ROOT/bh-web-p5-unlimited.XXXXXX")

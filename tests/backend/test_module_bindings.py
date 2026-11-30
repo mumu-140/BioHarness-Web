@@ -21,13 +21,13 @@ def view_data():
         "observed_tools": ["memory_status"],
         "installations": [
             {"id": "mem", "module": "memory", "version": "0.0.4", "revision": REV,
-             "node": "fwq10", "declared": True, "installed": "unknown",
+             "node": "fixture-node-a", "declared": True, "installed": "unknown",
              "installation_status": "remote-receipt", "retired": False},
             {"id": "old", "module": "memory", "version": "0.0.3", "revision": "b" * 40,
-             "node": "fwq10", "declared": True, "installed": False,
+             "node": "fixture-node-a", "declared": True, "installed": False,
              "installation_status": "retired", "retired": True}],
         "bindings": [{"installation_id": "mem", "module": "memory", "instance_id": "memory",
-                      "authority_node": "fwq10", "enabled": True, "transport": "streamable-http",
+                      "authority_node": "fixture-node-a", "enabled": True, "transport": "streamable-http",
                       "tools": ["memory_status", "memory_recall"], "contributions": ["mcp", "resources"]}]}
 
 
@@ -37,7 +37,7 @@ def test_status_is_not_a_second_installation_registry(tmp_path):
     c = ledger.create_conversation("pilot")
     rid = ledger.start_run(c["id"])
     base = {"workspace_id": KEY, "generation": 3, "installation_id": "mem", "module": "memory",
-            "instance_id": "memory", "revision": REV, "authority_node": "fwq10"}
+            "instance_id": "memory", "revision": REV, "authority_node": "fixture-node-a"}
     # Same tool from a different version/instance/old generation, and
     # failed or anonymous calls, must not be attributed to this binding.
     for identity, state in [
@@ -126,7 +126,7 @@ async def test_managed_cli_uses_exact_prefix_without_legacy_fallback(tmp_path, m
     script.chmod(0o600)
     entry = dict(workspace_id=KEY, generation=3, installation_id="stats-v1",
                  module="statistics", instance_id="statistics", revision=REV,
-                 authority_node="fwq57", version="0.1.0", uid=os.geteuid(),
+                 authority_node="fixture-node-b", version="0.1.0", uid=os.geteuid(),
                  contribution="statistics-report-binding",
                  entrypoint="bioharness-statistics-report-binding", actions=["render", "verify"],
                  release_root=str(root), argv=[str(exe), str(script)],

@@ -15,3 +15,24 @@ frontend/dist/
 ui/client/dist/
 ui/packages/*/dist/
 ui/**/junit.xml
+
+# Private deployment material and generated evidence belong outside public Git.
+.env.*
+*.env
+*.env.*
+!.env.example
+!.env.sample
+!*.env.example
+!*.env.sample
+*.pem
+*.p12
+*.pfx
+*.key
+*.sqlite
+*.sqlite3
+*.db
+*.log
+*.bak
+*.tgz
+*.tar.gz
+*.whl

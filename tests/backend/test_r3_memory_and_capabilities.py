@@ -21,7 +21,10 @@ from bioharness_web.settings import ModelSettings, Settings, Workspace
 
 TOKEN = "r33-test-token-0123456789abcdef"
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
-MEMORY_PYTHON = Path("/home/yangs/.local/share/bioharness-modules/memory/current/venv/bin/python")
+MEMORY_PYTHON = Path(os.environ.get(
+    "BIOHARNESS_TEST_MEMORY_PYTHON",
+    str(Path.home() / ".local/share/bioharness-modules/memory/current/venv/bin/python"),
+))
 
 
 def _build_isolated_memory_env(base: Path) -> tuple[dict[str, str], str, str]:

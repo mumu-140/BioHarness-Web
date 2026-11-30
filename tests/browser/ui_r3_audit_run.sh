@@ -4,7 +4,7 @@
 # scripted OpenAI provider logging every request (verifying verbatim question + separate attachment
 # delivery + interrupted-then-thorough-resumed completion), and real server restart recovery.
 set -u
-export PATH="/home/yangs/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 IMAGE="${1:?container image with Node and Playwright Chromium}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"

@@ -24,7 +24,7 @@
 4. 版本差异、分歧、未评审或不利审查意见是提示；重要科学选择询问使用者，其余授权工作继续。不得自动暂停全任务、强制重规划、取消或新增科研审批门槛。保留原有访问隔离、证据完整性及 UNKNOWN 结果核对等技术安全约束。
 5. 区分已声明、已安装、可调用、实际调用/消费和科学有效；不能用假按钮、空成功返回、模拟结果或猜测的来源补足产品。未公开或未授权能力如实显示，并报告责任方。
 6. R4 的全量成果中心、跨路线比较、研究级 provenance 图、外部计算恢复、多机并发、Desktop 和独立科学收益评测保持 R4。R3 仅完成自身需要的输入、模块结果与现有证据的连接。
-7. 正式源码在 fwq10 的原 Web 仓库；测试、构建在获授权 Linux 隔离副本。不得在 Mac/Windows 执行项目测试，不碰当前生产服务、运行任务、凭据、原始数据或他人目录。涉及 Modules 工程测试遵守该仓自己的授权 Linux 规则。测试原始输出与私有配置保留在仓库外。
+7. 正式源码在 获授权的 Linux 主机 的原 Web 仓库；测试、构建在获授权 Linux 隔离副本。不得在 Mac/Windows 执行项目测试，不碰当前生产服务、运行任务、凭据、原始数据或他人目录。涉及 Modules 工程测试遵守该仓自己的授权 Linux 规则。测试原始输出与私有配置保留在仓库外。
 
 ## 3. 实施顺序（本文件唯一详细 TODO）
 
@@ -136,7 +136,7 @@
   - `BioHarnessChatRoute.tsx` 与 `BioHarnessChatBanners.tsx` 在任务非正常结束（`INTERRUPTED`/`FAILED`/`CANCELLED`）且 Core 未交付时展示内联恢复横幅，提供“续接任务”与“切换深度预算续接（`thorough`）”，续接时完整保留所选模型覆盖、运行策略与附件绑定。
 - [x] **4. 移除科研领域与模块版本硬编码 + 动态探测真实可调用性：**
   - 移除 `BioHarnessCapabilitiesRoute.tsx` 中硬编码的 `RESEARCH_AREAS`（`plant_motif_evolution`、`dap_seq` 等）与示例占位词，改为通用动态任务条件 Key/Value 输入并兼容实装 `bioharness-module-memory` 返回的数组或字典形态 `diagnose.context_trigger_keys`；移除 `BioHarnessChatBanners.tsx`/`BioHarnessChatRoute.tsx`/`BioHarnessDomainRenderers.tsx` 中的特定领域示例与版本号。
-  - 移除 `backend/bioharness_web/domain_modules.py` 中硬编码的 `/home/yangs/.local/share/bioharness-modules` 及静态版本号（`0.2.0`/`0.6.7`/`0.7.1`/`ed82a7b6`/`356a5c6`），改为运行时动态解析安装路径、读取包元数据/CLI `--version`，并通过 `probe_cli_callable()` 实测子进程可执行性；`capabilities.py` 对齐 CLI 实测可调用状态，并将工作区 Markdown `SKILL.md` 的 `callable` 诚实标注为 `None`（“按需读取 (文档)”而非“可调用”）。
+  - 移除 `backend/bioharness_web/domain_modules.py` 中硬编码的 `<USER_HOME>/.local/share/bioharness-modules` 及静态版本号（`0.2.0`/`0.6.7`/`0.7.1`/`ed82a7b6`/`356a5c6`），改为运行时动态解析安装路径、读取包元数据/CLI `--version`，并通过 `probe_cli_callable()` 实测子进程可执行性；`capabilities.py` 对齐 CLI 实测可调用状态，并将工作区 Markdown `SKILL.md` 的 `callable` 诚实标注为 `None`（“按需读取 (文档)”而非“可调用”）。
 - [x] **5. 专项回归与真实用户路径联合验收（全部在授权 Linux 隔离环境执行，暂不部署）：**
   - **Python 隔离全量回归**：`pytest -q` **265 passed in 246.22s (0 failed, 0 skipped)**，含新增 `tests/backend/test_r3_audit_fixes.py` 5 项（覆盖原样问题+独立附件、越界/SHA 篡改拒绝、专业模块落盘/账本/验证闭环、预算策略与中断续接、CLI 动态探测与 `SKILL.md` 诚实标注）。
   - **前端检查（`node:24.22.3-slim`）**：`tsc --noEmit` **0 错误**；Jest **8 suites / 35 tests passed**（含新增 `ui/client/src/host/__tests__/r3_audit.spec.tsx`）；Vite 生产构建成功。

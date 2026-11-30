@@ -2,7 +2,7 @@
 # R3.3 real-browser acceptance: live bioharness-memory-mcp, Core doctor/resources,
 # workspace SKILL.md, Governance project documents, Settings IA tabs & Diagnostics export.
 set -u
-export PATH="/home/yangs/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 IMAGE="${1:?container image with Node and Playwright Chromium}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
@@ -15,8 +15,8 @@ chmod 700 "$MEM_DIR" "$SRC_DIR"
 TOKEN="r33-token-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 API_KEY_SECRET="sk-r33-secret-do-not-leak-9914"
 PORT="${BHWEB_R33_PORT:-$("$REPO/.venv/bin/python" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')}"
-MEMORY_PY="/home/yangs/.local/share/bioharness-modules/memory/current/venv/bin/python"
-HOST_CLI="${BIOHARNESS_HOST_CLI:-$(command -v bioharness-host || echo /home/yangs/.local/bin/bioharness-host)}"
+MEMORY_PY="${BIOHARNESS_TEST_MEMORY_PYTHON:-$HOME/.local/share/bioharness-modules/memory/current/venv/bin/python}"
+HOST_CLI="${BIOHARNESS_HOST_CLI:-$(command -v bioharness-host || printf "%s" "$HOME/.local/bin/bioharness-host")}"
 [ -f "$REPO/ui/client/dist/index.html" ] || { echo "ui/client/dist is not built"; exit 1; }
 [ -x "$MEMORY_PY" ] || { echo "bioharness-module-memory python missing: $MEMORY_PY"; exit 1; }
 [ -x "$HOST_CLI" ] || { echo "bioharness-host missing: $HOST_CLI"; exit 1; }
