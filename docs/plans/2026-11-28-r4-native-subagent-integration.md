@@ -1,6 +1,6 @@
 # R4.1 — Native Subagent 产品接入与可视化
 
-**状态（2026-11-30，当前私有部署源码 bb9a427）：S0–S5 源码集成与工程验收完成；最终 Linux 后端/契约/顶层测试 360/360、Jest 59/59、TypeScript 与 Node 24/Vite 构建通过。R4.1 已随当前 Web 版本部署，服务级 Subagent 于 2026-11-30 启用（四个 Project Governance 只读工具白名单，Memory 未授权子 Agent 使用；默认 AUTO，模型与思考强度继承），完成部署配置与只读工具契约核查，但没有执行真实 Subagent 科研任务；显式 low/high 真实 Provider、完整 Chromium、长程父子科研任务、真实 ON/OFF 效用、Core owner-confirmed 版本正向关联及独立 Eval 仍未验收。本文是 [唯一 V2 产品路线 §17.6](2026-11-25-research-workspace-v2.md#176-native-subagent-delegation-and-optional-external-research-swarm) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。源码与工程验收不等于功能已启用或科研质量已验证。
+**Current status (verified 2026-12-01):** R4.1 native Subagent engineering, private deployment and a real ON parent/child run have been observed. GitHub main `4759d9c`; production `599b8f2`, Healthy, with OFF/ON/AUTO (AUTO default), three v1 reusable role presets, and 1 successful delegation with 2 successful child operations. The earlier `bb9a427` zero-child snapshot is historic. S0/S2/S3/S4 engineering closed; S1 explicit effort/provider routing and S5 matched OFF/ON/AUTO scientific utility, long-running recovery, trustworthy Core step-version binding, and independent Eval remain open. This is the sole R4.1 subordinate plan linked to V2.
 
 **2026-11-30 工程收尾：** 原生 Subagent 代码、Web UI、直接模型调用与 Ledger/SSE 已归入 Web `main`；生产采用固定源码 `bb9a427`，配置已开启且经健康检查、认证、四个只读 Governance 工具指纹核对。当天生产 Ledger 的 7 个 Run、135 个 Operation、316 条 Event 均未出现 `delegation`/`subagent`，因此仅关闭“工程集成”阶段，不关闭 `5 的 S1/S5 真实模型、浏览器与独立科学评价。当前 Web 无遗留 Subagent 工作树；历史源码/CI/回滚保留。后续沿唯一 V2 路线的 R4 开展实际委派和科研效用验证，不另建 Subagent 重构项目。此前 Modules 的 Legion/AutoScientists/Kosmos/Research Swarm/Pydantic AI 可选工作流规划已通过独立的文档提交 `f2d5a0f` 归入 Modules `main`；仍为 PLANNED，与本次工程收尾无生产依赖。\n\n## 1. 当前基线与直接接入条件
 
@@ -175,8 +175,8 @@ model_override 为 null 表示继承父 Run；指定时复用已有 ModelOverrid
 - [ ] **S1 — OFF/ON/AUTO、子模型、effort 的完整真实路由验收**：三态、子模型、服务授权及 run 快照的工程合同已覆盖；默认努力等级的限定真实子任务有历史证据；显式 low/high 对现行真实路由的完整报告验收仍未关闭。服务不可用与明确 OFF 不得静默委派。
 - [x] **S2 — 非阻断资源观测与父子恢复（工程）**：计量和软告警不能阻止调用、截断输出或取消任务。父子 Operation、Ledger、取消的真实结果与 UNKNOWN 恢复维持安全权限和准确身份；旧硬预算验收口径已废止。
 - [x] **S3 — 候选报告和工具结果的来源读取（工程 + 限定真实调用）**：使用现有 Ledger、已授权精确读取及 Core request 归属；仅已核实的 owner-confirmed plan version 才连接真实步骤；历史 source/response 保留，不通过截断冒充全量。
-- [x] **S4 — UI 委派呈现（工程实现）：聊天中的真实批次、Executions 层级、Workflow 的 Request-level fallback、SSE 重连及视口恢复具有隔离验收证据；最新 bb9a427 的 TypeScript、Jest 和 Vite 全构建通过，但最新源码未重新执行完整 Chromium 浏览器验收。
-- [ ] **S5 — 最终产品、真实科研质量和发布验收：当前部署源码 bb9a427 的 Linux 后端 271/271、公共契约 75/75、顶层 14/14，共 360/360；宿主 Jest 13 suites / 59 tests、TypeScript noEmit、Node 24/Vite 全构建均通过。私有生产切换已完成；仍需最新源码完整 Chromium、真实模型长程/显式 effort/ON-OFF 对照、真实 Core plan-version 正向绑定和独立 Eval。工程测试与部署成功不等于科研质量。
+- [x] **S4 — UI 委派呈现（工程实现）**：聊天批次、Executions、Workflow Request-level fallback、SSE 重连及视口恢复已实现。`5ab4e1e` 的 Node24/Vite、TypeScript、Jest 60/60 与 Chromium Composer 8、Canvas 10 项隔离检查通过；之后主线产品增量尚需相应验证。
+- [ ] **S5 — 最终产品与科学效益验收**：`bb9a427` 的 360/360 属历史工程证据；`5ab4e1e` 后续通过 57/57 定向后端、60/60 Jest、Node24/Vite/TypeScript 与 Chromium 两组 8+10 测试。生产 `599b8f2` 已有真实 ON 父/双子 Agent 运行。仍待同条件 OFF/ON/AUTO 质量与资源对照、独立数值与来源评估、长程恢复、可信 Core plan-version 正向绑定与独立 Eval。
 
 最新源头：`f9fa23857bb710b989ee46f5f8b79e39b287c355`。原 R4.1 大量逐批提交、失败及修复明细保留在该提交的 Git 历史正文，**不再作为活动 TODO**。
 R4 的其余 Artifacts/Comparison、真实远程执行恢复和 Desktop 目标由 [唯一 V2 产品路线 §17.3](2026-11-25-research-workspace-v2.md#173-phased-v3-roadmap-r1r4-and-continuous-real-project-acceptance) 统筹，不在本文另建路线。
@@ -187,13 +187,13 @@ R4 的其余 Artifacts/Comparison、真实远程执行恢复和 Desktop 目标�
 
 **候选技术根因，不下定论：** 用户明确 ON，但初始 NEEDS_PLAN 阶段模型声明“当前无 `delegate_subagents` 工具”。代码按设计仅在 Core `WORK/DO_STEP` 提供该工具。之后模型串行工作。优先核查 WORK 实际送达模型的 tool schema、模型所见阶段变化及其不派发的决策原因；先复现一个含真正可并行只读任务的定向真实请求，并以至少一条真实 `delegation` + `subagent` Operation、模型实际工具调用、结果哈希和父级复核作为正向 PASS。勿靠提示词内角色名或模型自述判定成功；勿对任意 ON 任务强行派发无用子任务。保留原 OFF 权威和 AUTO 自主判断。避免未经根因排查再运行同等高消耗任务。
 
-**产品需求归属（设计拟议，未实现）：** 用户希望“固定常用 Agent + 自动生成临时专项 Agent”并存。普通执行器仍只有现有 Web Runtime；固定角色是经过人工审核的 `可复用任务/能力配置`（如证据源核查、方法检查、反证审阅），动态角色是父模型针对本次任务生成的具体简报。未来最小接口可在已授权委派上下文中携带 `role_origin=preset|dynamic`、固定角色 `profile_id/profile_version`（动态不伪造固定身份）、实际 task/parent/child Operation、model/effort/allowlist 的冻结快照；呈现时只按实际子 Operation 出现实例。**角色标签永不授权工具、修改 Core 计划、复刻 Scientific Review、建立第二 Registry/Memory/Planner。** 固定专业方法复用 Modules 现有公开能力；配置与 UI 复用 Web ModelConfigStore、Capabilities、Executions/Workflow，不增加独立 Agent 产品。先完成实际委派与对照后再实现角色选择交互。
+**历史阶段的产品需求设计（后续 `5.2 已实现）：** 用户希望“固定常用 Agent + 自动生成临时专项 Agent”并存。普通执行器仍只有现有 Web Runtime；固定角色是经过人工审核的 `可复用任务/能力配置`（如证据源核查、方法检查、反证审阅），动态角色是父模型针对本次任务生成的具体简报。未来最小接口可在已授权委派上下文中携带 `role_origin=preset|dynamic`、固定角色 `profile_id/profile_version`（动态不伪造固定身份）、实际 task/parent/child Operation、model/effort/allowlist 的冻结快照；呈现时只按实际子 Operation 出现实例。**角色标签永不授权工具、修改 Core 计划、复刻 Scientific Review、建立第二 Registry/Memory/Planner。** 固定专业方法复用 Modules 现有公开能力；配置与 UI 复用 Web ModelConfigStore、Capabilities、Executions/Workflow，不增加独立 Agent 产品。先完成实际委派与对照后再实现角色选择交互。
 
 ### 5.2 真实 ON 委派正例与最小角色配置（2026-11-30）
 
 **真实 Provider + Core + Web API 正例：** 上一条 ON 科研请求在生产 Web 意外重启时标记 `INTERRUPTED`（当时 Module Hub 多工作区配置冲突，已由独立维护提交修复），随后使用同一 Conversation 和已记录 Core request_id 通过现有恢复 API 续接，**没有重放 `science_begin`**。续接的 Core 科研计划只有一个独立审查步骤 `dual_independent_audit`。该 run 最终自然 `FINISHED`：`delegate_subagents` 父 Operation 1/1 `SUCCEEDED`；`subagent` 子 Operation 2/2 `SUCCEEDED`；父级记录读取 3 次 `SUCCEEDED`；`science_submit` 和 `science_deliver` 各 1 次 `SUCCEEDED`。12 次模型 Operation 全部成功，Provider 上报输入 288,632 Tokens、输出 42,487 Tokens。凭据及用户原始科研数据不进入本公开仓库；带身份、回执、报告 hash 的完整私有验收保存在用户现有科研试跑目录。**通过项为真实父子调度/报告回收/Core 交付链路；不是独立科学准确性、相同资源 OFF/AUTO 对照或所有 Provider/effort 组合的验收。** 保持 S1/S5 未完成项。
 
-**固定/动态角色最小实现（当前源码候选；非已发布功能）：** Web 复用唯一原生 Subagent 执行器，提供通用的 evidence-auditor、method-checker、critical-reviewer 三种纯职责简报（ID + 版本 1）；父 Agent 仍可为当前任务生成无固定 ID 的 dynamic 临时子 Agent。可选角色由现有 Web 委派参数传入，固定 ID 严格按宿主白名单核验；子 Operation 记录宿主生成的 `origin=preset|dynamic` 与可信角色版本，Executions 在实际存在子 Operation 时展示身份，Composer 复用已有 LibreChat Popover 做多选。**角色不添加工具权限，不拥有科学方法、Core 计划、Memory 或独立 Runtime/Registry。** 无选中固定角色时既有 ON/AUTO 仍可动态委派，OFF 不可设置角色。
+**固定/动态角色最小实现（已合入主线，生产 API 已公开三种 v1 角色）：** Web 复用唯一原生 Subagent 执行器，提供通用的 evidence-auditor、method-checker、critical-reviewer 三种纯职责简报（ID + 版本 1）；父 Agent 仍可为当前任务生成无固定 ID 的 dynamic 临时子 Agent。可选角色由现有 Web 委派参数传入，固定 ID 严格按宿主白名单核验；子 Operation 记录宿主生成的 `origin=preset|dynamic` 与可信角色版本，Executions 在实际存在子 Operation 时展示身份，Composer 复用已有 LibreChat Popover 做多选。**角色不添加工具权限，不拥有科学方法、Core 计划、Memory 或独立 Runtime/Registry。** 无选中固定角色时既有 ON/AUTO 仍可动态委派，OFF 不可设置角色。
 
 **收尾工程验收（2026-11-30，授权 Linux 隔离工作树）：** 原生 Subagent 相关 Python 回归 **57/57 PASS**；按 `ui/package-lock.json` 安装锁定依赖（忽略安装脚本），使用 Node 24.22.3 完成 Web 全量构建、Host Jest **13 suites / 60 tests PASS**。Chromium 合成数据测试中，委派设置/续接/跨工作区隔离 **8 项 PASS**，Workflow Canvas 真实执行归属、断线续接、报告身份读取等 **10 项 PASS**。首次浏览器验收发现未选择固定角色时恢复旧配置会添加 `preferred_role_ids: []`，违反旧 wire 预期；仅修正 Web 前端的空列表序列化并增加取消选择的回归后，上述浏览器用例全部通过。**TypeScript（完整构建后串行 `tsc --noEmit`）零错误 PASS。** 初次并行类型检查因与依赖包重建交叠而看到尚未生成的 donor 类型导出，不作为源码错误或通过证据。前述真实 ON 父子正例仍发生于新角色源码发布之前，不证明角色已在生产可用；生产环境未切换，正式发布另需所有者授权。独立科学 Eval、OFF/ON/AUTO 同条件效益对照仍未完成；不建立第二套 Agent Runtime。
 
@@ -224,7 +224,7 @@ git show f9fa23857bb710b989ee46f5f8b79e39b287c355:docs/plans/2026-11-28-r4-nativ
 
 **Git 历史是历史证据，不是当前发布证明。** 本文件不重复保留数十次累积测试日志；具体日期、原模型和失败详情按旧 SHA 查阅。
 
-## 8. 本轮待修与发布前验收
+## 8. 历史修复与验收快照（2026-11-29；以 `5 最新状态为准）
 
 | 优先级 | 所属 | 本轮独立 Web 修复候选与剩余要求（2026-11-29） |
 |---|---|---|
