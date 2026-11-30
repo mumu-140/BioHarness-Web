@@ -73,7 +73,10 @@ def test_r34_domain_modules_discovery_and_honest_boundaries(tmp_path: Path):
             json={"operation": "search", "question": "plant GRF motif evolution"},
         )
         assert missing.status_code == 503
-        assert missing.json()["detail"]["code"] == "UPSTREAM_UNAVAILABLE"
+        # Two distinct honest answers: the literature module itself reports its
+        # missing upstream provider, or the module CLI is not installed at all.
+        expected = "UPSTREAM_UNAVAILABLE" if _find_cli("bioharness-literature") else "TOOL_UNAVAILABLE"
+        assert missing.json()["detail"]["code"] == expected
 
 
 def test_r34_statistics_real_report_binding_render_verify_and_drift(tmp_path: Path):

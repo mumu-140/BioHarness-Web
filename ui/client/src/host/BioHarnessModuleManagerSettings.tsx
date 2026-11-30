@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ExternalLink, Puzzle, RefreshCw, Search } from 'lucide-react';
 import { Button, Spinner } from '@librechat/client';
 import {
+  BioHarnessApiError,
   bhKeys,
   fetchManagedModuleCatalog,
   type ManagedModuleCatalogItem,
@@ -20,6 +21,10 @@ import { useBhText } from './i18n';
 import { useBioHarnessWorkspace } from './workspace';
 
 type Filter = 'all' | 'enabled' | 'attention';
+
+function isManagerUnconfigured(error: unknown): boolean {
+  return error instanceof BioHarnessApiError && error.code === 'MANAGER_UNCONFIGURED';
+}
 
 function needsAttention(module: ManagedModuleCatalogItem): boolean {
   if (module.retired || module.installed === false || module.installed === null) return true;
@@ -90,6 +95,11 @@ export function BioHarnessModuleManagerSettings() {
           <Spinner className="h-3.5 w-3.5" />
           {tr('正在读取 Manager…', 'Reading Manager…')}
         </div>
+      ) : query.isError && !catalog && isManagerUnconfigured(query.error) ? (
+        <p data-testid="bh-module-manager-unconfigured" className="text-text-secondary">
+          {tr('此工作区未配置 Module Manager（BIOHARNESS_WEB_MODULE_HUBS），没有受管安装目录可显示。已配置的 MCP 服务与 CLI 模块请在专业模块工作台查看。',
+            'No Module Manager is configured for this workspace (BIOHARNESS_WEB_MODULE_HUBS), so there is no managed installation directory. See the Module Workbench for configured MCP servers and CLI modules.')}
+        </p>
       ) : query.isError && !catalog ? (
         <p role="alert" className="text-text-destructive">
           {tr('Manager 状态无法核实，不能按空目录处理。请检查宿主服务后刷新。',

@@ -751,6 +751,13 @@ class Runtime:
             if scope:
                 arguments["scope"] = scope
             answer = await self._core_op(conversation, workspace, run_id, "science_begin", arguments, "host")
+            if answer is None and self.ledger.begin_state(conversation_id) == "FAILED":
+                # The Core command never started: nothing can have been created.
+                self._emit(conversation_id, run_id, "notice", {
+                    "source": "host", "code": "CORE_UNAVAILABLE",
+                    "text": "The Core command could not be started, so no request was created. "
+                            "Check the configured Core CLI; the question can be sent again."})
+                raise _Stop("FAILED", "the Core command could not be started")
             if answer is None:
                 raise _Stop("INTERRUPTED", "the outcome of science_begin is unknown; nothing was repeated")
             if answer.get("ok") is not True or not isinstance(answer.get("request_id"), str):
