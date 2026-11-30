@@ -1,0 +1,582 @@
+/**
+ * BioHarness light theme — Apple Liquid Glass tokens mapped onto the adopted LibreChat
+ * semantic properties (not upstream LibreChat code). Imported after style.css in main.jsx.
+ *
+ * Only light mode is re-skinned; `.dark` keeps the donor palette. Properties are declared
+ * `!important` because ThemeProvider may paint a resolved theme inline on the root, which
+ * would otherwise outrank this sheet.
+ */
+
+:root {
+  --bh-bg: #f5f5f7;
+  --bh-surface: #ffffff;
+  --bh-hover: #fbfbfd;
+  --bh-text: #1d1d1f;
+  --bh-text-body: #424245;
+  --bh-text-2: #6e6e73;
+  --bh-text-3: #86868b;
+  --bh-text-4: #aeaeb2;
+  --bh-faint: #d2d2d7;
+  --bh-hairline: rgba(0, 0, 0, 0.07);
+  --bh-track: #e8e8ed;
+  --bh-fill: rgba(0, 0, 0, 0.05);
+  --bh-accent: #0071e3;
+  --bh-accent-link: #0066cc;
+  --bh-accent-tint: rgba(0, 113, 227, 0.08);
+  --bh-live: #30d158;
+  --bh-error: #ff3b30;
+  --bh-warn: #ff9f0a;
+
+  --bh-r-pill: 999px;
+  --bh-r-thumb: 12px;
+  --bh-r-sheet: 16px;
+  --bh-r-card: 18px;
+  --bh-r-panel: 22px;
+
+  --bh-sh-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
+  --bh-sh-panel: 0 1px 3px rgba(0, 0, 0, 0.05), 0 14px 40px rgba(0, 0, 0, 0.05);
+  --bh-sh-lift: 0 12px 32px rgba(0, 0, 0, 0.1);
+  --bh-sh-overlay: 0 2px 8px rgba(0, 0, 0, 0.1), 0 30px 80px rgba(0, 0, 0, 0.24);
+
+  --bh-ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --bh-ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+
+  --bh-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue',
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --bh-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+html:not(.dark) {
+  /* Ground, surfaces and hover */
+  --surface-primary: 255 255 255 !important;
+  --surface-primary-alt: 245 245 247 !important;
+  --surface-primary-contrast: 245 245 247 !important;
+  --surface-secondary: 245 245 247 !important;
+  --surface-secondary-alt: 232 232 237 !important;
+  --surface-tertiary: 232 232 237 !important;
+  --surface-tertiary-alt: 255 255 255 !important;
+  --surface-canvas: 245 245 247 !important;
+  --page-canvas: 245 245 247 !important;
+  --surface-sidebar: 245 245 247 !important;
+  --surface-chat: 255 255 255 !important;
+  --surface-composer: 255 255 255 !important;
+  --surface-card: 255 255 255 !important;
+  --surface-card-hover: 251 251 253 !important;
+  --surface-hover: 236 236 240 !important;
+  --surface-hover-alt: 232 232 237 !important;
+  --surface-active: 232 232 237 !important;
+  --surface-active-alt: 232 232 237 !important;
+  --surface-pressed: 226 226 232 !important;
+  --surface-nav-hover: 232 232 237 !important;
+  --surface-nav-selected: 232 232 237 !important;
+  --surface-user-message: 232 232 237 !important;
+  --surface-composer-hover: 245 245 247 !important;
+  --surface-dialog: 255 255 255 !important;
+  --surface-popover: 255 255 255 !important;
+  --header-primary: 245 245 247 !important;
+  --header-hover: 236 236 240 !important;
+
+  /* Text */
+  --text-primary: 29 29 31 !important;
+  --text-secondary: 110 110 115 !important;
+  --text-secondary-alt: 110 110 115 !important;
+  --text-tertiary: 134 134 139 !important;
+  --text-muted: 134 134 139 !important;
+
+  /* Hairlines: opaque equivalents of rgba(0,0,0,0.07) so raw rgb() readers stay correct */
+  --border-light: 229 229 234 !important;
+  --border-light-alpha: 1 !important;
+  --border-medium: 214 214 219 !important;
+  --border-medium-alpha: 1 !important;
+  --border-medium-alt: 210 210 215 !important;
+  --border-heavy: 174 174 178 !important;
+  --border-heavy-alpha: 1 !important;
+  --border-menu: 229 229 234 !important;
+  --border-control: 210 210 215 !important;
+
+  /* One accent: Apple blue */
+  --accent-primary: 0 113 227 !important;
+  --accent-primary-hover: 0 102 204 !important;
+  --link: 0 102 204 !important;
+  --link-hover: 0 88 176 !important;
+  --link-inline: 0 102 204 !important;
+  --link-prose: 0 102 204 !important;
+  --ring-primary: 0 113 227 !important;
+  --focus-control: 0 113 227 !important;
+  --border-field-focus: 0 113 227 !important;
+  --surface-submit: 0 113 227 !important;
+  --surface-submit-hover: 0 102 204 !important;
+  --button-primary: 29 29 31 !important;
+
+  /* Status: kept for dots and short labels only */
+  --status-success: 36 138 61 !important;
+  --status-error: 215 0 21 !important;
+  --status-warning: 178 80 0 !important;
+  --status-info: 0 113 227 !important;
+
+  /* Type: system SF / PingFang stack replaces Inter */
+  --theme-font-family: var(--bh-font) !important;
+  --theme-display-font-family: var(--bh-font) !important;
+  --theme-dialog-title-font-family: var(--bh-font) !important;
+
+  /* Former teal accents across the host views now read as the single blue accent. */
+  --color-teal-50: #eef5fd;
+  --color-teal-100: #d9e9fb;
+  --color-teal-200: #b3d3f7;
+  --color-teal-300: #7fb5f1;
+  --color-teal-400: #3d91ea;
+  --color-teal-500: #0071e3;
+  --color-teal-600: #0066cc;
+  --color-teal-700: #0058b0;
+  --color-teal-800: #004a94;
+  --color-teal-900: #003c78;
+  --color-teal-950: #002a55;
+}
+
+html:not(.dark) body {
+  font-family: var(--bh-font);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  background: var(--bh-bg);
+  color: var(--bh-text);
+}
+
+/* Host primitives live in the components layer so Tailwind utilities (h-9, px-4, …) still override them. */
+@layer components {
+  /* ── Shared primitives (host layer) ─────────────────────────────── */
+
+  .bh-tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .bh-glass-nav {
+    background: rgba(245, 245, 247, 0.72);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-bottom: 1px solid var(--bh-hairline);
+  }
+  .dark .bh-glass-nav {
+    background: rgba(23, 23, 23, 0.72);
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+  }
+
+  /* Segmented pill control (apple.com white-pill style) */
+  .bh-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--bh-r-pill);
+    background: var(--bh-fill);
+  }
+  .bh-seg-btn {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 14px;
+    border-radius: var(--bh-r-pill);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--bh-text-2);
+    background: transparent;
+    transition:
+      background-color 0.2s var(--bh-ease-out-quart),
+      color 0.2s var(--bh-ease-out-quart),
+      box-shadow 0.2s var(--bh-ease-out-quart);
+  }
+  .bh-seg-btn:hover {
+    color: var(--bh-text);
+  }
+  .bh-seg-btn[aria-selected='true'] {
+    background: var(--bh-surface);
+    color: var(--bh-text);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  }
+  .bh-seg-btn:focus-visible {
+    outline: 2px solid var(--bh-accent);
+    outline-offset: 1px;
+  }
+  .dark .bh-seg {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .dark .bh-seg-btn[aria-selected='true'] {
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  /* Pills: small rounded controls used for chips, toggles and quiet buttons */
+  .bh-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--bh-r-pill);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--bh-text);
+    background: var(--bh-fill);
+    transition:
+      background-color 0.15s var(--bh-ease-out-quart),
+      color 0.15s var(--bh-ease-out-quart);
+  }
+  .bh-pill:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.08);
+  }
+  .bh-pill:active:not(:disabled) {
+    background: rgba(0, 0, 0, 0.1);
+  }
+  .bh-pill:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .bh-pill:focus-visible {
+    outline: 2px solid var(--bh-accent);
+    outline-offset: 2px;
+  }
+  .bh-pill--quiet {
+    background: transparent;
+    color: var(--bh-text-2);
+  }
+  .bh-pill--quiet:hover:not(:disabled) {
+    background: var(--bh-fill);
+    color: var(--bh-text);
+  }
+  .bh-pill--accent {
+    background: var(--bh-accent);
+    color: #fff;
+  }
+  .bh-pill--accent:hover:not(:disabled) {
+    background: #0077ed;
+  }
+  .bh-pill--outline {
+    background: var(--bh-surface);
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.08),
+      0 1px 2px rgba(0, 0, 0, 0.04);
+  }
+  .bh-pill--outline:hover:not(:disabled) {
+    background: var(--bh-hover);
+  }
+  .dark .bh-pill {
+    background: rgba(255, 255, 255, 0.08);
+    color: rgb(var(--text-primary));
+  }
+  .dark .bh-pill--quiet {
+    background: transparent;
+  }
+
+  /* Native select that sizes to its content and reads as a pill */
+  .bh-select-pill {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    /* The layered base select paints a gradient arrow; the pill draws its own chevron. */
+    background-image: none !important;
+    field-sizing: content;
+    min-width: 0;
+    max-width: 220px;
+    height: 30px;
+    padding: 0 28px 0 12px;
+    border-radius: var(--bh-r-pill);
+    border: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--bh-text);
+    background-color: var(--bh-fill);
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition: background-color 0.15s var(--bh-ease-out-quart);
+  }
+  .bh-select-pill:hover:not(:disabled) {
+    background-color: rgba(0, 0, 0, 0.08);
+  }
+  .bh-select-pill:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .bh-select-pill:focus-visible {
+    outline: 2px solid var(--bh-accent);
+    outline-offset: 2px;
+  }
+  .bh-select-pill--quiet {
+    background-color: transparent;
+    color: var(--bh-text-2);
+    padding-left: 8px;
+  }
+  .dark .bh-select-pill {
+    color: rgb(var(--text-primary));
+    background-color: rgba(255, 255, 255, 0.08);
+  }
+
+  /* Status dots */
+  .bh-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--bh-faint);
+  }
+  .bh-dot--live {
+    background: var(--bh-accent);
+    animation: bh-pulse-blue 2.2s infinite;
+  }
+  .bh-dot--ok {
+    background: var(--bh-live);
+  }
+  .bh-dot--error {
+    background: var(--bh-error);
+  }
+  .bh-dot--warn {
+    background: var(--bh-warn);
+  }
+  .bh-dot--idle {
+    background: var(--bh-text-4);
+  }
+  @keyframes bh-pulse-blue {
+    0% {
+      box-shadow: 0 0 0 0 rgba(0, 113, 227, 0.45);
+    }
+    70% {
+      box-shadow: 0 0 0 7px rgba(0, 113, 227, 0);
+    }
+    100% {
+      box-shadow: 0 0 0 0 rgba(0, 113, 227, 0);
+    }
+  }
+
+  /* Notices: one style — white, hairline, a 3px status rule on the leading edge */
+  .bh-notice {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 12px 16px 12px 19px;
+    border-radius: var(--bh-r-thumb);
+    background: var(--bh-surface);
+    box-shadow:
+      0 0 0 1px var(--bh-hairline),
+      0 1px 2px rgba(0, 0, 0, 0.03);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--bh-text);
+    overflow: hidden;
+  }
+  .bh-notice::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 3px;
+    background: var(--bh-faint);
+  }
+  .bh-notice--error::before {
+    background: var(--bh-error);
+  }
+  .bh-notice--warn::before {
+    background: var(--bh-warn);
+  }
+  .bh-notice--info::before {
+    background: var(--bh-accent);
+  }
+  .bh-notice__meta {
+    font-size: 13px;
+    color: var(--bh-text-2);
+  }
+  .dark .bh-notice {
+    background: rgb(var(--surface-primary));
+    color: rgb(var(--text-primary));
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+
+  /* Quiet text inputs inside notices and rows */
+  .bh-field {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--bh-r-pill);
+    border: 0;
+    font-size: 13px;
+    color: var(--bh-text);
+    background: var(--bh-fill);
+  }
+  .bh-field::placeholder {
+    color: var(--bh-text-4);
+  }
+  .bh-field:focus {
+    outline: 2px solid var(--bh-accent);
+    outline-offset: 0;
+  }
+  .bh-field:disabled {
+    opacity: 0.5;
+  }
+
+  /* Sidebar rows */
+  .bh-side-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+    font-size: 14px;
+    text-align: start;
+    color: var(--bh-text);
+    transition: background-color 0.15s var(--bh-ease-out-quart);
+  }
+  .bh-side-row:hover {
+    background: rgba(0, 0, 0, 0.04);
+  }
+  .bh-side-row[aria-current='true'],
+  .bh-side-row[aria-current='page'] {
+    background: rgba(0, 0, 0, 0.06);
+    font-weight: 500;
+  }
+  .bh-side-row:focus-visible {
+    outline: 2px solid var(--bh-accent);
+    outline-offset: -2px;
+  }
+  .dark .bh-side-row {
+    color: rgb(var(--text-primary));
+  }
+  .dark .bh-side-row:hover,
+  .dark .bh-side-row[aria-current='true'],
+  .dark .bh-side-row[aria-current='page'] {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .bh-side-heading {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--bh-text-2);
+  }
+
+  /* The research tree inherits the row language */
+  .bh-rc-tree .rc-tree-treenode {
+    display: flex;
+    align-items: center;
+    min-height: 30px;
+    border-radius: 8px;
+  }
+  .bh-rc-tree .rc-tree-treenode:hover {
+    background: rgba(0, 0, 0, 0.04);
+  }
+  .bh-rc-tree .rc-tree-node-selected {
+    background: transparent !important;
+    box-shadow: none !important;
+    opacity: 1 !important;
+    font-weight: 600;
+  }
+
+  /* Conclusion card prose: long body leading */
+  .bh-conclusion-body {
+    font-size: 16px;
+    line-height: 1.85;
+    color: var(--bh-text);
+  }
+  .bh-conclusion-body .markdown {
+    font-size: 16px;
+    line-height: 1.85;
+  }
+  .dark .bh-conclusion-body {
+    color: rgb(var(--text-primary));
+  }
+
+}
+
+/* Popover / panel materialize (respecting reduced motion) */
+@media (prefers-reduced-motion: reduce) {
+  .bh-dot--live {
+    animation: none;
+  }
+  .bh-seg-btn,
+  .bh-pill,
+  .bh-side-row {
+    transition: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .bh-glass-nav {
+    background: #f5f5f7;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --bh-hairline: rgba(0, 0, 0, 0.25);
+  }
+}
+
+/* Composer surface inside the research workspace: one white panel, panel radius, soft two-layer shadow */
+html:not(.dark) .bh-chat [data-testid='composer-surface'] {
+  border: 0 !important;
+  border-radius: var(--bh-r-panel) !important;
+  background: var(--bh-surface) !important;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.06),
+    0 1px 3px rgba(0, 0, 0, 0.05),
+    0 14px 40px rgba(0, 0, 0, 0.06) !important;
+}
+.bh-chat #prompt-textarea {
+  font-size: 16px;
+  line-height: 1.6;
+}
+.bh-chat #prompt-textarea::placeholder {
+  color: var(--bh-text-4);
+}
+
+/* Conversation column: a 760px reading column, the composer lines up with it */
+@media (min-width: 768px) {
+  .bh-chat .message-render {
+    max-width: min(776px, 100%) !important;
+  }
+}
+/* User turn: a light grey bubble with primary ink */
+html:not(.dark) .bh-chat .user-turn [data-testid='message-body'],
+html:not(.dark) .bh-chat .user-turn [data-testid='message-body'] .message-content {
+  color: var(--bh-text);
+}
+html:not(.dark) .bh-chat .user-turn [data-testid='message-body'] {
+  border-radius: 20px;
+  background: var(--bh-track);
+  font-size: 15px;
+  line-height: 1.6;
+}
+/* Assistant prose */
+html:not(.dark) .bh-chat .agent-turn .message-content {
+  font-size: 16px;
+  line-height: 1.75;
+  color: var(--bh-text);
+}
+/* Avatars stay grayscale so blue remains the only accent */
+[data-testid='nav-user'] img,
+[data-testid='nav-user'] svg {
+  filter: grayscale(1);
+}
+
+/* Sidebar toggles are quiet icon buttons, not outlined boxes */
+[data-testid='header-open-sidebar-button'],
+#mobile-drawer [data-testid='close-sidebar-button'] {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Conclusion prose: primary ink at long-body leading (prose defaults would grey it) */
+html:not(.dark) .bh-conclusion-body p,
+html:not(.dark) .bh-conclusion-body li {
+  color: var(--bh-text);
+  font-size: 16px;
+  line-height: 1.85;
+}
+
+/* The delegation chip row carries no LibreChat footer (elapsed time, copy, fork): the chip is
+ * a status, not a reply, and its detail lives in the activity panel. */
+[data-testid='message-body']:has([data-testid^='bh-chat-batch-']) + div {
+  display: none;
+}

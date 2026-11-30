@@ -2,7 +2,12 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { eventsToMessages, type ConversationEvent, type InvocationItem } from '../bioharness';
 import { projectDelegateBatches } from '../delegateBatchEvents';
-import { DelegateBatchCard, DelegateBatchMessage, DelegateBatchProvider } from '../BioHarnessDelegateBatch';
+import {
+  BioHarnessActivityPanel,
+  DelegateBatchCard,
+  DelegateBatchMessage,
+  DelegateBatchProvider,
+} from '../BioHarnessDelegateBatch';
 import { operationKey, projectExecutionHierarchy } from '../executionHierarchy';
 
 jest.mock('react-i18next', () => ({
@@ -52,22 +57,36 @@ it('keeps child provider failures and model labels outside parent chat prose', (
     .some((m) => m.error)).toBe(true);
 });
 
-it('renders a compact batch in the existing message body with exact detail navigation', () => {
+it('renders a one-line batch chip in the message body and the full batch in the Activity panel', () => {
   const inspect = jest.fn();
+  const openActivity = jest.fn();
   const message = eventsToMessages(events, '', cid, null)[0];
   render(<DelegateBatchProvider conversationId={cid} service="svc" workspace="pilot" requestId="req"
-    events={events} connected={false} inspect={inspect}>
+    events={events} connected={false} inspect={inspect} openActivity={openActivity} focusedOperationId="batch">
     <DelegateBatchMessage message={message}><div>Fallback</div></DelegateBatchMessage>
+    <BioHarnessActivityPanel onClose={jest.fn()} />
   </DelegateBatchProvider>);
-  const card = screen.getByTestId('bh-chat-batch-batch');
-  expect(card).toHaveTextContent('2 observed subagents');
-  expect(card).toHaveTextContent('1 Succeeded');
-  expect(card).toHaveTextContent('1 Failed');
-  expect(card).toHaveTextContent('18 reported tokens');
-  expect(card).not.toHaveAttribute('open');
-  card.setAttribute('open', '');
+  const chip = screen.getByTestId('bh-chat-batch-batch');
+  expect(chip).toHaveTextContent('2 subagents finished');
+  expect(chip).toHaveTextContent('1 succeeded');
+  expect(chip).toHaveTextContent('1 failed');
+  expect(screen.queryByText('Fallback')).not.toBeInTheDocument();
+  // The chip carries no child rows; it opens the panel on this batch.
+  expect(chip.querySelector('[data-testid^="bh-chat-child-"]')).toBeNull();
+  fireEvent.click(chip);
+  expect(openActivity).toHaveBeenCalledWith('batch');
+
+  const panel = screen.getByTestId('bh-activity-panel');
+  expect(screen.getByTestId('bh-activity-summary')).toHaveTextContent('2 subagents · 1 succeeded · 1 failed');
+  expect(screen.getByTestId('bh-activity-batch-batch')).toHaveTextContent('18 reported tokens');
+  const bad = screen.getByTestId('bh-chat-child-bad');
+  expect(panel).toContainElement(bad);
+  expect(bad).not.toHaveAttribute('open');
+  bad.setAttribute('open', '');
   fireEvent.click(screen.getByTestId('bh-chat-child-detail-bad'));
   expect(inspect).toHaveBeenCalledWith('run-a', 'bad');
+  fireEvent.click(screen.getByTestId('bh-chat-batch-detail-batch'));
+  expect(inspect).toHaveBeenCalledWith('run-a', 'batch');
 });
 
 it('never infers cancelled or succeeded when a child lacks a terminal event', () => {

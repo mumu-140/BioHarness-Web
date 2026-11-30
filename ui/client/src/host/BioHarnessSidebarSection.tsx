@@ -3,27 +3,18 @@
  * conversations list, and open requests seated inside LibreChat's adopted UnifiedSidebar
  * (not upstream LibreChat code).
  */
-import React, { memo, useEffect, useMemo, useState } from 'react';
+import React, { memo, Suspense, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import Tree from '@rc-component/tree';
 import type { DataNode, Key } from '@rc-component/tree/lib/interface';
-import {
-  AlertCircle,
-  ChevronDown,
-  ChevronRight,
-  Cpu,
-  Database,
-  FolderGit2,
-  FolderTree,
-  MessageSquare,
-  Plus,
-  RefreshCw,
-  SlidersHorizontal,
-} from 'lucide-react';
-import { Button, Spinner } from '@librechat/client';
+import { ChevronDown, ChevronRight, Database, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { Sidebar as SidebarGlyph, Skeleton, Spinner } from '@librechat/client';
+import { CLOSE_SIDEBAR_ID } from '~/components/Chat/Menus/OpenSidebar';
 import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
 import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
+import { lazyWithRecovery } from '~/lib/assets/lazy';
+import { useAuthContext } from '~/hooks/AuthContext';
 import { cn } from '~/utils';
 import type {
   OpenRequestsData,
@@ -41,13 +32,16 @@ import {
   fetchView,
 } from './bioharness';
 import { useBioHarnessWorkspace } from './workspace';
+import BioHarnessSelect from './BioHarnessSelect';
 import { formatCompactTime, formatPhaseLabel, formatRunStateLabel, useBhText } from './i18n';
 
-const RUN_BADGE: Record<string, { label: string; cls: string }> = {
-  RUNNING: { label: 'Running', cls: 'bg-teal-500/15 text-teal-700 dark:text-teal-300' },
-  CANCELLED: { label: 'Cancelled', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
-  FAILED: { label: 'Failed', cls: 'bg-red-500/15 text-red-700 dark:text-red-300' },
-  INTERRUPTED: { label: 'Interrupted', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
+const AccountSettings = lazyWithRecovery(() => import('~/components/Nav/AccountSettings'));
+
+/** Run states that earn a dot beside a conversation; everything else stays quiet. */
+const RUN_DOT: Record<string, string> = {
+  RUNNING: 'bh-dot--live',
+  FAILED: 'bh-dot--error',
+  INTERRUPTED: 'bh-dot--warn',
 };
 
 export interface ResearchTreeEntry extends DataNode {
@@ -87,15 +81,11 @@ export function buildResearchTreeNodes(
       isLeaf: true,
       title: (
         <span
-          className="inline-flex min-w-0 items-center gap-1 font-mono text-[11px]"
+          className="text-text-secondary inline-flex min-w-0 items-center gap-1.5 text-[13px]"
           data-testid={`bh-tree-req-${req.request_id}`}
+          title={req.request_status ? `${req.request_id} · ${req.request_status}` : req.request_id}
         >
-          <span className="truncate">{req.request_id}</span>
-          {req.request_status && (
-            <span className="text-text-tertiary shrink-0 font-sans text-[10px]">
-              ({req.request_status})
-            </span>
-          )}
+          <span className="truncate font-mono text-xs">{req.request_id}</span>
         </span>
       ),
     }));
@@ -106,20 +96,18 @@ export function buildResearchTreeNodes(
       scopeId: scope.scope_id,
       title: (
         <span
-          className="group/scope inline-flex w-full min-w-0 items-center justify-between gap-1 text-xs"
+          className="group/scope inline-flex w-full min-w-0 items-center justify-between gap-1 text-[14px]"
           data-testid={`bh-tree-scope-${scope.scope_id}`}
           title={scope.objective || scope.scope_id}
         >
           <span className="inline-flex min-w-0 items-center gap-1">
-            <span className="truncate font-medium">{label}</span>
+            <span className="text-text-primary truncate">{label}</span>
             {typeof scope.request_count === 'number' && (
-              <span className="text-text-tertiary shrink-0 text-[10px]">
-                ({scope.request_count})
-              </span>
+              <span className="text-text-tertiary bh-tnum shrink-0 text-xs">{scope.request_count}</span>
             )}
           </span>
           {(opts?.onCreateSubproject || opts?.onAskInScope) && (
-            <span className="inline-flex shrink-0 items-center gap-0.5">
+            <span className="inline-flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/scope:opacity-100">
               {opts?.onCreateSubproject && (
                 <button
                   type="button"
@@ -128,10 +116,10 @@ export function buildResearchTreeNodes(
                     e.stopPropagation();
                     opts.onCreateSubproject?.(scope.scope_id);
                   }}
-                  className="text-text-tertiary hover:bg-surface-hover hover:text-text-primary rounded px-1 py-0.5 text-[10px]"
+                  className="text-text-secondary hover:text-text-primary rounded-full px-1.5 py-0.5 text-xs hover:bg-black/5"
                   title={opts.zh ? `在 ${scope.scope_id} 下新建子项目` : `New sub-project under ${scope.scope_id}`}
                 >
-                  {opts.zh ? '+子项目' : '+Sub'}
+                  {opts.zh ? '子项目' : 'Sub'}
                 </button>
               )}
               {opts?.onAskInScope && (
@@ -142,7 +130,7 @@ export function buildResearchTreeNodes(
                     e.stopPropagation();
                     opts.onAskInScope?.(scope.scope_id);
                   }}
-                  className="text-text-tertiary hover:bg-surface-hover hover:text-text-primary rounded px-1 py-0.5 text-[10px]"
+                  className="text-text-secondary hover:text-text-primary rounded-full px-1.5 py-0.5 text-xs hover:bg-black/5"
                   title={opts.zh ? `在 ${scope.scope_id} 中发起新问题` : `Ask in ${scope.scope_id}`}
                 >
                   {opts.zh ? '提问' : 'Ask'}
@@ -175,6 +163,46 @@ export function buildResearchTreeNodes(
   return { nodes: roots, allScopeKeys };
 }
 
+function SectionHeading({
+  title,
+  onRefresh,
+  refreshLabel,
+  action,
+}: {
+  title: string;
+  onRefresh?: () => void;
+  refreshLabel: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="group/heading flex h-8 items-center justify-between gap-1 px-2.5">
+      <h3 className="bh-side-heading">{title}</h3>
+      <span className="flex items-center gap-0.5">
+        {onRefresh && (
+          <button
+            type="button"
+            aria-label={refreshLabel}
+            title={refreshLabel}
+            onClick={onRefresh}
+            className="text-text-tertiary hover:text-text-primary flex h-6 w-6 items-center justify-center rounded-full opacity-0 transition-opacity hover:bg-black/5 focus-visible:opacity-100 group-hover/heading:opacity-100"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+          </button>
+        )}
+        {action}
+      </span>
+    </div>
+  );
+}
+
+function QuietLine({ children, testId, role }: { children: React.ReactNode; testId?: string; role?: string }) {
+  return (
+    <p className="text-text-tertiary px-2.5 py-1 text-[13px] leading-snug" data-testid={testId} role={role}>
+      {children}
+    </p>
+  );
+}
+
 const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
   const { zh, tr } = useBhText();
   const { conversationId: routeConversationId } = useParams();
@@ -201,6 +229,13 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
 
   const runtimeEnabled = meta?.runtime?.enabled === true;
   const activeConversationId = routeConversationId ?? linkedConversationId;
+  // The account menu needs the app's auth provider; isolated renders (tests) go without it.
+  let hasAuth = false;
+  try {
+    hasAuth = Boolean(useAuthContext()?.isAuthenticated);
+  } catch {
+    hasAuth = false;
+  }
 
   const conversationsQuery = useQuery<WorkspaceConversation[]>({
     queryKey: bhKeys.conversations(service ?? 'svc', workspace ?? ''),
@@ -301,157 +336,120 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
     closeDrawerIfMobile();
   };
 
+  const startNewProject = () => {
+    openNewResearch({ scopeDraft: { mode: 'new' } });
+    closeDrawerIfMobile();
+  };
+
   return (
-    <div
-      className="flex h-full min-h-0 flex-col gap-3 px-2.5 py-2 text-sm"
-      data-testid="bh-sidebar"
-    >
-      {/* Service & explicit workspace selector */}
-      <div className="border-border-light bg-surface-primary/60 rounded-xl border p-2.5">
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="text-text-tertiary truncate text-[11px] font-medium uppercase tracking-wide">
-            {service ?? 'BioHarness'}
-          </span>
+    <div className="flex h-full min-h-0 flex-col text-sm" data-testid="bh-sidebar">
+      {/* Product mark and the one collapse control (the rail is hidden while the panel is open). */}
+      {!isSmallScreen && (
+        <div className="flex h-[54px] shrink-0 items-center justify-between gap-2 px-4">
+          <span className="text-text-primary text-[15px] font-semibold tracking-[-0.01em]">BioHarness</span>
           <button
             type="button"
-            data-testid="bh-sidebar-models-btn"
-            onClick={() => {
-              closeDrawerIfMobile();
-              openModelSettings();
-            }}
-            className="text-text-secondary hover:text-text-primary hover:bg-surface-hover inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors"
-            title="Model settings"
+            id={CLOSE_SIDEBAR_ID}
+            data-testid="close-sidebar-button"
+            aria-label={tr('收起侧栏', 'Close sidebar')}
+            title={tr('收起侧栏', 'Close sidebar')}
+            aria-expanded={true}
+            aria-controls="chat-history-nav"
+            onClick={() => setSidebarOpen(false)}
+            className="text-text-secondary hover:text-text-primary flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-black/5"
           >
-            <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
-            <span>{tr('模型设置', 'Models')}</span>
+            <SidebarGlyph aria-hidden="true" className="h-[18px] w-[18px] rtl:-scale-x-100" />
           </button>
         </div>
+      )}
 
+      {/* Workspace: one low-key row that opens the native picker. */}
+      <div className={cn('shrink-0 px-2', isSmallScreen && 'pt-3')}>
         {metaLoading ? (
-          <div className="text-text-secondary flex items-center gap-2 py-1 text-xs">
+          <div className="text-text-tertiary flex h-8 items-center gap-2 px-2.5 text-[13px]">
             <Spinner className="h-3.5 w-3.5" />
-            <span>Loading workspaces…</span>
+            <span>{tr('正在读取工作区…', 'Loading workspaces…')}</span>
           </div>
         ) : metaError ? (
-          <div className="text-text-destructive flex items-center gap-1.5 text-xs" role="alert">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Failed to load service metadata.</span>
-          </div>
+          <QuietLine role="alert">{tr('无法读取服务信息。', 'Failed to load service metadata.')}</QuietLine>
         ) : (
-          <>
-            <label className="block">
-              <span className="text-text-tertiary mb-0.5 block text-[10px]">
-                {tr('数据来源环境（Core 工作区）', 'Core workspace (data source)')}
-              </span>
-              <select
-                aria-label={tr('数据来源环境', 'Workspace')}
-                data-testid="bh-workspace-select"
-                value={workspace ?? ''}
-                onChange={(e) => {
-                  selectWorkspace(e.target.value);
-                  closeDrawerIfMobile();
-                }}
-                className="border-border-medium bg-surface-primary text-text-primary w-full rounded-lg border px-2 py-1.5 text-xs font-medium focus:outline-hidden focus:ring-2"
-              >
-                {workspaces.map((ws) => (
-                  <option key={ws} value={ws}>
-                    {ws}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="text-text-secondary mt-1.5 flex items-center gap-1.5 truncate text-[11px]">
-              <Cpu className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span className="truncate" data-testid="bh-active-model-label">
-                {runtimeEnabled
-                  ? meta?.runtime?.model || tr('已配置默认模型', 'Model configured')
-                  : tr('只读模式（模型运行时未启用）', 'Runtime disabled (read-only)')}
-              </span>
-            </div>
-          </>
+          <label
+            className="flex h-8 items-center gap-2 px-2.5"
+            title={tr(`数据来源：Core 工作区 ${workspace ?? ''}`, `Core workspace: ${workspace ?? ''}`)}
+          >
+            <span className="text-text-tertiary shrink-0 text-[13px]">{tr('工作区', 'Workspace')}</span>
+            <BioHarnessSelect quiet
+              aria-label={tr('数据来源环境', 'Workspace')}
+              data-testid="bh-workspace-select"
+              value={workspace ?? ''}
+              onChange={(e) => {
+                selectWorkspace(e.target.value);
+                closeDrawerIfMobile();
+              }}
+              className="h-7 min-w-0 text-[13px] text-[color:var(--bh-text)]"
+            >
+              {workspaces.map((ws) => (
+                <option key={ws} value={ws}>
+                  {ws}
+                </option>
+              ))}
+            </BioHarnessSelect>
+            <span className="sr-only" data-testid="bh-active-model-label">
+              {runtimeEnabled
+                ? meta?.runtime?.model || tr('已配置默认模型', 'Model configured')
+                : tr('只读模式（模型运行时未启用）', 'Runtime disabled (read-only)')}
+            </span>
+          </label>
         )}
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        <Button
+      <div className="shrink-0 px-3 pb-2 pt-2">
+        <button
           type="button"
-          variant="outline"
-          size="sm"
           data-testid="bh-new-research-btn"
-          className="min-h-[36px] flex-1 justify-start gap-1.5 px-2.5 text-xs"
+          className="bg-surface-primary text-text-primary hover:bg-surface-card-hover flex h-9 w-full items-center gap-2 rounded-full px-3.5 text-[14px] font-medium shadow-[0_0_0_1px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-colors"
           onClick={() => {
             openNewResearch();
             closeDrawerIfMobile();
           }}
         >
-          <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">{tr('新建提问', 'New research question')}</span>
-        </Button>
-        {runtimeEnabled && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="bh-new-project-btn"
-            className="min-h-[36px] shrink-0 gap-1 px-2.5 text-xs"
-            onClick={() => {
-              openNewResearch({ scopeDraft: { mode: 'new' } });
-              closeDrawerIfMobile();
-            }}
-            title={tr('以真实首条科学问题建立新的科研项目', 'Create a new research project with your first real scientific question')}
-          >
-            <FolderTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{tr('新建项目', 'New project')}</span>
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="bh-sidebar-capabilities-btn"
-          className="text-text-secondary hover:text-text-primary min-h-[32px] w-full justify-start gap-1.5 px-2 text-xs"
-          onClick={() => {
-            openCapabilitiesView();
-            closeDrawerIfMobile();
-          }}
-        >
-          <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">{tr('记忆 · 能力 · 项目文档', 'Memory & Capabilities')}</span>
-        </Button>
+          <Plus className="h-4 w-4 shrink-0 text-[color:var(--bh-accent)]" aria-hidden="true" />
+          <span className="truncate">{tr('新研究', 'New research')}</span>
+        </button>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
-        {/* Governance Research Tree (@rc-component/tree 1.5.3) */}
-        <section aria-label="Research tree" data-testid="bh-research-tree-section">
-          <div className="mb-1 flex items-center justify-between px-1">
-            <span className="text-text-tertiary inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide">
-              <FolderTree className="h-3 w-3" aria-hidden="true" />
-              {tr('科研项目树', 'Research tree')}
-            </span>
-            <button
-              type="button"
-              aria-label="Refresh research tree"
-              onClick={() => void treeQuery.refetch()}
-              className="text-text-tertiary hover:text-text-primary rounded p-0.5 transition-colors"
-            >
-              <RefreshCw className="h-3 w-3" aria-hidden="true" />
-            </button>
-          </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-4 pt-2">
+        {/* Governance research tree (@rc-component/tree 1.5.3) */}
+        <section aria-label={tr('研究项目', 'Research projects')} data-testid="bh-research-tree-section">
+          <SectionHeading
+            title={tr('研究项目', 'Projects')}
+            refreshLabel={tr('刷新研究项目', 'Refresh research tree')}
+            onRefresh={() => void treeQuery.refetch()}
+            action={
+              runtimeEnabled ? (
+                <button
+                  type="button"
+                  data-testid="bh-new-project-btn"
+                  onClick={startNewProject}
+                  aria-label={tr('新建研究项目', 'New research project')}
+                  title={tr('以第一个真实科学问题建立研究项目', 'Create a project with your first real scientific question')}
+                  className="text-text-secondary hover:text-text-primary flex h-6 w-6 items-center justify-center rounded-full transition-colors hover:bg-black/5"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : null
+            }
+          />
           {treeQuery.isLoading ? (
-            <div className="text-text-tertiary px-2 py-1 text-xs">Loading tree…</div>
-          ) : treeQuery.isError ? (
-            <div className="text-text-destructive px-2 py-1 text-xs" role="alert">
-              Research tree unavailable.
+            <div className="space-y-1.5 px-2.5 py-1">
+              <Skeleton className="h-4 w-3/4 rounded-full" />
+              <Skeleton className="h-4 w-1/2 rounded-full" />
             </div>
+          ) : treeQuery.isError ? (
+            <QuietLine role="alert">{tr('研究项目暂时无法读取。', 'Research tree unavailable.')}</QuietLine>
           ) : treeNodes.length === 0 && treeProjects.length > 0 ? (
-            <div
-              className="border-border-light bg-surface-primary/40 space-y-1 rounded-lg border p-1.5 text-xs"
-              data-testid="bh-project-list"
-            >
-              <div className="text-text-tertiary px-1 text-[10px]">
-                Select a Governance project ({treeProjects.length})
-              </div>
-              <ul className="space-y-1">
+            <div data-testid="bh-project-list">
+              <ul>
                 {treeProjects.map((proj) => (
                   <li key={proj.scope_id}>
                     <button
@@ -461,16 +459,12 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
                         setSelectedProjectId(proj.scope_id);
                         selectScope(proj.scope_id);
                       }}
-                      className="text-text-primary hover:bg-surface-hover flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors"
+                      className="bh-side-row justify-between"
                       title={proj.objective || proj.scope_id}
                     >
-                      <span className="truncate font-medium">
-                        {proj.title || proj.name || proj.scope_id}
-                      </span>
+                      <span className="truncate">{proj.title || proj.name || proj.scope_id}</span>
                       {typeof proj.request_count === 'number' && (
-                        <span className="text-text-tertiary shrink-0 text-[10px]">
-                          ({proj.request_count})
-                        </span>
+                        <span className="text-text-tertiary bh-tnum shrink-0 text-xs">{proj.request_count}</span>
                       )}
                     </button>
                   </li>
@@ -478,44 +472,36 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
               </ul>
             </div>
           ) : treeNodes.length === 0 ? (
-            <div
+            <p
               data-testid="bh-empty-projects-card"
-              className="border-border-light bg-surface-primary/40 space-y-1.5 rounded-lg border p-2 text-xs"
+              className="text-text-tertiary px-2.5 py-1 text-[13px] leading-snug"
             >
-              <p className="text-text-secondary">
-                {tr('当前数据环境中尚无科研项目。', 'No governance scopes recorded yet.')}
-              </p>
+              {tr('还没有研究项目。', 'No research projects yet.')}
               {runtimeEnabled && (
                 <button
                   type="button"
                   data-testid="bh-empty-new-project-btn"
-                  onClick={() => {
-                    openNewResearch({ scopeDraft: { mode: 'new' } });
-                    closeDrawerIfMobile();
-                  }}
-                  className="text-teal-700 hover:underline dark:text-teal-300"
+                  onClick={startNewProject}
+                  className="text-text-secondary hover:text-text-primary ms-1 underline-offset-2 hover:underline"
                 >
-                  {tr('+ 新建第一个科研项目', '+ Create first research project')}
+                  {tr('新建一个', 'Create one')}
                 </button>
               )}
-            </div>
+            </p>
           ) : (
-            <div
-              className="bh-rc-tree border-border-light bg-surface-primary/40 rounded-lg border px-1.5 py-1 text-xs"
-              data-testid="bh-research-tree"
-            >
+            <div className="bh-rc-tree text-[14px]" data-testid="bh-research-tree">
               {selectedProjectId && (
-                <div className="border-border-light mb-1 flex items-center justify-between gap-1 border-b pb-1 text-[11px]">
-                  <span className="text-text-secondary truncate font-mono" title={selectedProjectId}>
+                <div className="flex h-8 items-center justify-between gap-1 px-2.5 text-[13px]">
+                  <span className="text-text-secondary truncate" title={selectedProjectId}>
                     {selectedProjectId}
                   </span>
                   <button
                     type="button"
                     data-testid="bh-projects-back-btn"
                     onClick={() => setSelectedProjectId(null)}
-                    className="text-text-tertiary hover:text-text-primary shrink-0 rounded px-1 py-0.5 text-[10px] underline"
+                    className="text-text-secondary hover:text-text-primary shrink-0 text-[13px]"
                   >
-                    All projects
+                    {tr('全部项目', 'All projects')}
                   </button>
                 </div>
               )}
@@ -547,57 +533,51 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
                 showIcon={false}
               />
               {(treeGoalChanges.length > 0 || treeRelatedLinks.length > 0) && (
-                <div
+                <p
                   data-testid="bh-tree-context-note"
-                  className="text-text-tertiary border-border-light mt-1 border-t pt-1 text-[10px] leading-snug"
+                  className="text-text-tertiary px-2.5 pt-1 text-xs leading-snug"
+                  title={tr('仅作参考背景，不是门槛', 'Advisory context, not a gate')}
                 >
-                  {treeGoalChanges.length > 0 && (
-                    <span>{treeGoalChanges.length} ancestor goal-version diff(s)</span>
-                  )}
-                  {treeGoalChanges.length > 0 && treeRelatedLinks.length > 0 && <span> · </span>}
-                  {treeRelatedLinks.length > 0 && (
-                    <span>{treeRelatedLinks.length} related link(s)</span>
-                  )}
-                  <span> — advisory context, not a gate.</span>
-                </div>
+                  {[
+                    treeGoalChanges.length > 0
+                      ? tr(`${treeGoalChanges.length} 处上级目标版本变化`, `${treeGoalChanges.length} ancestor goal-version diff(s)`)
+                      : null,
+                    treeRelatedLinks.length > 0
+                      ? tr(`${treeRelatedLinks.length} 条相关请求`, `${treeRelatedLinks.length} related link(s)`)
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(tr('，', ', '))}
+                </p>
               )}
             </div>
           )}
         </section>
 
-        {/* Conversations */}
         {!runtimeEnabled && (
-          <div
-            data-testid="bh-runtime-unavailable"
-            className="border-border-light bg-surface-primary/50 text-text-secondary rounded-lg border px-2.5 py-2 text-xs"
-          >
-            Native model runtime is disabled (read-only mode).
-          </div>
+          <QuietLine testId="bh-runtime-unavailable">
+            {tr('只读模式：模型运行时未启用。', 'Read-only: the native model runtime is disabled.')}
+          </QuietLine>
         )}
         {runtimeEnabled && (
-          <section aria-label="Conversations" data-testid="bh-conversations-section">
-            <div className="mb-1 flex items-center justify-between px-1">
-              <span className="text-text-tertiary text-[11px] font-semibold uppercase tracking-wide">
-                {tr(`历史对话 (${conversations.length})`, `Conversations (${conversations.length})`)}
-              </span>
-              <button
-                type="button"
-                aria-label="Refresh conversations"
-                onClick={() => void conversationsQuery.refetch()}
-                className="text-text-tertiary hover:text-text-primary rounded p-0.5 transition-colors"
-              >
-                <RefreshCw className="h-3 w-3" aria-hidden="true" />
-              </button>
-            </div>
+          <section aria-label={tr('最近对话', 'Recent conversations')} data-testid="bh-conversations-section">
+            <SectionHeading
+              title={tr('最近对话', 'Recent')}
+              refreshLabel={tr('刷新最近对话', 'Refresh conversations')}
+              onRefresh={() => void conversationsQuery.refetch()}
+            />
             {conversationsQuery.isLoading ? (
-              <div className="text-text-tertiary px-2 py-1 text-xs">Loading conversations…</div>
+              <div className="space-y-1.5 px-2.5 py-1">
+                <Skeleton className="h-4 w-4/5 rounded-full" />
+                <Skeleton className="h-4 w-3/5 rounded-full" />
+              </div>
             ) : conversations.length === 0 ? (
-              <div className="text-text-tertiary px-2 py-1 text-xs">No conversations yet.</div>
+              <QuietLine>{tr('还没有对话。', 'No conversations yet.')}</QuietLine>
             ) : (
-              <ul className="space-y-1" data-testid="bh-conversations-list">
+              <ul data-testid="bh-conversations-list">
                 {conversations.map((convo) => {
                   const active = activeConversationId === convo.id;
-                  const badge = convo.last_run_state ? RUN_BADGE[convo.last_run_state] : null;
+                  const dot = convo.last_run_state ? RUN_DOT[convo.last_run_state] : undefined;
                   const matchingOpen = convo.request_id
                     ? openRequests.find((r) => r.request_id === convo.request_id)
                     : undefined;
@@ -607,12 +587,20 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
                     convo.request_id ||
                     convo.id.slice(0, 10);
                   const updatedLabel = formatCompactTime(convo.updated_at || convo.created_at, zh);
+                  const runLabel = formatRunStateLabel(convo.last_run_state, zh);
                   return (
                     <li key={convo.id}>
                       <button
                         type="button"
                         data-testid={`bh-convo-item-${convo.id}`}
-                        title={`${convo.request_id || convo.id}${convo.last_model ? ` · ${convo.last_model}` : ''}`}
+                        aria-current={active ? 'true' : undefined}
+                        title={[
+                          readableTitle,
+                          matchingOpen?.scope_id ? tr(`项目：${matchingOpen.scope_id}`, `Project: ${matchingOpen.scope_id}`) : null,
+                          convo.request_id || convo.id,
+                          convo.last_model,
+                          runLabel || null,
+                        ].filter(Boolean).join('\n')}
                         onClick={() => {
                           openConversation(convo.id, {
                             requestId: convo.request_id,
@@ -620,37 +608,17 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
                           });
                           closeDrawerIfMobile();
                         }}
-                        className={cn(
-                          'flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors',
-                          active
-                            ? 'bg-surface-hover text-text-primary font-medium'
-                            : 'text-text-secondary hover:bg-surface-hover/60 hover:text-text-primary',
-                        )}
+                        className="bh-side-row"
                       >
-                        <div className="flex w-full items-center justify-between gap-1.5">
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            <span className="truncate">{readableTitle}</span>
+                        <span className="min-w-0 flex-1 truncate">{readableTitle}</span>
+                        {dot && (
+                          <span className={cn('bh-dot', dot)} aria-label={runLabel} role="img" />
+                        )}
+                        {updatedLabel && (
+                          <span className="text-text-tertiary bh-tnum shrink-0 text-xs font-normal">
+                            {updatedLabel}
                           </span>
-                          {badge && (
-                            <span
-                              className={cn(
-                                'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium',
-                                badge.cls,
-                              )}
-                            >
-                              {formatRunStateLabel(convo.last_run_state, zh) || badge.label}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-text-tertiary flex items-center justify-between gap-1 pl-5 text-[10px]">
-                          <span className="truncate font-mono">
-                            {matchingOpen?.scope_id
-                              ? `${matchingOpen.scope_id} · ${convo.request_id?.slice(-6) ?? ''}`
-                              : convo.request_id || convo.id.slice(0, 10)}
-                          </span>
-                          {updatedLabel && <span className="shrink-0">{updatedLabel}</span>}
-                        </div>
+                        )}
                       </button>
                     </li>
                   );
@@ -660,31 +628,22 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
           </section>
         )}
 
-        {/* Open Core Requests */}
-        <section aria-label="Open requests" data-testid="bh-open-requests-section">
-          <div className="mb-1 flex items-center justify-between px-1">
-            <span className="text-text-tertiary text-[11px] font-semibold uppercase tracking-wide">
-              {tr(`进行中的科研请求 (${openRequests.length})`, `Open requests (${openRequests.length})`)}
-            </span>
-            <button
-              type="button"
-              aria-label="Refresh open requests"
-              onClick={() => void openRequestsQuery.refetch()}
-              className="text-text-tertiary hover:text-text-primary rounded p-0.5 transition-colors"
-            >
-              <RefreshCw className="h-3 w-3" aria-hidden="true" />
-            </button>
-          </div>
+        <section aria-label={tr('进行中', 'In progress')} data-testid="bh-open-requests-section">
+          <SectionHeading
+            title={tr('进行中', 'In progress')}
+            refreshLabel={tr('刷新进行中的请求', 'Refresh open requests')}
+            onRefresh={() => void openRequestsQuery.refetch()}
+          />
           {openRequestsQuery.isLoading ? (
-            <div className="text-text-tertiary px-2 py-1 text-xs">Loading open requests…</div>
-          ) : openRequestsQuery.isError ? (
-            <div className="text-text-destructive px-2 py-1 text-xs" role="alert">
-              Open requests unavailable.
+            <div className="px-2.5 py-1">
+              <Skeleton className="h-4 w-2/3 rounded-full" />
             </div>
+          ) : openRequestsQuery.isError ? (
+            <QuietLine role="alert">{tr('进行中的请求暂时无法读取。', 'Open requests unavailable.')}</QuietLine>
           ) : openRequests.length === 0 ? (
-            <div className="text-text-tertiary px-2 py-1 text-xs" data-testid="bh-open-requests-list">No open requests in workspace.</div>
+            <QuietLine testId="bh-open-requests-list">{tr('没有进行中的请求。', 'Nothing in progress.')}</QuietLine>
           ) : (
-            <ul className="space-y-1" data-testid="bh-open-requests-list">
+            <ul data-testid="bh-open-requests-list">
               {openRequests.map((req) => {
                 const selected = selectedRequestId === req.request_id;
                 const boundConvo = conversations.find((c) => c.request_id === req.request_id);
@@ -693,47 +652,28 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
                     <button
                       type="button"
                       data-testid={`bh-open-req-${req.request_id}`}
+                      aria-current={selected ? 'true' : undefined}
                       onClick={() => handleSelectRequest(req.request_id, req.scope_id ?? null)}
-                      className={cn(
-                        'flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors',
-                        selected
-                          ? 'bg-surface-hover text-text-primary'
-                          : 'text-text-secondary hover:bg-surface-hover/60 hover:text-text-primary',
-                      )}
+                      title={[
+                        req.request_id,
+                        req.scope_id ? tr(`项目：${req.scope_id}`, `Project: ${req.scope_id}`) : tr('独立问题', 'Unscoped'),
+                        boundConvo ? null : tr('尚未建立对话', 'No conversation yet'),
+                      ].filter(Boolean).join('\n')}
+                      className="bh-side-row"
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="inline-flex min-w-0 items-center gap-1 font-medium">
-                          <FolderGit2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          <span className="truncate">
-                            {req.question || req.original_task_text || req.request_id}
-                          </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {req.question || req.original_task_text || req.request_id}
+                      </span>
+                      {!req.scope_id && (
+                        <span data-testid={`bh-open-req-unscoped-${req.request_id}`} className="sr-only">
+                          {tr('独立', 'unscoped')}
                         </span>
-                        {req.phase && (
-                          <span className="bg-surface-hover text-text-tertiary shrink-0 rounded px-1 text-[10px]">
-                            {formatPhaseLabel(req.phase, zh)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-text-tertiary flex items-center justify-between gap-1 pl-4 text-[10px]">
-                        <span className="truncate font-mono">
-                          {req.scope_id ? `${req.scope_id} · ${req.request_id}` : req.request_id}
+                      )}
+                      {req.phase && (
+                        <span className="text-text-tertiary shrink-0 text-xs font-normal">
+                          {formatPhaseLabel(req.phase, zh)}
                         </span>
-                        <span className="flex shrink-0 items-center gap-1">
-                          {!req.scope_id && (
-                            <span
-                              data-testid={`bh-open-req-unscoped-${req.request_id}`}
-                              className="bg-surface-hover text-text-tertiary rounded px-1 text-[10px]"
-                            >
-                              {tr('独立', 'unscoped')}
-                            </span>
-                          )}
-                          {!boundConvo && (
-                            <span className="text-text-tertiary text-[10px]">
-                              {tr('未建会话', 'unbound')}
-                            </span>
-                          )}
-                        </span>
-                      </div>
+                      )}
                     </button>
                   </li>
                 );
@@ -741,15 +681,52 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
             </ul>
           )}
           {openListIncomplete && (
-            <div
+            <p
               data-testid="bh-open-list-incomplete"
-              className="text-text-tertiary mt-1 px-1 text-[10px] leading-snug"
+              className="text-text-tertiary px-2.5 pt-1 text-xs leading-snug"
+              title={openListSourceMessage ? `Core: ${openListSourceMessage}` : undefined}
             >
-              Open request list may be incomplete.
-              {openListSourceMessage ? ` Core: ${openListSourceMessage}` : ''}
-            </div>
+              {tr('列表可能不完整。', 'This list may be incomplete.')}
+            </p>
           )}
         </section>
+      </div>
+
+      {/* Secondary entries live together at the foot of the sidebar. */}
+      <div className="border-t-[color:var(--bh-hairline)] flex shrink-0 items-center gap-1 border-t px-2 py-2">
+        <div className="min-w-0 flex-1" data-testid="bh-sidebar-capabilities-btn">
+          <button
+            type="button"
+            data-testid="bh-tab-capabilities"
+            onClick={() => {
+              openCapabilitiesView();
+              closeDrawerIfMobile();
+            }}
+            title={tr('记忆、能力与项目文档', 'Memory, capabilities and project documents')}
+            className="bh-side-row text-text-secondary"
+          >
+            <Database className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">{tr('记忆与能力', 'Memory & Capabilities')}</span>
+          </button>
+        </div>
+        <button
+          type="button"
+          data-testid="bh-sidebar-models-btn"
+          onClick={() => {
+            closeDrawerIfMobile();
+            openModelSettings();
+          }}
+          aria-label={tr('模型设置', 'Model settings')}
+          title={tr('模型设置', 'Model settings')}
+          className="text-text-secondary hover:text-text-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-black/5"
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+        </button>
+        {!isSmallScreen && hasAuth && (
+          <Suspense fallback={<Skeleton className="h-9 w-9 rounded-full" />}>
+            <AccountSettings collapsed />
+          </Suspense>
+        )}
       </div>
     </div>
   );

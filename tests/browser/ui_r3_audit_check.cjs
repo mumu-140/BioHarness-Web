@@ -168,7 +168,7 @@ async function apiJson(page, relUrl) {
 
     // Assign this follow-up run to project "proj-beta" so we also exercise two distinct projects
     await page.getByTestId('bh-scope-selector').waitFor({ timeout: 10000 });
-    await page.locator('input[name="bh-scope-mode"]').last().check();
+    await page.getByTestId('bh-scope-mode').selectOption('new');
     await page.getByTestId('bh-new-scope-input').fill('proj-beta');
     const followUpQ = 'Summarize the verified statistics report artifact.';
     await page.getByTestId('bh-composer-input').fill(followUpQ);

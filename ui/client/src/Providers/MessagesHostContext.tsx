@@ -27,7 +27,9 @@ import {
 } from '~/hooks';
 import { useHideSelectedAuthor } from '~/components/Chat/Menus/Endpoints/shown';
 import MessageContent from '~/components/Chat/Messages/Content/MessageContent';
-import { DelegateBatchMessage } from '~/host/BioHarnessDelegateBatch';
+/* BioHarness: changed from LibreChat v0.8.9. Host message-body substitutions (delegation chip,
+ * delivered conclusion card) wrap the adopted MessageContent. */
+import BioHarnessMessageBody from '~/host/BioHarnessMessageBody';
 import { useForkConvoMutation, useCachedMessages } from '~/data-provider';
 import useConversationSeenSource from '~/hooks/Conversations/seenSource';
 import useGetAddedConvo from '~/hooks/Conversations/useGetAddedConvo';
@@ -162,9 +164,9 @@ export const appMessagesHost: MessagesHost = {
   useHideSelectedAuthor,
   useAgentsMap: useAgentsMapContext,
   renderMessageBody: (props) => (
-    <DelegateBatchMessage message={props.message}>
+    <BioHarnessMessageBody message={props.message}>
       <MessageContent {...props} />
-    </DelegateBatchMessage>
+    </BioHarnessMessageBody>
   ),
   renderWakeup: (props) => <Wakeup {...props} />,
   renderPrivateText: (props) => <PrivateText {...props} />,
