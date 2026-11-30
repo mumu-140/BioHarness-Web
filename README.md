@@ -4,6 +4,8 @@ BioHarness 的第一方科研工作台。组织研究项目、推进科学问题
 
 **当前状态（2026-11-30，私有已部署 Web 源码 bb9a427）：R3 Web-owned 与 R4.1 S0–S5 工程实现已有独立验证；当前来源的 Linux 后端/契约/顶层测试 360/360 通过，宿主 Jest 59/59、TypeScript 与独立 Node 24 全 Vite 构建通过。正式 Web 由 R2 6de1b15 经 4da431e 升级至 bb9a427，保留旧版以便回滚，保持既有 Ledger、工作区和身份认证。已清除无作用的旧 concise/thorough 下拉选项；Web 只展示标准科研运行，旧 API 标识仍可接收但不会恢复人为资源硬限制。真实 Chromium 端到端、模型 ON/OFF 科研效用、Core owner-confirmed 版本绑定及独立 Eval 仍未完成最新部署验收。科学权威属于 Core，方法和知识属于 Modules。
 
+**Subagent 运行状态（2026-11-30）：** 当前私有部署已通过受控配置开启原生 Subagent，支持 OFF / ON / AUTO（默认 AUTO）；仅授权四个已审核的 Project Governance 只读查询工具给子 Agent，未授权不具只读合同的 Memory 工具。服务状态、认证、模型继承和工具指纹已核验；真实模型委派的科学效用、显式推理强度以及独立 Eval 尚未验收。此改动不改变已部署的 Web 源码或 Core/Modules。
+
 ## 系统职责
 
 | 项目 | 权威职责 |

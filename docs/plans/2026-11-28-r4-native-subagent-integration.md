@@ -1,6 +1,6 @@
 # R4.1 — Native Subagent 产品接入与可视化
 
-**状态（2026-11-30，当前私有部署源码 bb9a427）：S0–S5 源码集成与工程验收完成；最终 Linux 后端/契约/顶层测试 360/360、Jest 59/59、TypeScript 与 Node 24/Vite 构建通过。R4.1 已随当前 Web 版本部署，但服务级 Subagent 授权关闭；显式 low/high 真实 Provider、完整 Chromium、长程父子科研任务、真实 ON/OFF 效用、Core owner-confirmed 版本正向关联及独立 Eval 仍未验收。本文是 [唯一 V2 产品路线 §17.6](2026-11-25-research-workspace-v2.md#176-native-subagent-delegation-and-optional-external-research-swarm) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。源码与工程验收不等于功能已启用或科研质量已验证。
+**状态（2026-11-30，当前私有部署源码 bb9a427）：S0–S5 源码集成与工程验收完成；最终 Linux 后端/契约/顶层测试 360/360、Jest 59/59、TypeScript 与 Node 24/Vite 构建通过。R4.1 已随当前 Web 版本部署，服务级 Subagent 于 2026-11-30 启用（四个 Project Governance 只读工具白名单，Memory 未授权子 Agent 使用；默认 AUTO，模型与思考强度继承），完成部署配置与只读工具契约核查，但没有执行真实 Subagent 科研任务；显式 low/high 真实 Provider、完整 Chromium、长程父子科研任务、真实 ON/OFF 效用、Core owner-confirmed 版本正向关联及独立 Eval 仍未验收。本文是 [唯一 V2 产品路线 §17.6](2026-11-25-research-workspace-v2.md#176-native-subagent-delegation-and-optional-external-research-swarm) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。源码与工程验收不等于功能已启用或科研质量已验证。
 
 ## 1. 当前基线与直接接入条件
 
