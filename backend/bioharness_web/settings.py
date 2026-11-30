@@ -257,11 +257,19 @@ class Settings:
             ModelWindow.model_validate(window)
         if (set(self.module_hubs) - set(self.workspaces)
                 or any(not isinstance(v, HubEndpoint) for v in self.module_hubs.values())
-                or len({v.url for v in self.module_hubs.values()}) != len(self.module_hubs)
                 or len({v.manager_workspace_id for v in self.module_hubs.values()
                         if v.manager_workspace_id is not None}) != sum(
                             v.manager_workspace_id is not None for v in self.module_hubs.values())):
             raise ValueError("Module Hubs must identify distinct configured workspaces")
+        # One listener may serve several workspaces. Never accept ambiguous
+        # shared endpoints without distinct Manager identities and credentials.
+        for url in {v.url for v in self.module_hubs.values()}:
+            group = [v for v in self.module_hubs.values() if v.url == url]
+            if len(group) > 1:
+                credentials = [token for v in group for token in (v.token, v.management_token)]
+                if (any(v.manager_workspace_id is None for v in group)
+                        or len(set(credentials)) != len(credentials)):
+                    raise ValueError("Shared Module Hub URL requires distinct workspace identities and credentials")
         for key, levels in self.subagent_efforts.items():
             if (not isinstance(key, str) or key.count("|") != 1
                     or not key.split("|")[0].startswith(("http://", "https://"))
