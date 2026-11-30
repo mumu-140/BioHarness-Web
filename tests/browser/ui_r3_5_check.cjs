@@ -65,7 +65,7 @@ async function waitForFile(p, timeoutMs = 20000) {
 
     const landingText = await page.getByTestId('bh-landing').innerText();
     check('1. Researcher lands on localized Chinese workbench with project-centric sidebar',
-      landingText.includes('BioHarness 科研工作台'), landingText.slice(0, 120));
+      landingText.includes('今天想研究什么'), landingText.slice(0, 120));
 
     // 2. Create project PPGR + upload CSV/FASTA/PDF + pick a real model override
     await page.getByTestId('bh-new-project-btn').click();

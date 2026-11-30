@@ -11,6 +11,11 @@ jest.mock('~/hooks/AuthContext', () => ({
   useAuthContext: () => ({ isAuthenticated: true, user: { id: 'service:test' }, token: 'marker' }),
 }));
 
+jest.mock('~/components/Nav/AccountSettings', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 jest.mock('~/hooks/Nav/useDrawerViewport', () => ({
   __esModule: true,
   default: () => false,
@@ -73,5 +78,7 @@ describe('ConversationsSection (BioHarness vertical slice)', () => {
     expect(await screen.findByTestId('bh-convo-item-conv-1')).toBeInTheDocument();
     expect(await screen.findByTestId('bh-open-req-req-open-2')).toBeInTheDocument();
     expect(screen.queryByText('New project')).not.toBeInTheDocument();
+    // Memory & Capabilities moved to the sidebar foot, keeping its tab test id.
+    expect(screen.getByTestId('bh-tab-capabilities')).toBeInTheDocument();
   });
 });

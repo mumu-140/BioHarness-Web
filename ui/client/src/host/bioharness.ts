@@ -1034,6 +1034,62 @@ const RUN_STATE_LABELS: Record<string, string> = {
   INTERRUPTED: 'Run interrupted',
 };
 
+/** Display copy for synthesized message rows; recorded event text is never rewritten. */
+export interface MessageLabels {
+  user: string;
+  assistant: string;
+  provider: string;
+  delegation: string;
+  sources: Record<string, string>;
+  runStates: Record<string, string>;
+  cancelRequested: string;
+  /** Display text for known host notice codes (the recorded text stays in the event log). */
+  noticeCodes: Record<string, string>;
+  coreRefused: (name: string, reason: string) => string;
+  coreUnknown: (name: string) => string;
+  noReason: string;
+  providerError: (detail: string) => string;
+  providerFailed: string;
+}
+
+export const EN_MESSAGE_LABELS: MessageLabels = {
+  user: 'User',
+  assistant: 'Assistant',
+  provider: 'Model Provider',
+  delegation: 'Subagent delegation',
+  sources: SOURCE_LABELS,
+  runStates: RUN_STATE_LABELS,
+  cancelRequested: '_Cancellation requested — awaiting run termination confirmation._',
+  noticeCodes: {},
+  coreRefused: (name, reason) => `Core refused \`${name}\`: ${reason}`,
+  coreUnknown: (name) =>
+    `\`${name}\` outcome is **UNKNOWN** (no reply from Core). The workspace did not replay it automatically.`,
+  noReason: 'No reason given',
+  providerError: (detail) => `Provider error: ${detail}`,
+  providerFailed: 'Model provider call failed',
+};
+
+export const ZH_MESSAGE_LABELS: MessageLabels = {
+  user: '我',
+  assistant: '助手',
+  provider: '模型服务',
+  delegation: '子 Agent 委派',
+  sources: { core: 'Core', host: '工作台' },
+  runStates: {
+    FINISHED: '运行完成',
+    CANCELLED: '运行已取消（已确认）',
+    FAILED: '运行失败',
+    INTERRUPTED: '运行已中断',
+  },
+  cancelRequested: '_已请求取消，正在等待运行终止确认。_',
+  noticeCodes: { CORE_DELIVERY_CONFIRMED: 'Core 已确认交付，无需再请求模型。' },
+  coreRefused: (name, reason) => `Core 拒绝了 \`${name}\`：${reason}`,
+  coreUnknown: (name) => `\`${name}\` 的结果**未知**（Core 未回复），工作台没有自动重放。`,
+  noReason: '未说明原因',
+  providerError: (detail) => `模型服务出错：${detail}`,
+  providerFailed: '模型服务调用失败',
+};
+
 export interface DerivedRunStatus {
   activeRunId: string | null;
   cancelRequested: boolean;
@@ -1091,6 +1147,7 @@ export function eventsToMessages(
   streamingDraft: string,
   conversationId: string,
   activeModelLabel: string | null,
+  labels: MessageLabels = EN_MESSAGE_LABELS,
 ): TMessage[] {
   const opModelById = new Map<string, string>();
   const runModelById = new Map<string, string>();
@@ -1152,8 +1209,8 @@ export function eventsToMessages(
     if (delegationId) {
       if (!delegationRows.has(delegationId)) {
         delegationRows.add(delegationId);
-        rows.push({ id: delegationId, isCreatedByUser: false, sender: 'Workspace',
-          text: 'Subagent delegation', createdAt: event.at });
+        rows.push({ id: delegationId, isCreatedByUser: false, sender: labels.sources.host ?? 'Workspace',
+          text: labels.delegation, createdAt: event.at });
       }
     } else if (event.type === 'user.message') {
       const rawAttachments = Array.isArray(event.data.attachments)
@@ -1178,7 +1235,7 @@ export function eventsToMessages(
       rows.push({
         id: `e-${seq}`,
         isCreatedByUser: true,
-        sender: 'User',
+        sender: labels.user,
         text: text + attachmentNote,
         createdAt: event.at,
       });
@@ -1191,19 +1248,21 @@ export function eventsToMessages(
       rows.push({
         id: `e-${seq}`,
         isCreatedByUser: false,
-        sender: recordedModel ?? 'Assistant',
+        sender: recordedModel ?? labels.assistant,
         model: recordedModel ?? undefined,
         text,
         createdAt: event.at,
       });
     } else if (event.type === 'notice') {
       const rawSource = String(event.data.source ?? 'host');
-      const source = SOURCE_LABELS[rawSource] ?? rawSource;
+      const source = labels.sources[rawSource] ?? rawSource;
+      const code = typeof event.data.code === 'string' ? event.data.code : '';
+      const shown = (code && labels.noticeCodes[code]) || text;
       rows.push({
         id: `e-${seq}`,
         isCreatedByUser: false,
         sender: source,
-        text: `**${source}:** ${text}`,
+        text: `**${source}:** ${shown}`,
         createdAt: event.at,
       });
     } else if (
@@ -1212,7 +1271,7 @@ export function eventsToMessages(
       (event.data.state === 'REFUSED' || event.data.state === 'UNKNOWN')
     ) {
       const output = event.data.output as { error?: { message?: unknown } } | undefined;
-      const errMsg = output?.error?.message ? String(output.error.message) : 'No reason given';
+      const errMsg = output?.error?.message ? String(output.error.message) : labels.noReason;
       const name = String(event.data.name ?? 'core');
       rows.push({
         id: `e-${seq}`,
@@ -1221,8 +1280,8 @@ export function eventsToMessages(
         error: true,
         text:
           event.data.state === 'REFUSED'
-            ? `Core refused \`${name}\`: ${errMsg}`
-            : `\`${name}\` outcome is **UNKNOWN** (no reply from Core). The workspace did not replay it automatically.`,
+            ? labels.coreRefused(name, errMsg)
+            : labels.coreUnknown(name),
         createdAt: event.at,
       });
     } else if (
@@ -1236,36 +1295,36 @@ export function eventsToMessages(
           ? err
           : [err?.code ? String(err.code) : '', err?.message ? String(err.message) : '']
               .filter(Boolean)
-              .join(': ') || 'Model provider call failed';
+              .join(': ') || labels.providerFailed;
       const opId = nonEmptyString(event.data.operation_id);
       const failedModel =
         nonEmptyString(event.data.name) ?? (opId ? (opModelById.get(opId) ?? null) : null);
       rows.push({
         id: `e-${seq}`,
         isCreatedByUser: false,
-        sender: 'Model Provider',
+        sender: labels.provider,
         model: failedModel ?? undefined,
         error: true,
-        text: `Provider error: ${errText}`,
+        text: labels.providerError(errText),
         createdAt: event.at,
       });
     } else if (event.type === 'run.cancel_requested') {
       rows.push({
         id: `e-${seq}`,
         isCreatedByUser: false,
-        sender: 'Workspace',
-        text: '_Cancellation requested — awaiting run termination confirmation._',
+        sender: labels.sources.host ?? 'Workspace',
+        text: labels.cancelRequested,
         createdAt: event.at,
       });
     } else if (event.type === 'run.finished') {
       const state = typeof event.data.state === 'string' ? event.data.state : '';
       const reason = typeof event.data.reason === 'string' ? event.data.reason : '';
       if (state && state !== 'FINISHED') {
-        const label = RUN_STATE_LABELS[state] ?? `Run ${state}`;
+        const label = labels.runStates[state] ?? `Run ${state}`;
         rows.push({
           id: `e-${seq}`,
           isCreatedByUser: false,
-          sender: 'Workspace',
+          sender: labels.sources.host ?? 'Workspace',
           error: state === 'FAILED',
           text: reason ? `**${label}:** ${reason}` : `**${label}**`,
           createdAt: event.at,
@@ -1279,7 +1338,7 @@ export function eventsToMessages(
     rows.push({
       id: 'live-draft',
       isCreatedByUser: false,
-      sender: draftModel ?? 'Assistant',
+      sender: draftModel ?? labels.assistant,
       model: draftModel ?? undefined,
       text: streamingDraft,
       unfinished: true,

@@ -283,7 +283,14 @@ describe('Step 5 BioHarnessRequestHeader keyboard navigation & active-run return
       conversationId: 'conv-current',
     });
 
+    // Execution records joined the segmented control, so End now lands on it.
     fireEvent.keyDown(convTab, { key: 'End' });
+    expect(openExecutionsView).toHaveBeenCalledWith({
+      requestId: 'sci-20261128-222222',
+      conversationId: 'conv-current',
+    });
+
+    fireEvent.keyDown(screen.getByTestId('bh-tab-executions'), { key: 'ArrowLeft' });
     expect(openEvidenceView).toHaveBeenCalledWith({
       requestId: 'sci-20261128-222222',
       conversationId: 'conv-current',

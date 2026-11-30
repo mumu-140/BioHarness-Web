@@ -8,6 +8,8 @@ import App from './App';
 import '@librechat/client/style.css';
 import './style.css';
 import './mobile.css';
+/* BioHarness: changed from LibreChat v0.8.9. Apple Liquid Glass light theme over the donor tokens. */
+import './host/theme.css';
 import { ApiErrorBoundaryProvider } from './hooks/ApiErrorBoundaryContext';
 import { clearTTSCache } from './utils/ttscache';
 

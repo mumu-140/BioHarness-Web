@@ -4,6 +4,7 @@
  */
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { useMediaQuery } from '@librechat/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRecoilValue } from 'recoil';
 import { Constants } from 'librechat-data-provider';
@@ -33,6 +34,8 @@ import type {
 import {
   BIOHARNESS_ENDPOINT,
   BioHarnessApiError,
+  EN_MESSAGE_LABELS,
+  ZH_MESSAGE_LABELS,
   attachConversationRequest,
   bhKeys,
   cancelRun,
@@ -50,10 +53,14 @@ import {
 import { useBhText } from './i18n';
 import { useBioHarnessConversationEvents, useBioHarnessVersionStream } from './events';
 import { useBioHarnessWorkspace, useOperationContextRef } from './workspace';
+import type { BranchSourceRef } from './workspace';
 import BioHarnessChatBanners from './BioHarnessChatBanners';
 import BioHarnessComposer from './BioHarnessComposer';
 import BioHarnessRequestHeader from './BioHarnessRequestHeader';
-import { DelegateBatchProvider } from './BioHarnessDelegateBatch';
+import BioHarnessScopePicker from './BioHarnessScopePicker';
+import { BioHarnessActivityPanel, DelegateBatchProvider } from './BioHarnessDelegateBatch';
+import { ConclusionCard, ConclusionProvider, isDeliveredNow } from './BioHarnessConclusionCard';
+import { projectDelegateBatches } from './delegateBatchEvents';
 
 const EMPTY_FILES = new Map();
 const DEFAULT_AUTO_SUBAGENTS: SubagentOptions = { mode: 'auto' };
@@ -68,7 +75,8 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   const enterToSend = useRecoilValue(store.enterToSend);
   const maximizeChatSpace = useRecoilValue(store.maximizeChatSpace);
 
-  const { tr } = useBhText();
+  const { zh, tr } = useBhText();
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
   const {
     meta,
     service,
@@ -85,6 +93,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     openNewResearch,
     openModelSettings,
     openExecutionsView,
+    openEvidenceView,
     getDraft,
     setDraft,
     clearDraft,
@@ -372,8 +381,33 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     if (!activeConversationId) {
       return [];
     }
-    return eventsToMessages(log.events, log.draft, activeConversationId, activeModel);
-  }, [activeConversationId, log.events, log.draft, activeModel]);
+    return eventsToMessages(log.events, log.draft, activeConversationId, activeModel,
+      zh ? ZH_MESSAGE_LABELS : EN_MESSAGE_LABELS);
+  }, [activeConversationId, log.events, log.draft, activeModel, zh]);
+
+  /* The row standing for Core's delivery confirmation becomes the conclusion card. */
+  const deliveryMessageId = useMemo(() => {
+    for (let i = log.events.length - 1; i >= 0; i -= 1) {
+      const ev = log.events[i];
+      if (ev.type === 'notice' && ev.data?.code === 'CORE_DELIVERY_CONFIRMED' &&
+          (!ev.data.request_id || ev.data.request_id === effectiveRequestId)) {
+        return `e-${ev.seq ?? 0}`;
+      }
+    }
+    return null;
+  }, [log.events, effectiveRequestId]);
+
+  /* Activity panel: open while subagents run on a wide screen, otherwise on request. */
+  const batchCount = useMemo(() => (activeConversationId && service && workspace
+    ? projectDelegateBatches(log.events, activeConversationId,
+      { service, workspace, requestId: effectiveRequestId }).size
+    : 0), [log.events, activeConversationId, service, workspace, effectiveRequestId]);
+  const [activityPref, setActivityPref] = useState<boolean | null>(null);
+  const [focusedBatch, setFocusedBatch] = useState<string | null>(null);
+  useEffect(() => {
+    setActivityPref(null);
+    setFocusedBatch(null);
+  }, [activeConversationId]);
 
   const messagesRef = useRef<TMessage[]>(messages);
   messagesRef.current = messages;
@@ -730,16 +764,38 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   );
 
   const placeholder = !runtimeEnabled
-    ? tr('原生模型运行时未启用 — 请前往“设置 → 模型配置”完成服务端模型配置', 'Native model runtime is not enabled — configure a model in Settings → Models')
+    ? tr('模型运行时未启用，请在“设置 → 模型配置”中完成服务端配置', 'Native model runtime is not enabled — configure a model in Settings → Models')
     : isDelivered
-      ? tr('该科研请求已交付 — 请新建科研问题开展后续探索', 'This request is delivered — start a new research question for follow-up work')
+      ? tr('已交付，可从结论继续研究', 'Delivered — continue from the conclusion')
       : isUnknownBegin
         ? tr('请先完成上方的请求核对与绑定，再发送新消息', 'Reconcile the request binding above before sending another message')
         : needsExplicitRequestStart
-          ? tr('请先点击上方按钮为所选科研请求开启对话', 'Start a conversation for the selected request above first')
+          ? tr('请先为所选科研请求开始对话', 'Start a conversation for the selected request above first')
           : activeConversationId
-            ? tr('继续回复，或按 Core 提示输入精确确认指令…', 'Reply, or send the exact Core confirmation phrase…')
-            : tr('输入您的真实科学问题（将原样提交给 BioHarness Core）…', 'Enter your scientific question (sent verbatim to Core)…');
+            ? tr('继续回复，或按 Core 提示输入确认语…', 'Reply, or send the exact Core confirmation phrase…')
+            : tr('描述你的科学问题，它会原样交给 Core…', 'Describe your scientific question — it goes to Core verbatim…');
+
+  const activityOpen = Boolean(activeConversationId) &&
+    (activityPref ?? (isDesktop && activeRunId !== null && batchCount > 0));
+  const openActivity = useCallback((operationId: string) => {
+    setFocusedBatch(operationId);
+    setActivityPref(true);
+  }, []);
+  const inspectExecution = useCallback((runId: string, operationId: string) => openExecutionsView({
+    requestId: effectiveRequestId, conversationId: activeConversationId,
+    scopeId: workspaceScopeId, runId, operationId,
+  }), [openExecutionsView, effectiveRequestId, activeConversationId, workspaceScopeId]);
+
+  const delivered = isDeliveredNow(nowData);
+  const conclusionValue = useMemo(() => (activeConversationId ? {
+    conversationId: activeConversationId,
+    deliveryMessageId,
+    nowData,
+    runActive: activeRunId !== null,
+    onBranch: (src: BranchSourceRef) => openNewResearch({ branchSource: src }),
+    onOpenEvidence: () => openEvidenceView({ requestId: effectiveRequestId, conversationId: activeConversationId }),
+  } : null), [activeConversationId, deliveryMessageId, nowData, activeRunId, openNewResearch,
+    openEvidenceView, effectiveRequestId]);
 
   const headerSlot = (
     <BioHarnessRequestHeader
@@ -754,30 +810,86 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       )}
       continueDisabled={isActing}
       onContinueFromCore={() => void handleContinueFromCore()}
+      activityOpen={activityOpen}
+      onToggleActivity={activeConversationId ? () => setActivityPref(!activityOpen) : undefined}
     />
   );
 
   const landingView = (
     <div
-      className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-4 text-center"
+      className="mx-auto flex w-full max-w-[720px] flex-col items-center px-6 pb-7 text-center"
       data-testid="bh-landing"
     >
-      <h2 className="text-text-primary text-2xl font-semibold tracking-tight">
-        {tr('BioHarness 科研工作台', 'BioHarness Research Workspace')}
+      <h2 className="text-text-primary text-[clamp(28px,4vw,40px)] font-bold leading-[1.15] tracking-[-0.03em]">
+        {tr('今天想研究什么？', 'What would you like to research today?')}
       </h2>
-      <p className="text-text-secondary mt-2 max-w-lg text-sm leading-relaxed">
+      <p className="text-text-secondary mt-3 max-w-[640px] text-balance text-[15px] leading-relaxed">
         {runtimeEnabled
-          ? tr(
-              '在下方输入真实科学问题以开启研究或建立科研项目；也可点击“资料”附带小型 CSV/TSV/FASTA/PDF 或引用服务器授权数据。',
-              'Submit a scientific question verbatim to BioHarness Core, or select an existing workspace conversation or open request from the sidebar.',
+          ? (
+              <>
+                <span className="inline-block">
+                  {tr('问题会原样交给 Core 规划、执行并留下证据。', 'Your question goes to Core verbatim to plan, run and leave evidence. ')}
+                </span>
+                <span className="inline-block">
+                  {tr('可以附带 CSV / TSV / FASTA / PDF。', 'Attach CSV / TSV / FASTA / PDF if needed.')}
+                </span>
+              </>
             )
           : tr(
-              '当前原生模型运行时未启用。请前往“设置 → 模型配置”查看服务配置，或从左侧边栏浏览已有科研项目与请求。',
-              'Native model runtime is not currently enabled. Open Settings → Models to configure a provider, or inspect workspace state from the sidebar.',
+              '模型运行时尚未启用。可以在“设置 → 模型配置”中完成配置，或先从左侧浏览已有研究。',
+              'The native model runtime is not enabled. Configure it in Settings → Models, or browse existing research from the sidebar.',
             )}
       </p>
     </div>
   );
+
+  const examples = useMemo(() => (zh ? [
+    '比较 DESeq2 与 edgeR 在小样本 RNA-seq 差异表达中的假阳性率',
+    '这组 FASTA 序列里哪些蛋白含有跨膜结构域？',
+    '解释 ATAC-seq 峰的 motif 富集结果应如何做背景校正',
+  ] : [
+    'Compare false-positive rates of DESeq2 and edgeR for small-sample RNA-seq',
+    'Which proteins in this FASTA set contain transmembrane domains?',
+    'How should motif enrichment in ATAC-seq peaks be background-corrected?',
+  ]), [zh]);
+
+  const landingExtras = isNew && !selectedRequestId && runtimeEnabled ? (
+    <div className="mx-auto flex w-full max-w-[736px] flex-col gap-5 px-4 pt-3 sm:px-2">
+      <div className="px-4">
+        <BioHarnessScopePicker
+          scopes={scopes}
+          scopeMode={scopeMode}
+          onScopeModeChange={(value) => { if (value !== scopeMode) { setUploadError(null); setUploadingInput(false); setIsActing(false); } setScopeMode(value); }}
+          selectedScopeId={selectedScopeId}
+          onSelectedScopeIdChange={(value) => { if (value !== selectedScopeId) { setUploadError(null); setUploadingInput(false); setIsActing(false); } setSelectedScopeId(value); }}
+          newScopeId={newScopeId}
+          onNewScopeIdChange={(value) => { if (value !== newScopeId) { setUploadError(null); setUploadingInput(false); setIsActing(false); } setNewScopeId(value); }}
+          parentScopeId={parentScopeId}
+          onParentScopeIdChange={(value) => { if (value !== parentScopeId) { setUploadError(null); setUploadingInput(false); setIsActing(false); } setParentScopeId(value); }}
+          scopeProblem={scopeProblem}
+        />
+      </div>
+      {!draftText.trim() && !branchSource && (
+        <ul className="flex flex-col items-start gap-0.5 px-5" aria-label={tr('示例问题', 'Example questions')}
+          data-testid="bh-landing-examples">
+          {examples.map((example) => (
+            <li key={example} className="max-w-full">
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(draftKey, example);
+                  textAreaRef.current?.focus();
+                }}
+                className="text-text-tertiary hover:text-text-primary line-clamp-2 max-w-full py-1 text-left text-[14px] transition-colors [overflow-wrap:anywhere] [word-break:keep-all] sm:truncate"
+              >
+                {example}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  ) : null;
 
   const addedChatValue = useMemo(
     () => ({
@@ -794,135 +906,160 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
         <ApprovalProvider pendingAction={null}>
           <AppChatSurface>
             <EditorProvider>
-              <main
-                className="@container bg-surface-canvas flex h-full min-h-0 w-full flex-col overflow-hidden"
-                role="main"
-                data-testid="bh-chat-route"
-              >
-                <MessageSurfaceContext.Provider value="bg-surface-canvas">
-                  <ChatScreen
-                    index={0}
-                    conversationId={activeConversationId ?? Constants.NEW_CONVO}
-                    messages={activeConversationId ? messages : null}
-                    isLoading={Boolean(
-                      activeConversationId && stateQuery.isLoading && messages.length === 0,
-                    )}
-                    landingFooter={false}
-                    configuredFooter={false}
-                    renderHeader={() => (
-                      <>
-                        {headerSlot}
-                        <BioHarnessChatBanners
-                          problem={problem}
-                          onDismissProblem={() => setProblem(null)}
-                          stateError={
-                            stateQuery.isError && activeConversationId
-                              ? (stateQuery.error as Error)?.message || 'Failed to load conversation state.'
-                              : null
-                          }
-                          needsExplicitRequestStart={needsExplicitRequestStart}
-                          selectedRequestId={selectedRequestId}
-                          runtimeEnabled={runtimeEnabled}
-                          isActing={isActing}
-                          onStartRequestConversation={() => void handleStartRequestConversation()}
-                          stateData={stateQuery.data}
-                          beginReconcile={beginReconcile}
-                          onAttachRequest={(id) => void handleAttachRequest(id)}
-                          nowData={nowData}
-                          activeRunId={activeRunId}
-                          lastFinishedState={runStatus.lastFinishedState}
-                          onContinueTask={(strat) => void handleContinueFromCore(strat)}
-                          onInsertIntoDraft={insertIntoDraft}
-                          onBranchFromDelivered={(src) => openNewResearch({ branchSource: src })}
-                          isNew={isNew}
-                          branchSource={branchSource}
-                          onClearBranchSource={() => setBranchSource(null)}
-                          scopes={scopes}
-                          scopeMode={scopeMode}
-                          onScopeModeChange={(value) => { if (value !== scopeMode) { setUploadError(null); setUploadingInput(false); setIsActing(false); } setScopeMode(value); }}
-                          selectedScopeId={selectedScopeId}
-                          onSelectedScopeIdChange={(value) => { if (value !== selectedScopeId) { setUploadError(null); setUploadingInput(false); setIsActing(false); } setSelectedScopeId(value); }}
-                          newScopeId={newScopeId}
-                          onNewScopeIdChange={(value) => { if (value !== newScopeId) { setUploadError(null); setUploadingInput(false); setIsActing(false); } setNewScopeId(value); }}
-                          parentScopeId={parentScopeId}
-                          onParentScopeIdChange={(value) => { if (value !== parentScopeId) { setUploadError(null); setUploadingInput(false); setIsActing(false); } setParentScopeId(value); }}
-                          scopeProblem={scopeProblem}
+              <DelegateBatchProvider conversationId={activeConversationId}
+                service={service} workspace={workspace} requestId={effectiveRequestId}
+                events={log.events} connected={log.connected}
+                inspect={inspectExecution} openActivity={openActivity}
+                focusedOperationId={focusedBatch}>
+                <ConclusionProvider value={conclusionValue}>
+                  <main
+                    className="bh-chat bg-surface-canvas flex h-full min-h-0 w-full flex-col overflow-hidden"
+                    role="main"
+                    data-testid="bh-chat-route"
+                  >
+                    {headerSlot}
+                    <div className="relative flex min-h-0 flex-1">
+                      <div className="@container relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                        <MessageSurfaceContext.Provider value="bg-surface-canvas">
+                          <ChatScreen
+                            index={0}
+                            conversationId={activeConversationId ?? Constants.NEW_CONVO}
+                            messages={activeConversationId ? messages : null}
+                            isLoading={Boolean(
+                              activeConversationId && stateQuery.isLoading && messages.length === 0,
+                            )}
+                            landingFooter={false}
+                            configuredFooter={false}
+                            renderHeader={() => (
+                              <>
+                                <BioHarnessChatBanners
+                                  problem={problem}
+                                  onDismissProblem={() => setProblem(null)}
+                                  stateError={
+                                    stateQuery.isError && activeConversationId
+                                      ? (stateQuery.error as Error)?.message || tr('无法读取对话状态。', 'Failed to load conversation state.')
+                                      : null
+                                  }
+                                  needsExplicitRequestStart={needsExplicitRequestStart}
+                                  selectedRequestId={selectedRequestId}
+                                  runtimeEnabled={runtimeEnabled}
+                                  isActing={isActing}
+                                  onStartRequestConversation={() => void handleStartRequestConversation()}
+                                  stateData={stateQuery.data}
+                                  beginReconcile={beginReconcile}
+                                  onAttachRequest={(id) => void handleAttachRequest(id)}
+                                  nowData={nowData}
+                                  activeRunId={activeRunId}
+                                  lastFinishedState={runStatus.lastFinishedState}
+                                  onContinueTask={(strat) => void handleContinueFromCore(strat)}
+                                  onInsertIntoDraft={insertIntoDraft}
+                                  isNew={isNew}
+                                  branchSource={branchSource}
+                                  onClearBranchSource={() => setBranchSource(null)}
+                                />
+                                {/* Delivered without a recorded confirmation row in this thread:
+                                    the conclusion still leads, above the history. */}
+                                {activeConversationId && delivered && nowData && !deliveryMessageId && (
+                                  <div className="mx-auto w-full max-w-[760px] px-4 pt-3">
+                                    <ConclusionCard
+                                      nowData={nowData}
+                                      runActive={activeRunId !== null}
+                                      onBranch={(src) => openNewResearch({ branchSource: src })}
+                                      onOpenEvidence={() => openEvidenceView({ requestId: effectiveRequestId, conversationId: activeConversationId })}
+                                    />
+                                  </div>
+                                )}
+                              </>
+                            )}
+                            renderMessages={renderMessages}
+                            landing={landingView}
+                            renderColumn={(column) => (
+                              <OwnerTextProvider
+                                messages={activeConversationId ? messages : null}
+                                conversationId={activeConversationId ?? Constants.NEW_CONVO}
+                                isSubmitting={activeRunId !== null}
+                              >
+                                {column}
+                              </OwnerTextProvider>
+                            )}
+                            renderComposer={({ isLanding }) => (
+                              <>
+                                <BioHarnessComposer
+                                  textAreaRef={textAreaRef}
+                                  maximizeChatSpace={maximizeChatSpace}
+                                  enterToSend={enterToSend}
+                                  draftText={draftText}
+                                  onDraftChange={(val) => setDraft(draftKey, val)}
+                                  onSubmit={(e) => void handleSubmitText(e)}
+                                  onCancel={() => void handleCancel()}
+                                  placeholder={placeholder}
+                                  composerBlocked={composerBlocked}
+                                  isActing={isActing}
+                                  isNewConversation={!activeConversationId}
+                                  activeRunId={activeRunId}
+                                  cancelRequested={cancelRequested}
+                                  activeModel={activeModel}
+                                  availableModels={meta?.runtime?.available_models ?? []}
+                                  selectedModelOverride={selectedModelOverride}
+                                  onSelectModelOverride={(next) => {
+                                    userEditedRunOptsRef.current = true;
+                                    setSelectedModelOverride(next);
+                                  }}
+                                  strategies={meta?.runtime?.strategies ?? []}
+                                  selectedStrategy={selectedStrategy}
+                                  onSelectStrategy={(next) => {
+                                    userEditedRunOptsRef.current = true;
+                                    setSelectedStrategy(next);
+                                  }}
+                                  subagentCapability={meta?.runtime?.subagents}
+                                  subagentOptions={subagentOptions}
+                                  activeSubagentMode={activeSubagentMode}
+                                  onSelectSubagents={(options) => setSubagentSelection({ contextKey, options })}
+                                  onOpenModelSettings={openModelSettings}
+                                  inputsState={inputsQuery.data ?? null}
+                                  inputsLoading={inputsQuery.isLoading}
+                                  attachedInputs={attachedInputs}
+                                  onAttachInput={(item) =>
+                                    setAttachedInputs((prev) =>
+                                      prev.some((x) => x.server_path === item.server_path) ? prev : [...prev, item],
+                                    )
+                                  }
+                                  onRemoveAttachedInput={(serverPath) =>
+                                    setAttachedInputs((prev) => prev.filter((x) => x.server_path !== serverPath))
+                                  }
+                                  onUploadFile={handleUploadFile}
+                                  uploadingInput={uploadingInput}
+                                  uploadError={uploadError}
+                                  onClearUploadError={() => setUploadError(null)}
+                                  onInputsDrawerOpenChange={setInputsDrawerOpen}
+                                  isLanding={isLanding}
+                                />
+                                {isLanding && landingExtras}
+                              </>
+                            )}
+                          />
+                        </MessageSurfaceContext.Provider>
+                      </div>
+                      {activityOpen && isDesktop && (
+                        <BioHarnessActivityPanel onClose={() => setActivityPref(false)} />
+                      )}
+                    </div>
+                    {activityOpen && !isDesktop && (
+                      <div className="fixed inset-0 z-50 flex flex-col justify-end" data-testid="bh-activity-sheet">
+                        <button
+                          type="button"
+                          aria-label={tr('关闭活动面板', 'Close activity panel')}
+                          className="absolute inset-0 bg-black/25"
+                          onClick={() => setActivityPref(false)}
                         />
-                      </>
+                        <div className="relative">
+                          <BioHarnessActivityPanel variant="sheet" onClose={() => setActivityPref(false)} />
+                        </div>
+                      </div>
                     )}
-                    renderMessages={renderMessages}
-                    landing={landingView}
-                    renderColumn={(column) => (
-                      <DelegateBatchProvider conversationId={activeConversationId}
-                        service={service} workspace={workspace} requestId={effectiveRequestId}
-                        events={log.events} connected={log.connected}
-                        inspect={(runId, operationId) => openExecutionsView({
-                          requestId: effectiveRequestId, conversationId: activeConversationId,
-                          scopeId: workspaceScopeId, runId, operationId,
-                        })}>
-                        <OwnerTextProvider
-                          messages={activeConversationId ? messages : null}
-                          conversationId={activeConversationId ?? Constants.NEW_CONVO}
-                          isSubmitting={activeRunId !== null}
-                        >
-                          {column}
-                        </OwnerTextProvider>
-                      </DelegateBatchProvider>
-                    )}
-                    renderComposer={() => (
-                      <BioHarnessComposer
-                        textAreaRef={textAreaRef}
-                        maximizeChatSpace={maximizeChatSpace}
-                        enterToSend={enterToSend}
-                        draftText={draftText}
-                        onDraftChange={(val) => setDraft(draftKey, val)}
-                        onSubmit={(e) => void handleSubmitText(e)}
-                        onCancel={() => void handleCancel()}
-                        placeholder={placeholder}
-                        composerBlocked={composerBlocked}
-                        isActing={isActing}
-                        isNewConversation={!activeConversationId}
-                      activeRunId={activeRunId}
-                      cancelRequested={cancelRequested}
-                      activeModel={activeModel}
-                      availableModels={meta?.runtime?.available_models ?? []}
-                      selectedModelOverride={selectedModelOverride}
-                      onSelectModelOverride={(next) => {
-                        userEditedRunOptsRef.current = true;
-                        setSelectedModelOverride(next);
-                      }}
-                      strategies={meta?.runtime?.strategies ?? []}
-                      selectedStrategy={selectedStrategy}
-                      onSelectStrategy={(next) => {
-                        userEditedRunOptsRef.current = true;
-                        setSelectedStrategy(next);
-                      }}
-                      subagentCapability={meta?.runtime?.subagents}
-                      subagentOptions={subagentOptions}
-                      activeSubagentMode={activeSubagentMode}
-                      onSelectSubagents={(options) => setSubagentSelection({ contextKey, options })}
-                      onOpenModelSettings={openModelSettings}
-                      inputsState={inputsQuery.data ?? null}
-                      inputsLoading={inputsQuery.isLoading}
-                      attachedInputs={attachedInputs}
-                      onAttachInput={(item) =>
-                        setAttachedInputs((prev) =>
-                          prev.some((x) => x.server_path === item.server_path) ? prev : [...prev, item],
-                        )
-                      }
-                      onRemoveAttachedInput={(serverPath) =>
-                        setAttachedInputs((prev) => prev.filter((x) => x.server_path !== serverPath))
-                      }
-                      onUploadFile={handleUploadFile}
-                      uploadingInput={uploadingInput}
-                      uploadError={uploadError}
-                      onClearUploadError={() => setUploadError(null)}
-                      onInputsDrawerOpenChange={setInputsDrawerOpen}
-                    />
-                    )}
-                  />
-                </MessageSurfaceContext.Provider>
-              </main>
+                  </main>
+                </ConclusionProvider>
+              </DelegateBatchProvider>
             </EditorProvider>
           </AppChatSurface>
         </ApprovalProvider>

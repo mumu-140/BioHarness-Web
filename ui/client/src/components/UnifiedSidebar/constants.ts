@@ -1,5 +1,6 @@
 export const COLLAPSED_WIDTH = 52;
-export const EXPANDED_MIN = 362;
+/* BioHarness: changed from LibreChat v0.8.9. A single-layer panel (no rail beside it) is narrower. */
+export const EXPANDED_MIN = 288;
 
 /**
  * How much of the viewport the mobile drawer covers.

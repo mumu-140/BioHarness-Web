@@ -49,7 +49,7 @@ const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: 
 
     const landingText = await page.getByTestId('bh-landing').innerText();
     check('Simplified Chinese landing & sidebar render cleanly',
-      landingText.includes('BioHarness 科研工作台'),
+      landingText.includes('今天想研究什么'),
       landingText.slice(0, 120));
 
     // 2. Empty project state -> click "新建项目" -> create root project "PPGR" with real files + model override + concise strategy

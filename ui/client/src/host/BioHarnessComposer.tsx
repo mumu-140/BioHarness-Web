@@ -9,8 +9,8 @@
  */
 import React, { memo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent, MutableRefObject } from 'react';
-import { Cpu, FileText, Gauge, Paperclip, Upload, Users, X } from 'lucide-react';
-import { ComposerActions, ComposerChip, ComposerField, ComposerFrame } from '@librechat/chat/components';
+import { FileText, Paperclip, Upload, Users, X } from 'lucide-react';
+import { ComposerActions, ComposerField, ComposerFrame } from '@librechat/chat/components';
 import { Popover, PopoverClose, PopoverContent, PopoverPortal, PopoverTrigger } from '@librechat/client';
 import type { ComposerActionsProps } from '@librechat/chat/components';
 import type {
@@ -23,6 +23,7 @@ import type {
   WorkspaceInputsResponse,
 } from './bioharness';
 import { formatBytes, useBhText } from './i18n';
+import BioHarnessSelect from './BioHarnessSelect';
 
 const INACTIVE_STEERING = {
   duringRunActive: false,
@@ -66,6 +67,8 @@ export interface BioHarnessComposerProps {
   uploadError?: string | null;
   onClearUploadError?: () => void;
   onInputsDrawerOpenChange?: (open: boolean) => void;
+  /** The welcome screen keeps a narrower, centered composer. */
+  isLanding?: boolean;
 }
 
 const BioHarnessComposer = memo(function BioHarnessComposer({
@@ -104,6 +107,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
   uploadError = null,
   onClearUploadError,
   onInputsDrawerOpenChange,
+  isLanding = false,
 }: BioHarnessComposerProps) {
   const { zh, tr } = useBhText();
   const [focused, setFocused] = useState(false);
@@ -160,35 +164,34 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
       }}
       direction="auto"
       maximizeChatSpace={maximizeChatSpace}
+      clearanceClassName={
+        maximizeChatSpace
+          ? 'sm:mb-4'
+          : isLanding
+            ? 'sm:max-w-[min(736px,100cqw_-_2rem)] xl:max-w-[min(736px,100cqw_-_2rem)]'
+            : 'sm:mb-4 sm:max-w-[min(776px,100cqw_-_2rem)] xl:max-w-[min(776px,100cqw_-_2rem)]'
+      }
       focused={focused}
       isTemporary={false}
       onFocusDraft={() => textAreaRef.current?.focus()}
-      hints={
-        <p className="text-text-tertiary mt-1 text-center text-[11px] leading-snug">
-          {tr(
-            '关闭页面不会中断后台运行；需点击停止并等待终态事件确认。',
-            'Closing this page does not cancel a running task; click Stop and wait for the terminal event.',
-          )}
-        </p>
-      }
     >
       <div className="flex flex-col">
         {attachedInputs.length > 0 && (
           <div
             data-testid="bh-attached-inputs"
-            className="border-border-light flex flex-wrap items-center gap-1.5 border-b px-3 py-2 text-[11px]"
+            className="flex flex-wrap items-center gap-1.5 px-4 pt-3 text-xs"
           >
             {attachedInputs.map((item) => (
               <span
                 key={item.server_path}
                 data-testid={`bh-attached-chip-${item.name}`}
-                className="border-border-medium bg-surface-primary text-text-primary inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1"
+                className="text-text-primary inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-black/5 pe-1.5 ps-2.5"
                 title={`${item.server_path}${item.sha256 ? ` · SHA-256: ${item.sha256}` : ''}`}
               >
-                <FileText className="h-3 w-3 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                <FileText className="text-text-secondary h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="max-w-[140px] truncate font-medium">{item.name}</span>
-                <span className="text-text-tertiary shrink-0">{formatBytes(item.bytes)}</span>
-                <span className="rounded bg-amber-500/15 px-1 py-0.5 text-[10px] text-amber-800 dark:text-amber-200">
+                <span className="text-text-tertiary bh-tnum shrink-0">{formatBytes(item.bytes)}</span>
+                <span className="text-text-tertiary shrink-0" title={tr('附带的输入尚待 Core 核验', 'Attached input awaits Core verification')}>
                   {tr('待附带输入', 'Unverified input')}
                 </span>
                 {onRemoveAttachedInput && (
@@ -196,7 +199,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                     type="button"
                     aria-label={tr(`移除资料 ${item.name}`, `Remove ${item.name}`)}
                     onClick={() => onRemoveAttachedInput(item.server_path)}
-                    className="text-text-tertiary hover:text-text-primary rounded p-0.5"
+                    className="text-text-tertiary hover:text-text-primary flex h-5 w-5 items-center justify-center rounded-full hover:bg-black/5"
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
                   </button>
@@ -209,7 +212,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
         {drawerOpen && (
           <div
             data-testid="bh-inputs-drawer"
-            className="border-border-light bg-surface-secondary/50 space-y-2 border-b px-3 py-2.5 text-xs"
+            className="border-b-[color:var(--bh-hairline)] space-y-3 border-b px-4 py-3 text-[13px]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-text-primary font-medium">
@@ -247,7 +250,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                   data-testid="bh-upload-trigger-btn"
                   disabled={uploadingInput || composerBlocked}
                   onClick={() => fileInputRef.current?.click()}
-                  className="border-border-medium bg-surface-primary text-text-primary hover:bg-surface-hover inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium disabled:opacity-50"
+                  className="bh-pill bh-pill--outline"
                 >
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>
@@ -256,17 +259,20 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                       : tr('上传资料（CSV/TSV/FASTA/PDF）', 'Upload file (CSV/TSV/FASTA/PDF)')}
                   </span>
                 </button>
-                <span className="text-text-tertiary text-[11px]">
-                  {tr(
+                <span
+                  className="text-text-tertiary text-xs"
+                  title={tr(
                     "无人工单文件体量上限；上传按流写入、SHA-256 完整核验，不覆盖同名文件；后续仍需 Core 核验。",
                     "No artificial upload-size cutoff; streamed upload, full SHA-256, no overwrite. Core verification remains required.",
                   )}
+                >
+                  {tr('上传后会校验 SHA-256，不覆盖同名文件', 'Hashed with SHA-256; never overwrites')}
                 </span>
               </div>
             ) : (
               <div
                 data-testid="bh-upload-disabled-notice"
-                className="border-border-light bg-surface-primary/80 text-text-secondary rounded-lg border px-2.5 py-1.5 text-[11px]"
+                className="text-text-secondary text-xs"
               >
                 {inputsState?.upload_disabled_reason ||
                   tr(
@@ -280,7 +286,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
               <div
                 role="alert"
                 data-testid="bh-upload-error"
-                className="border-status-error-border bg-status-error-subtle text-text-primary flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px]"
+                className="bh-notice bh-notice--error text-[13px]"
               >
                 <span>{uploadError}</span>
                 {onClearUploadError && (
@@ -296,35 +302,32 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
             )}
 
             <div className="space-y-1">
-              <div className="text-text-tertiary text-[11px]">
-                {tr(
-                  '已有授权服务器资料（点击附带引用，大型数据不整文件塞入上下文）',
-                  'Authorized server files (click to reference without pasting full datasets)',
-                )}
+              <div className="text-text-secondary text-xs font-semibold">
+                {tr('服务器上的授权资料', 'Authorized server files')}
               </div>
               {inputsLoading ? (
-                <div className="text-text-tertiary py-1 text-[11px]">
+                <div className="text-text-tertiary py-1 text-xs">
                   {tr('正在读取授权资料列表…', 'Loading authorized files…')}
                 </div>
               ) : !inputsState || inputsState.files.length === 0 ? (
-                <div className="text-text-tertiary py-1 text-[11px]">
+                <div className="text-text-tertiary py-1 text-xs">
                   {tr('当前授权目录中暂无可引用文件。', 'No referenceable files found in authorized directories yet.')}
                 </div>
               ) : (
                 <ul
                   data-testid="bh-workspace-inputs-list"
-                  className="max-h-36 space-y-1 overflow-y-auto pr-1"
+                  className="divide-y divide-[color:var(--bh-hairline)] max-h-40 overflow-y-auto rounded-xl bg-[color:var(--bh-bg)]"
                 >
                   {inputsState.files.map((item) => {
                     const isAttached = attachedPaths.has(item.server_path);
                     return (
                       <li
                         key={item.server_path}
-                        className="border-border-light bg-surface-primary flex items-center justify-between gap-2 rounded-md border px-2 py-1"
+                        className="flex items-center justify-between gap-2 px-3 py-1.5"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="text-text-primary truncate font-medium">{item.name}</div>
-                          <div className="text-text-tertiary truncate font-mono text-[10px]">
+                          <div className="text-text-tertiary truncate font-mono text-[11px]">
                             {item.server_path} · {formatBytes(item.bytes)}
                           </div>
                         </div>
@@ -333,7 +336,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                           data-testid={`bh-ref-input-${item.name}`}
                           disabled={isAttached}
                           onClick={() => onAttachInput?.(item)}
-                          className="border-border-medium text-text-primary hover:bg-surface-hover shrink-0 rounded border px-2 py-0.5 text-[11px] disabled:opacity-50"
+                          className="bh-pill bh-pill--outline h-7 shrink-0 text-xs"
                         >
                           {isAttached ? tr('已附带', 'Attached') : tr('引用', 'Attach')}
                         </button>
@@ -366,8 +369,8 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
           }}
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex items-end justify-between gap-2 px-3 pb-3 pt-1">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             <button
               type="button"
               data-testid="bh-attach-input-btn"
@@ -380,64 +383,60 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                   return next;
                 })
               }
-              className="border-border-light text-text-secondary hover:bg-surface-hover hover:text-text-primary inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50"
+              className="bh-pill bh-pill--quiet"
               title={tr('上传小型研究资料或引用服务器已有文件', 'Upload small files or reference server files')}
             >
-              <Paperclip className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Paperclip className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{tr('资料', 'Inputs')}</span>
               {attachedInputs.length > 0 && (
-                <span className="rounded-full bg-teal-500/15 px-1.5 text-[10px] text-teal-700 dark:text-teal-300">
-                  {attachedInputs.length}
-                </span>
+                <span className="bh-tnum text-xs text-[color:var(--bh-accent)]">{attachedInputs.length}</span>
               )}
             </button>
 
             {availableModels.length > 0 && onSelectModelOverride && (
-              <label
-                className="border-border-light bg-surface-primary text-text-secondary inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px]"
+              <BioHarnessSelect quiet
+                aria-label={tr('任务模型', 'Task model')}
+                data-testid="bh-quick-model-select"
+                disabled={activeRunId !== null}
+                value={modelSelectValue}
                 title={tr(
                   '仅在服务端已授权启用的模型中按次切换；不涉及密钥配置',
                   'Switch among server-configured models for this run without editing provider keys',
                 )}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) {
+                    onSelectModelOverride(null);
+                    return;
+                  }
+                  const [pid, ...rest] = val.split('::');
+                  onSelectModelOverride({ provider_id: pid, model: rest.join('::') });
+                }}
               >
-                <Cpu className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="sr-only">{tr('任务模型', 'Task model')}</span>
-                <select
-                  aria-label={tr('任务模型', 'Task model')}
-                  data-testid="bh-quick-model-select"
-                  disabled={activeRunId !== null}
-                  value={modelSelectValue}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (!val) {
-                      onSelectModelOverride(null);
-                      return;
-                    }
-                    const [pid, ...rest] = val.split('::');
-                    onSelectModelOverride({ provider_id: pid, model: rest.join('::') });
-                  }}
-                  className="text-text-primary max-w-[140px] bg-transparent text-[11px] focus:outline-none sm:max-w-[180px]"
-                >
-                  <option value="">
-                    {activeModel
-                      ? tr(`默认 (${activeModel})`, `Default (${activeModel})`)
-                      : tr('默认模型', 'Default model')}
+                <option value="">
+                  {activeModel
+                    ? activeModel
+                    : tr('默认模型', 'Default model')}
+                </option>
+                {availableModels.map((item) => (
+                  <option
+                    key={`${item.provider_id}::${item.model}`}
+                    value={`${item.provider_id}::${item.model}`}
+                  >
+                    {availableModels.filter((m) => m.model === item.model).length > 1
+                      ? `${item.model} · ${item.provider_name}`
+                      : item.model}
                   </option>
-                  {availableModels.map((item) => (
-                    <option
-                      key={`${item.provider_id}::${item.model}`}
-                      value={`${item.provider_id}::${item.model}`}
-                    >
-                      {item.model} ({item.provider_name})
-                    </option>
-                  ))}
-                </select>
-              </label>
+                ))}
+              </BioHarnessSelect>
             )}
 
             {strategies.length > 1 && onSelectStrategy && (
-              <label
-                className="border-border-light bg-surface-primary text-text-secondary inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px]"
+              <BioHarnessSelect quiet
+                aria-label={tr('科研运行方式', 'Scientific execution mode')}
+                data-testid="bh-strategy-select"
+                disabled={activeRunId !== null}
+                value={selectedStrategy}
                 title={
                   currentStrategyObj?.description ||
                   tr(
@@ -445,24 +444,14 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                     'Scientific execution mode; show only meaningful alternatives, without resource caps',
                   )
                 }
+                onChange={(e) => onSelectStrategy(e.target.value as RunStrategyOption['id'])}
               >
-                <Gauge className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="sr-only">{tr('科研运行方式', 'Scientific execution mode')}</span>
-                <select
-                  aria-label={tr('科研运行方式', 'Scientific execution mode')}
-                  data-testid="bh-strategy-select"
-                  disabled={activeRunId !== null}
-                  value={selectedStrategy}
-                  onChange={(e) => onSelectStrategy(e.target.value as RunStrategyOption['id'])}
-                  className="text-text-primary max-w-[130px] bg-transparent text-[11px] focus:outline-none"
-                >
-                  {strategies.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {zh ? s.label : s.label_en}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                {strategies.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {zh ? s.label : s.label_en}
+                  </option>
+                ))}
+              </BioHarnessSelect>
             )}
 
             {subagentCapability && onSelectSubagents && (
@@ -471,29 +460,28 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                   type="button"
                   data-testid="bh-subagents-trigger"
                   disabled={activeRunId !== null}
-                  className="focus-visible:ring-ring rounded-lg focus-visible:ring-2 disabled:opacity-50"
+                  className="bh-pill bh-pill--quiet"
                 >
-                  <ComposerChip
-                    label={displayedSubagentMode === undefined
+                  <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {displayedSubagentMode === undefined
                       ? tr('子 Agent · 设置待确认', 'Subagents · Settings unconfirmed')
                       : !activeRunId && !subagentCapability.available
                         ? tr('子 Agent · 不可用', 'Subagents · Unavailable')
                         : tr('子 Agent', 'Subagents') + ' · ' + modeLabels[displayedSubagentMode]}
-                    icon={<Users className="h-3.5 w-3.5" />}
-                  />
+                  </span>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent side="top" align="start" sideOffset={8}
-                    className="w-72 max-w-[calc(100vw-1.5rem)] space-y-3 p-3 text-xs">
+                    className="w-80 max-w-[calc(100vw-1.5rem)] space-y-3 rounded-[18px] p-4 text-[13px] shadow-[var(--bh-sh-overlay)]">
                     {!subagentCapability.available && (
                       <p className="text-text-secondary">
                         {tr('当前服务未启用子 Agent。', 'Subagents are not enabled for this service.')}
                       </p>
                     )}
                     <label className="flex flex-col gap-1">
-                      <span>{tr('委派模式', 'Delegation mode')}</span>
-                      <select
-                        className="border-border-light bg-surface-primary rounded-md border p-1.5"
+                      <span className="text-text-secondary text-xs font-semibold">{tr('委派模式', 'Delegation mode')}</span>
+                      <BioHarnessSelect block
                         value={subagentMode}
                         disabled={activeRunId !== null}
                         onChange={(e) => {
@@ -506,14 +494,13 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                             {modeLabels[mode]}
                           </option>
                         ))}
-                      </select>
+                      </BioHarnessSelect>
                     </label>
                     {subagentCapability.available && subagentMode !== 'off' && (
                       <>
                         <label className="flex flex-col gap-1">
-                          <span>{tr('子模型', 'Subagent model')}</span>
-                          <select
-                            className="border-border-light bg-surface-primary rounded-md border p-1.5"
+                          <span className="text-text-secondary text-xs font-semibold">{tr('子模型', 'Subagent model')}</span>
+                          <BioHarnessSelect block
                             value={childModelIndex >= 0 ? String(childModelIndex) : subagentOptions?.model_override ? 'unavailable' : ''}
                             disabled={activeRunId !== null}
                             onChange={(e) => {
@@ -532,12 +519,11 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                             {availableModels.map((item, index) => (
                               <option key={JSON.stringify([item.provider_id, item.model])} value={index}>{item.model} ({item.provider_name})</option>
                             ))}
-                          </select>
+                          </BioHarnessSelect>
                         </label>
                         <label className="flex flex-col gap-1">
-                          <span>{tr('思考强度', 'Reasoning effort')}</span>
-                          <select
-                            className="border-border-light bg-surface-primary rounded-md border p-1.5"
+                          <span className="text-text-secondary text-xs font-semibold">{tr('思考强度', 'Reasoning effort')}</span>
+                          <BioHarnessSelect block
                             value={subagentOptions?.reasoning_effort ?? 'inherit'}
                             disabled={activeRunId !== null}
                             onChange={(e) => onSelectSubagents({
@@ -557,7 +543,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                                   ? tr('模型默认', 'Model default') : effort === 'low' ? tr('低', 'Low') : tr('高', 'High')}
                               </option>
                             ))}
-                          </select>
+                          </BioHarnessSelect>
                         </label>
                         <p className="text-text-secondary">
                           {effortLevels.length > 2
@@ -568,7 +554,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                         {(subagentCapability.role_presets?.length ?? 0) > 0 && (
                           <div className="flex flex-col gap-1.5" role="group"
                             aria-label={tr('常用子 Agent', 'Reusable subagents')}>
-                            <span>{tr('常用 Agent 角色（可选）', 'Reusable Agent roles (optional)')}</span>
+                            <span className="text-text-secondary text-xs font-semibold">{tr('常用 Agent 角色（可选）', 'Reusable Agent roles (optional)')}</span>
                             {subagentCapability.role_presets?.map((role) => (
                               <label key={role.id} className="text-text-secondary flex items-center gap-2">
                                 <input
@@ -611,7 +597,8 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
             )}
 
             <span
-              className="text-text-tertiary hidden truncate text-[11px] sm:inline"
+              className="sr-only"
+              aria-live="polite"
               data-testid={cancelRequested ? 'bh-cancel-requested' : 'bh-composer-status'}
             >
               {activeRunId
@@ -624,7 +611,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <ComposerActions
               text={draftText}
               submitButtonRef={submitButtonRef}

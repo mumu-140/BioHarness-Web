@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import BioHarnessComposer from '../BioHarnessComposer';
-import BioHarnessChatBanners from '../BioHarnessChatBanners';
+import BioHarnessScopePicker from '../BioHarnessScopePicker';
 import { buildResearchTreeNodes } from '../BioHarnessSidebarSection';
 import {
   formatOpKindLabel,
@@ -123,25 +123,7 @@ describe('R3.2 Chinese localization, composer inputs/model/strategy, and guided 
     expect(nodes).toHaveLength(1);
 
     render(
-      <BioHarnessChatBanners
-        problem={null}
-        onDismissProblem={jest.fn()}
-        stateError={null}
-        needsExplicitRequestStart={false}
-        selectedRequestId={null}
-        runtimeEnabled={true}
-        isActing={false}
-        onStartRequestConversation={jest.fn()}
-        stateData={undefined}
-        beginReconcile={null}
-        onAttachRequest={jest.fn()}
-        nowData={null}
-        activeRunId={null}
-        onInsertIntoDraft={jest.fn()}
-        onBranchFromDelivered={jest.fn()}
-        isNew={true}
-        branchSource={null}
-        onClearBranchSource={jest.fn()}
+      <BioHarnessScopePicker
         scopes={[{ scope_id: 'PPGR', path: ['PPGR'], request_count: 1 }]}
         scopeMode="new"
         onScopeModeChange={jest.fn()}
@@ -155,6 +137,9 @@ describe('R3.2 Chinese localization, composer inputs/model/strategy, and guided 
       />,
     );
 
+    // The project row under the composer names the full path and keeps the guided parent choice.
+    expect(screen.getByTestId('bh-scope-mode')).toHaveValue('new');
+    expect(screen.getByTestId('bh-parent-scope-select')).toHaveValue('PPGR');
     expect(screen.getByTestId('bh-scope-selector')).toHaveTextContent('PPGR / transcriptome');
   });
 });

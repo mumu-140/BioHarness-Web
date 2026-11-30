@@ -64,18 +64,9 @@ describe('R3 post-audit frontend regressions', () => {
         lastFinishedState="INTERRUPTED"
         onContinueTask={onContinueTask}
         onInsertIntoDraft={jest.fn()}
-        onBranchFromDelivered={jest.fn()}
         isNew={false}
         branchSource={null}
         onClearBranchSource={jest.fn()}
-        scopes={[]}
-        scopeMode="none"
-        onScopeModeChange={jest.fn()}
-        selectedScopeId=""
-        onSelectedScopeIdChange={jest.fn()}
-        newScopeId=""
-        onNewScopeIdChange={jest.fn()}
-        scopeProblem={null}
       />,
     );
 

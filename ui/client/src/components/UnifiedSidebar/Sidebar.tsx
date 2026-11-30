@@ -1,3 +1,5 @@
+/* BioHarness: changed from LibreChat v0.8.9. One sidebar layer: the icon rail shows only while the
+ * panel is collapsed; the expanded panel carries its own collapse control (BioHarnessSidebarSection). */
 import { memo } from 'react';
 import type { NavLink } from '~/common';
 import { isRtlElement } from '~/hooks/Nav/useDirection';
@@ -33,14 +35,16 @@ function Sidebar({
   return (
     <>
       <div className="flex h-full w-full overflow-hidden">
-        <ExpandedPanel
-          links={links}
-          expanded={expanded}
-          onCollapse={onCollapse}
-          onExpand={onExpand}
-          onLeaveInsights={onLeaveInsights}
-          switchToHistory={switchToHistory}
-        />
+        {!expanded && (
+          <ExpandedPanel
+            links={links}
+            expanded={expanded}
+            onCollapse={onCollapse}
+            onExpand={onExpand}
+            onLeaveInsights={onLeaveInsights}
+            switchToHistory={switchToHistory}
+          />
+        )}
         <nav
           className={cn(
             /** The resize separator at the inline end is transparent until hovered, so
