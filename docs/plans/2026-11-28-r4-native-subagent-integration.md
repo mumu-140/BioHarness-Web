@@ -2,7 +2,7 @@
 
 **状态（2026-11-30，当前私有部署源码 bb9a427）：S0–S5 源码集成与工程验收完成；最终 Linux 后端/契约/顶层测试 360/360、Jest 59/59、TypeScript 与 Node 24/Vite 构建通过。R4.1 已随当前 Web 版本部署，服务级 Subagent 于 2026-11-30 启用（四个 Project Governance 只读工具白名单，Memory 未授权子 Agent 使用；默认 AUTO，模型与思考强度继承），完成部署配置与只读工具契约核查，但没有执行真实 Subagent 科研任务；显式 low/high 真实 Provider、完整 Chromium、长程父子科研任务、真实 ON/OFF 效用、Core owner-confirmed 版本正向关联及独立 Eval 仍未验收。本文是 [唯一 V2 产品路线 §17.6](2026-11-25-research-workspace-v2.md#176-native-subagent-delegation-and-optional-external-research-swarm) 的从属实施文档，只维护 R4.1 的设计、实施顺序与验收清单。源码与工程验收不等于功能已启用或科研质量已验证。
 
-## 1. 当前基线与直接接入条件
+**2026-11-30 工程收尾：** 原生 Subagent 代码、Web UI、直接模型调用与 Ledger/SSE 已归入 Web `main`；生产采用固定源码 `bb9a427`，配置已开启且经健康检查、认证、四个只读 Governance 工具指纹核对。当天生产 Ledger 的 7 个 Run、135 个 Operation、316 条 Event 均未出现 `delegation`/`subagent`，因此仅关闭“工程集成”阶段，不关闭 `5 的 S1/S5 真实模型、浏览器与独立科学评价。当前 Web 无遗留 Subagent 工作树；历史源码/CI/回滚保留。后续沿唯一 V2 路线的 R4 开展实际委派和科研效用验证，不另建 Subagent 重构项目。此前 Modules 的 Legion/AutoScientists/Kosmos/Research Swarm/Pydantic AI 可选工作流规划已通过独立的文档提交 `f2d5a0f` 归入 Modules `main`；仍为 PLANNED，与本次工程收尾无生产依赖。\n\n## 1. 当前基线与直接接入条件
 
 | 来源 | 已核实状态 |
 | --- | --- |
