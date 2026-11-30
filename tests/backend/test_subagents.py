@@ -13,6 +13,34 @@ from bioharness_web.subagents import (
 from bioharness_web.settings import Settings, SubagentLimits
 
 
+def test_role_presets_are_host_reviewed_briefs_not_permissions():
+    from bioharness_web.subagents import ChildTask, public_role_presets, resolved_role
+
+    profiles = public_role_presets()
+    assert {p["id"] for p in profiles} == {
+        "evidence-auditor", "method-checker", "critical-reviewer",
+    }
+    assert all(p["version"] == 1 for p in profiles)
+    assert all("token" not in p and "tools" not in p and "brief" not in p for p in profiles)
+    fixed = ChildTask.model_validate({
+        "task": "Audit sequence sources", "deliverable": "Provenance summary",
+        "check": "No invented evidence", "role_profile_id": "evidence-auditor",
+    })
+    dynamic = ChildTask.model_validate({
+        "task": "Check an independent hypothesis", "deliverable": "Candidate review",
+        "check": "Distinguish hypothesis and observation",
+    })
+    assert fixed.role_profile_id == "evidence-auditor"
+    assert dynamic.role_profile_id is None
+    assert resolved_role(fixed.role_profile_id)["version"] == 1
+    assert resolved_role(dynamic.role_profile_id)["origin"] == "dynamic"
+    with pytest.raises(ValidationError):
+        ChildTask.model_validate({
+            "task": "Unauthorized role", "deliverable": "Invalid",
+            "check": "Refuse unknown role", "role_profile_id": "arbitrary-privileged-agent",
+        })
+
+
 def test_step_link_requires_explicit_public_core_version_and_matching_request():
     now = {"ok": True, "request_id": "sci-a", "phase": "WORK", "action": "DO_STEP",
            "step": {"id": "survey"}, "plan_version": 3}

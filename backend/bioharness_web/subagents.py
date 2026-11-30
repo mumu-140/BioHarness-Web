@@ -15,6 +15,43 @@ from .settings import SubagentLimits
 Mode = Literal["off", "on", "auto"]
 Effort = Literal["inherit", "default", "low", "high"]
 
+RolePresetId = Literal["evidence-auditor", "method-checker", "critical-reviewer"]
+
+# Stable, general-purpose execution briefs. No scientific methods, permissions,
+# Memory, or research state are owned by these Web-side presets.
+ROLE_PRESETS: dict[str, dict[str, str | int]] = {
+    "evidence-auditor": {
+        "label": "证据与来源核查", "label_en": "Evidence auditor", "version": 1,
+        "brief": "Check input identity, source provenance, evidence references, statistical units and missingness. Distinguish observed material from unverified claims.",
+    },
+    "method-checker": {
+        "label": "方法与可复现性核查", "label_en": "Method checker", "version": 1,
+        "brief": "Check the described methods, parameters, controls, reproducibility and what the available evidence actually tests. Do not substitute a domain-specific scientific method.",
+    },
+    "critical-reviewer": {
+        "label": "反证与局限审查", "label_en": "Critical reviewer", "version": 1,
+        "brief": "Evaluate competing explanations, negative observations, alternative hypotheses and claim strength. Identify independent checks needed before stronger conclusions.",
+    },
+}
+
+
+def public_role_presets() -> list[dict[str, str | int]]:
+    """A UI catalog of read-only role *briefs*, not installed agent services."""
+    return [
+        {"id":key, "label":str(value["label"]), "label_en":str(value["label_en"]),
+         "version":int(value["version"])}
+        for key, value in ROLE_PRESETS.items()
+    ]
+
+
+def resolved_role(profile_id: str | None) -> dict[str, str | int]:
+    """Trusted host identity for an observed child execution."""
+    if profile_id is None:
+        return {"origin": "dynamic", "label": "Task-specific research delegate"}
+    profile = ROLE_PRESETS[profile_id]
+    return {"origin": "preset", "id": profile_id, "version": int(profile["version"]),
+            "label": str(profile["label"]), "brief": str(profile["brief"])}
+
 NAME = "delegate_subagents"
 LIST_RECORDS = "list_delegate_records"
 READ_RECORD = "read_delegate_record"
@@ -35,6 +72,7 @@ class ChildTask(BaseModel):
     check: ShortText
     working_hypotheses: list[ShortText] = Field(default_factory=list)
     source_refs: list[ShortText] = Field(default_factory=list)
+    role_profile_id: RolePresetId | None = Field(default=None, description="Optional host-reviewed reusable role; omit for a new task-specific delegate.")
 
 
 ReportText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]

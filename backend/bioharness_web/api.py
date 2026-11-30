@@ -69,6 +69,7 @@ class RunSubagents(BaseModel):
     mode: subagents.Mode = "off"
     model_override: ModelOverride | None = None
     reasoning_effort: str = Field("inherit", min_length=1, max_length=20)
+    preferred_role_ids: list[subagents.RolePresetId] = Field(default_factory=list)
 
 
 class AttachmentRefBody(BaseModel):
@@ -227,12 +228,16 @@ def create_runtime_router(
         except RuntimeRefusal as error:
             raise _refusal(error) from None
         if options.mode == "off":
-            if options.model_override is not None or options.reasoning_effort != "inherit":
+            if (options.model_override is not None or options.reasoning_effort != "inherit"
+                    or options.preferred_role_ids):
                 raise HTTPException(422, {"origin": "web", "code": "SUBAGENT_OPTIONS_WHILE_OFF",
                                           "message": "Select on or auto before setting a subagent model or effort."})
             return saved_limits
         effort = options.reasoning_effort
-        resolved: dict[str, Any] = {"subagent_mode": options.mode, "subagent_effort": effort}
+        resolved: dict[str, Any] = {
+            "subagent_mode": options.mode, "subagent_effort": effort,
+            "subagent_role_presets": tuple(dict.fromkeys(options.preferred_role_ids)),
+        }
         if model_store is not None:
             resolved["subagent_limits"] = model_store.subagent_limits()
         if options.model_override is not None:
@@ -489,6 +494,7 @@ def create_router(
                             "default_mode": "auto" if settings.subagents_enabled else "off",
                             "modes": ["off", "on", "auto"] if settings.subagents_enabled else ["off"],
                             "reasoning_efforts": ["inherit", "default", *active_efforts] if settings.subagents_enabled else [],
+                            "role_presets": subagents.public_role_presets() if settings.subagents_enabled else [],
                         },
                     }
                     if settings.runtime_enabled

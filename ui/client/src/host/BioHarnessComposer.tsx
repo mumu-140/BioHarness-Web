@@ -144,6 +144,7 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
       )?.reasoning_efforts ?? [])]
     : (subagentCapability?.reasoning_efforts ?? ['inherit', 'default']);
   const selectedEffort = subagentOptions?.reasoning_effort ?? 'inherit';
+  const preferredRoles = subagentOptions?.preferred_role_ids ?? [];
   const modeLabels = {
     off: tr('关', 'Off'),
     on: tr('开', 'On'),
@@ -564,6 +565,34 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                             : tr('此模型尚无已验证的可调强度；使用 Provider 默认值。', 'No adjustable levels have been verified for this model; use the provider default.')}
                           {!effortLevels.includes(selectedEffort) && tr(' 请重新选择强度。', ' Select an available effort before sending.')}
                         </p>
+                        {(subagentCapability.role_presets?.length ?? 0) > 0 && (
+                          <div className="flex flex-col gap-1.5" role="group"
+                            aria-label={tr('常用子 Agent', 'Reusable subagents')}>
+                            <span>{tr('常用 Agent 角色（可选）', 'Reusable Agent roles (optional)')}</span>
+                            {subagentCapability.role_presets?.map((role) => (
+                              <label key={role.id} className="text-text-secondary flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  data-testid={"bh-role-" + role.id}
+                                  checked={preferredRoles.includes(role.id)}
+                                  disabled={activeRunId !== null}
+                                  onChange={(event) => onSelectSubagents({
+                                    ...subagentOptions,
+                                    mode: subagentMode,
+                                    preferred_role_ids: event.target.checked
+                                      ? [...preferredRoles, role.id]
+                                      : preferredRoles.filter((id) => id !== role.id),
+                                  })}
+                                />
+                                <span>{zh ? role.label : role.label_en}</span>
+                              </label>
+                            ))}
+                            <p className="text-text-secondary">
+                              {tr('常用角色是执行模板；主 Agent 仍可动态派发专项子任务，角色不授予额外工具权限。',
+                                'Reusable roles are briefs. The main agent may still delegate dynamic tasks; roles grant no extra tool permissions.')}
+                            </p>
+                          </div>
+                        )}
                       </>
                     )}
                     {onOpenModelSettings && (

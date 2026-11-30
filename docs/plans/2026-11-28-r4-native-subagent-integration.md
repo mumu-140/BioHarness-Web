@@ -189,6 +189,22 @@ R4 的其余 Artifacts/Comparison、真实远程执行恢复和 Desktop 目标�
 
 **产品需求归属（设计拟议，未实现）：** 用户希望“固定常用 Agent + 自动生成临时专项 Agent”并存。普通执行器仍只有现有 Web Runtime；固定角色是经过人工审核的 `可复用任务/能力配置`（如证据源核查、方法检查、反证审阅），动态角色是父模型针对本次任务生成的具体简报。未来最小接口可在已授权委派上下文中携带 `role_origin=preset|dynamic`、固定角色 `profile_id/profile_version`（动态不伪造固定身份）、实际 task/parent/child Operation、model/effort/allowlist 的冻结快照；呈现时只按实际子 Operation 出现实例。**角色标签永不授权工具、修改 Core 计划、复刻 Scientific Review、建立第二 Registry/Memory/Planner。** 固定专业方法复用 Modules 现有公开能力；配置与 UI 复用 Web ModelConfigStore、Capabilities、Executions/Workflow，不增加独立 Agent 产品。先完成实际委派与对照后再实现角色选择交互。
 
+### 5.2 真实 ON 委派正例与最小角色配置（2026-11-30）
+
+**真实 Provider + Core + Web API 正例：** 上一条 ON 科研请求在生产 Web 意外重启时标记 `INTERRUPTED`（当时 Module Hub 多工作区配置冲突，已由独立维护提交修复），随后使用同一 Conversation 和已记录 Core request_id 通过现有恢复 API 续接，**没有重放 `science_begin`**。续接的 Core 科研计划只有一个独立审查步骤 `dual_independent_audit`。该 run 最终自然 `FINISHED`：`delegate_subagents` 父 Operation 1/1 `SUCCEEDED`；`subagent` 子 Operation 2/2 `SUCCEEDED`；父级记录读取 3 次 `SUCCEEDED`；`science_submit` 和 `science_deliver` 各 1 次 `SUCCEEDED`。12 次模型 Operation 全部成功，Provider 上报输入 288,632 Tokens、输出 42,487 Tokens。凭据及用户原始科研数据不进入本公开仓库；带身份、回执、报告 hash 的完整私有验收保存在用户现有科研试跑目录。**通过项为真实父子调度/报告回收/Core 交付链路；不是独立科学准确性、相同资源 OFF/AUTO 对照或所有 Provider/effort 组合的验收。** 保持 S1/S5 未完成项。
+
+**固定/动态角色最小实现（当前源码候选；非已发布功能）：** Web 复用唯一原生 Subagent 执行器，提供通用的 evidence-auditor、method-checker、critical-reviewer 三种纯职责简报（ID + 版本 1）；父 Agent 仍可为当前任务生成无固定 ID 的 dynamic 临时子 Agent。可选角色由现有 Web 委派参数传入，固定 ID 严格按宿主白名单核验；子 Operation 记录宿主生成的 `origin=preset|dynamic` 与可信角色版本，Executions 在实际存在子 Operation 时展示身份，Composer 复用已有 LibreChat Popover 做多选。**角色不添加工具权限，不拥有科学方法、Core 计划、Memory 或独立 Runtime/Registry。** 无选中固定角色时既有 ON/AUTO 仍可动态委派，OFF 不可设置角色。
+
+**验证边界：** 隔离 Linux 下后端/委派相关定向契约及单元测试通过；真实正例发生于改动角色代码前的已部署版本，**不能**证明新 UI/角色功能已部署。当前源代码缺少可复现的 Node 依赖目录，最新角色 UI 的 Jest、TypeScript/Vite 和 Chromium 尚未通过验证，因此角色 UI 不作发布验收，当前生产服务保持运行且未重启。后续仅补齐原有 R4.1 S5 的 UI/完整对照，不另建项目或拓展新 Agent 系统。
+
+### 5.2 真实 ON 正向派发与固定/动态角色最小功能（2026-11-30）
+
+**真实部署（源版本仍为历史既有发布；没有切换本轮开发代码）：** 另一次 ON 模式研究请求在计划阶段先提交一个 Core `WORK/DO_STEP` 步骤，避免上一轮误把两个独立审查拆成仅由 Main Agent 串行完成的不同 Core 步骤。第一次 Run 因并行 Hub 配置变化导致 Web 服务重启，按 `INTERRUPTED` 保存、未盲目重试 `science_begin`；Hub 兼容性由同期独立修复 `289bbb7` 解决，沿同一 Conversation/Request 以 `science_now` 续接。续接 Run 自然 `FINISHED`：**1 个 `delegation`、2 个 `subagent`（均 `SUCCEEDED`）、3 个 `host_read`（父 Agent 通过 list/read 按请求身份和报告 SHA-256 获取两份完整候选报告）、8 个 Core、12 个模型、2 个模块工具 Operation**；Core `science_submit` 和 `science_deliver` 真实成功。续接 Run 12 次模型请求上报 288,632 input 与 42,487 output tokens。此为**ON 的父子执行正例**，不是 OFF/AUTO 成对对照、独立科学核验或新算法性能证明。生产子 Agent 的专业工具仍以现有审核通过的精确白名单为限；两份模型报告都明确没有独立访问原始科研源字节。用户私有原始输入、报告、ID 与精确回执只存授权科研目录，不提交到 Web Git。
+
+**已编写的后续源代码（未部署）：** 在唯一 Web Native Runtime 的现有委派合同上增加通用的三种*可选*角色配置：`evidence-auditor`、`method-checker`、`critical-reviewer`，稳定 ID 和版本为技术任务简报，不是 Domain Module、Scientific Review、Memory 或第二个 Agent 进程。Web 公共 meta 只暴露公开角色目录；Composer 使用已有 Popover/checkbox 可选择多个，Run 启动冻结 `preferred_role_ids`。模型在 WORK 阶段才见到实际可派发工具；所选固定角色必须以 `role_profile_id` 显式绑定任务，经 Web 再次校验，未选和未知的角色拒绝；省略固定角色 ID 则为*动态专项子 Agent*。两个来源的子任务均由同一模型执行、同一只读白名单、同一 Core 归属和 Ledger/执行画布记录，不引入另一个 Registry/权限系统。子执行事件与 Invocations 来源视图携带 `role.origin`、`role.id`/`role.version`（后两项仅固定角色），Executions 仅显示真实子 Operation 对应的角色，不生成虚拟节点。角色文本不是对科研方法和事实的授权。
+
+**测试/上线边界：** 现有隔离 Linux 针对性后端与真实公共 Host/MCP 模拟的契约测试已证明两个不同类型子任务能够在同一执行路径成功完成、角色选择/不可用情形可检查。UI 源码已接入现有组件，但当前源码工作区无前端 `node_modules`，不能声称已经跑过新版 TypeScript/Jest/浏览器验收。新角色的生产部署与前端验收尚未发生；不要把此前真实的两名动态科研 Worker 误当成本次新增角色代码的生产验收。下一步按现有 R4.1 S4/S5 计划完成完整前端验收及授权发布，再做 ON/OFF/AUTO 相同输入/模型条件的科研效益对照。不得回退 Core 主线与凭据隔离检查。
+
 ## 6. 验收矩阵与交付定义
 
 | 范围 | 必要验证 |

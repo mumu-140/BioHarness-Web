@@ -707,7 +707,7 @@ class Ledger:
                 "initiator": started.get("initiator"),
                 "details": {
                     **{key: started[key] for key in ("request_id", "context_sha256", "task_sha256",
-                       "step_link", "reviewed_contract_sha256", "model", "provider_id", "reasoning_effort")
+                       "step_link", "reviewed_contract_sha256", "model", "provider_id", "reasoning_effort", "role")
                        if key in started},
                     **{key: value for key, value in finished.items() if key not in {
                         "operation_id", "kind", "name", "server", "state", "output", "error", "note"}},

@@ -103,6 +103,7 @@ class RunDelegation:
     provider_id: str | None
     effort: subagents.Effort
     limits: SubagentLimits
+    role_presets: tuple[subagents.RolePresetId, ...] = ()
 
     def effort_snapshot(self) -> dict[str, Any]:
         result = {"requested": self.effort, "effective": None, "provider_reported": None}
@@ -515,7 +516,8 @@ class Runtime:
                   subagent_model_override: ModelSettings | None = None,
                   subagent_provider_id: str | None = None,
                   subagent_effort: subagents.Effort = "inherit",
-                  subagent_limits: SubagentLimits | None = None) -> str:
+                  subagent_limits: SubagentLimits | None = None,
+                  subagent_role_presets: tuple[subagents.RolePresetId, ...] = ()) -> str:
         conversation = self._conversation(workspace_id, conversation_id)
         if self.ledger.active_run(conversation_id) or conversation_id in self._attaching:
             raise RuntimeRefusal("RUN_ACTIVE", "a run is already in progress for this conversation")
@@ -538,6 +540,10 @@ class Runtime:
                                  "another conversation of this service is working on this request now")
         budget = resolve_strategy_budget(self.settings, strategy)
         self.check_subagent_mode(subagent_mode)
+        if (subagent_mode == "off" and subagent_role_presets
+                or any(profile not in subagents.ROLE_PRESETS for profile in subagent_role_presets)):
+            raise RuntimeRefusal("SUBAGENT_ROLE_UNAVAILABLE",
+                                 "Select only offered reusable roles while delegation is enabled.", 422)
         if model_override is not None:
             run_model = ModelClient(model_override)
         else:
@@ -559,7 +565,8 @@ class Runtime:
             elif subagent_effort == "default" and child_model.settings.reasoning_effort is not None:
                 child_model = child_model.with_reasoning_effort(None)
             delegation = RunDelegation(subagent_mode, child_model, subagent_provider_id or provider_id,
-                                       subagent_effort, limits)
+                                       subagent_effort, limits,
+                                       tuple(dict.fromkeys(subagent_role_presets)))
         try:
             run_id = self.ledger.start_run(conversation_id)
         except RunActive:
@@ -629,6 +636,7 @@ class Runtime:
             "provider_id": delegation.provider_id,
             "reasoning_effort": delegation.effort_snapshot(),
             "limits": effective_limits.model_dump(),
+            "preferred_role_ids": list(delegation.role_presets),
         }
         self._emit(conversation_id, run_id, "run.started", started_payload)
         try:
@@ -828,6 +836,18 @@ class Runtime:
                        and pool.batch_capacity(pending_parent_requests=1) != 0
                        and self._delegation_step(last))
             turn_specs = specs + [subagents.spec_for_batch(pool.batch_capacity(pending_parent_requests=1))] if offered and pool else specs
+            # The delegate is intentionally absent while Core needs a plan.
+            # Do not let the model mistake that phase-local absence for a
+            # disabled service, especially when the user selected ON.
+            if delegation is not None and not offered and last.get("phase") == "NEEDS_PLAN":
+                instructions += (
+                    "\nNative Subagent delegation is enabled for this run but delegate_subagents "
+                    "is not offered during Core's plan-setting phase. Its absence in this "
+                    "turn does not mean the session lacks Subagents. Design the scientific "
+                    "plan for the actual question; if independently executable checks are "
+                    "useful within a Core WORK step, inspect the tools offered after Core "
+                    "authorizes that step. Do not claim worker execution without observed "
+                    "delegate operations.")
             reads_offered = delegation is not None and pool is not None and pool.children > 0
             if reads_offered:
                 turn_specs = turn_specs + list(subagents.REPORT_READ_SPECS)
@@ -841,6 +861,17 @@ class Runtime:
                     instructions += ("\nThe user explicitly enabled delegation. ")
                 else:
                     instructions += ("\nAutomatic delegation is enabled. ")
+                if delegation.role_presets:
+                    profiles = [subagents.resolved_role(role) for role in delegation.role_presets]
+                    instructions += (
+                        "\nReusable role briefs selected for THIS run (not separately running agents): "
+                        + json.dumps(profiles, ensure_ascii=False)
+                        + ". Assign one of these stable IDs as role_profile_id in a delegated task "
+                        "when its responsibility matches. Omit role_profile_id to create a new "
+                        "task-specific dynamic delegate. Roles do not confer extra tool permissions. ")
+                else:
+                    instructions += ("\nNo reusable role was selected for this run; omit "
+                                     "role_profile_id for any task-specific dynamic delegate. ")
                 instructions += (
                     "Proactively delegate independently executable work in the current Core step "
                     "when separate context or parallel work improves focus, quality, or execution. "
@@ -1123,6 +1154,10 @@ class Runtime:
             return {"host_error": "Invalid delegation task list. Supply independent tasks, deliverables and checks."}, None, False
         if not self.settings.subagents_enabled:
             return {"host_error": "Delegation is disabled in this Web runtime."}, None, False
+        if any(task.role_profile_id is not None and task.role_profile_id not in delegation.role_presets
+               for task in batch.tasks):
+            return {"host_error": "A reusable role was not selected for this run. "
+                                  "Use a selected role_profile_id or omit it for a dynamic task."}, None, False
 
         # An observed Core response, not the model, supplies the current request
         # and step. Refresh before starting; never launch against a stale action.
@@ -1187,7 +1222,7 @@ class Runtime:
         cancelled = None
         try:
             for task in batch.tasks:
-                task_data = self._scrub(redact(task.model_dump()), child_model.settings.api_key)
+                task_data = self._scrub(redact(task.model_dump(exclude_none=True)), child_model.settings.api_key)
                 child_id = self.ledger.start_operation(run_id, "subagent", "research_delegate", batch_id)
                 tasks.append((child_id, task_data))
                 self._emit(conversation_id, run_id, "operation.started", {
@@ -1198,6 +1233,7 @@ class Runtime:
                     "request_id": conversation["request_id"],
                     **step_detail,
                     "input": task_data, "allowed_tools": sorted(allowed),
+                    "role": subagents.resolved_role(task_data.get("role_profile_id")),
                     "model": child_model.settings.name, "provider_id": delegation.provider_id,
                     "reasoning_effort": delegation.effort_snapshot()})
             for child_id, task_data in tasks:
@@ -1293,7 +1329,8 @@ class Runtime:
         validation_attempts: list[dict[str, Any]] = []
         correcting_report = False
         history = [{"role": "user", "text": json.dumps({
-            "core_context": context, "assigned_task": task}, ensure_ascii=False)}]
+            "core_context": context, "assigned_task": task,
+            "role": subagents.resolved_role(task.get("role_profile_id"))}, ensure_ascii=False)}]
         limits = pool.limits
         instructions = subagents.child_instructions()
         child_model = run_model  # No artificially shortened child outputs.

@@ -13,6 +13,10 @@ jest.mock('react-i18next', () => ({
 const capability: SubagentCapability = {
   available: true, unavailable_reason: null, default_mode: 'off',
   modes: ['off', 'on', 'auto'], reasoning_efforts: ['inherit', 'default'],
+  role_presets: [
+    { id: 'evidence-auditor', label: '证据与来源核查', label_en: 'Evidence auditor', version: 1 },
+    { id: 'method-checker', label: '方法与可复现性核查', label_en: 'Method checker', version: 1 },
+  ],
 };
 
 function Composer({ enabled, initialMode = 'off', autoDefault = false, activeRunId = null, activeSubagentMode }: {
@@ -108,4 +112,22 @@ it('scopes effort options to the selected child model and discloses an invalid s
   expect(screen.getByRole('option', { name: 'Selected effort unavailable (high)' })).toBeDisabled();
   fireEvent.change(effort, { target: { value: 'default' } });
   expect(effort).toHaveValue('default');
+});
+
+
+it('offers reusable briefs with independent selection while dynamic delegation remains available', () => {
+  render(<Composer enabled />);
+  fireEvent.click(screen.getByRole('button', { name: 'Subagents · Off' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Delegation mode' }), { target: { value: 'on' } });
+  const evidence = screen.getByRole('checkbox', { name: 'Evidence auditor' });
+  const method = screen.getByRole('checkbox', { name: 'Method checker' });
+  expect(evidence).not.toBeChecked();
+  fireEvent.click(evidence);
+  expect(evidence).toBeChecked();
+  expect(method).not.toBeChecked();
+  expect(screen.getByText(/main agent may still delegate dynamic tasks/i)).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Delegation mode' }), { target: { value: 'off' } });
+  expect(screen.queryByRole('checkbox', { name: 'Evidence auditor' })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Delegation mode' }), { target: { value: 'on' } });
+  expect(screen.getByRole('checkbox', { name: 'Evidence auditor' })).not.toBeChecked();
 });

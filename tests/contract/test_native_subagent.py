@@ -64,6 +64,8 @@ class DelegateScript:
         self.parent += 1
         if self.parent == 1:
             assert subagents.NAME not in names(tools)
+            assert "delegation is enabled for this run" in messages[0]["content"]
+            assert "not offered during Core's plan-setting phase" in messages[0]["content"]
             return tool("science_plan", {"plan": PLAN})
         if self.parent == 2:
             assert subagents.NAME in names(tools)
@@ -134,6 +136,83 @@ def test_native_batch_overlaps_preserves_partial_results_and_core_authority(tmp_
         assert any("Tool is not authorized for this delegate." in str(q["messages"]) for q in h.provider.requests)
         page = h.client.get(f"{h.url}/{conversation_id}/invocations", headers=AUTH).json()
         assert any(i["kind"] == "subagent" and i["parent_operation_id"] for i in page["items"])
+
+
+def test_selected_reusable_and_dynamic_roles_use_one_runtime_and_snapshot(tmp_path):
+    """Two roles; stable preset is host-reviewed, dynamic task has no profile."""
+    children = []
+    parent_calls = 0
+
+    def parent(messages, tools):
+        nonlocal parent_calls
+        if "You are a bounded research delegate" in messages[0]["content"]:
+            context = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+            children.append(context)
+            return {"text": report("Source-labeled bounded candidate")}
+        parent_calls += 1
+        if parent_calls == 1:
+            assert "delegate_subagents" not in names(tools)
+            return tool("science_plan", {"plan": PLAN})
+        if parent_calls == 2:
+            assert "delegate_subagents" in names(tools)
+            assert "evidence-auditor" in messages[0]["content"]
+            return tool(subagents.NAME, {"tasks": [
+                {"task": "Check provided evidence", "deliverable": "Provenance review",
+                 "check": "Identify unknowns", "role_profile_id": "evidence-auditor"},
+                {"task": "Consider unrelated candidate alternative", "deliverable": "Ad hoc review",
+                 "check": "List limitations"},
+            ]})
+        if parent_calls == 3:
+            return tool("science_submit", SUBMIT)
+        if parent_calls == 4:
+            return tool("science_deliver", DELIVER)
+        return {"text": "Parent delivered."}
+
+    with Harness(tmp_path, parent, subagents_enabled=True) as h:
+        metadata = h.client.get("/api/meta", headers=AUTH).json()["runtime"]["subagents"]
+        assert {x["id"] for x in metadata["role_presets"]} == {
+            "evidence-auditor", "method-checker", "critical-reviewer",
+        }
+        refused = h.post(text=QUESTION, subagents={
+            "mode": "off", "preferred_role_ids": ["evidence-auditor"],
+        })
+        assert refused.status_code == 422
+        response = h.post(text=QUESTION, subagents={
+            "mode": "on", "preferred_role_ids": ["evidence-auditor"],
+        })
+        assert response.status_code == 201
+        cid = response.json()["conversation"]["id"]
+        state = h.wait(cid)
+        assert h.now(state["conversation"]["request_id"])["phase"] == "DELIVERED"
+        events = h.events(cid)
+        assert finished(events)[-1]["state"] == "FINISHED"
+        active = next(event["data"]["subagents"] for event in events
+                      if event["type"] == "run.started")
+        assert active["preferred_role_ids"] == ["evidence-auditor"]
+        child_ops = [event["data"] for event in events
+                     if event["type"] == "operation.started"
+                     and event["data"].get("kind") == "subagent"]
+        assert len(child_ops) == 2
+        assert child_ops[0]["role"]["origin"] == "preset"
+        assert child_ops[0]["role"]["id"] == "evidence-auditor"
+        assert child_ops[0]["role"]["version"] == 1
+        assert child_ops[1]["role"]["origin"] == "dynamic"
+        assert child_ops[1]["role"].get("id") is None
+        assert {context["role"]["origin"] for context in children} == {"preset", "dynamic"}
+        assert len(children) == 2
+        assert all(context["assigned_task"]["task"] for context in children)
+        assert all(event["data"].get("allowed_tools") == [] for event in events
+                   if event["type"] == "operation.started"
+                   and event["data"].get("kind") == "subagent")
+        items = h.client.get(f"{h.url}/{cid}/invocations", headers=AUTH).json()["items"]
+        roles = [i["details"]["role"] for i in items if i["kind"] == "subagent"]
+        assert {r["origin"] for r in roles} == {"preset", "dynamic"}
+        assert next(r for r in roles if r["origin"] == "preset")["id"] == "evidence-auditor"
+        page = h.client.get(f"{h.url}/{cid}/invocations", headers=AUTH).json()
+        persisted = [item["details"]["role"] for item in page["items"]
+                     if item["kind"] == "subagent"]
+        assert {role["origin"] for role in persisted} == {"preset", "dynamic"}
+        assert next(role for role in persisted if role["origin"] == "preset")["id"] == "evidence-auditor"
 
 
 def test_report_normalization_and_retry_share_child_budget_and_cannot_dispatch(tmp_path):

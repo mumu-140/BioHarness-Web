@@ -38,6 +38,20 @@ const STATE_BADGE: Record<string, string> = {
   FAILED: 'bg-red-500/15 text-red-700 dark:text-red-300',
 };
 
+function recordedDelegateRole(item: InvocationItem): { origin: string; label: string; version?: number } | null {
+  if (item.kind !== 'subagent') return null;
+  const value = item.details?.role;
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as Record<string, unknown>;
+  if ((candidate.origin !== 'preset' && candidate.origin !== 'dynamic') ||
+      typeof candidate.label !== 'string') return null;
+  return {
+    origin: candidate.origin,
+    label: candidate.label,
+    version: typeof candidate.version === 'number' ? candidate.version : undefined,
+  };
+}
+
 function isOmittedPayload(value: unknown): value is { omitted: true; characters: number; head: string } {
   return (
     typeof value === 'object' &&
@@ -264,6 +278,15 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
                       <span className="bg-surface-hover text-text-secondary rounded px-2 py-0.5 text-xs">
                         {formatOpKindLabel(selectedItem.kind, zh)}
                       </span>
+                      {recordedDelegateRole(selectedItem) && (
+                        <span className="text-text-secondary text-xs" data-testid="bh-exec-selected-role">
+                          {recordedDelegateRole(selectedItem)?.origin === 'preset'
+                            ? tr('常用角色', 'Preset') : tr('临时专项', 'Dynamic')}
+                          {' · '}{recordedDelegateRole(selectedItem)?.label}
+                          {recordedDelegateRole(selectedItem)?.version !== undefined &&
+                            (' v' + recordedDelegateRole(selectedItem)?.version)}
+                        </span>
+                      )}
                       <span
                         className={`rounded px-2 py-0.5 text-xs font-medium ${
                           STATE_BADGE[selectedItem.state] ?? 'bg-surface-hover text-text-secondary'
@@ -529,6 +552,13 @@ const BioHarnessExecutionsRoute = memo(function BioHarnessExecutionsRoute() {
                           <span className="text-text-primary truncate font-mono font-medium">
                             {item.name}
                           </span>
+                          {recordedDelegateRole(item) && (
+                            <span className="text-text-secondary truncate text-[11px]" data-testid="bh-exec-row-role">
+                              {recordedDelegateRole(item)?.origin === 'preset'
+                                ? tr('常用', 'Preset') : tr('动态', 'Dynamic')}
+                              {' · '}{recordedDelegateRole(item)?.label}
+                            </span>
+                          )}
                           {contextOnly && <span className="text-text-tertiary">{tr('上级记录', 'Parent context')}</span>}
                           {parentUnavailable && <span className="text-text-tertiary">{tr('上级未加载', 'Parent unavailable')}</span>}
                           {item.server && (

@@ -135,6 +135,11 @@ function readStoredContinuation(storageKey: string): ConversationContinuationDra
             reasoning_effort: rawSubagents.reasoning_effort === 'default' ||
               rawSubagents.reasoning_effort === 'low' || rawSubagents.reasoning_effort === 'high'
               ? rawSubagents.reasoning_effort : 'inherit',
+            preferred_role_ids: Array.isArray(rawSubagents.preferred_role_ids)
+              ? Array.from(new Set(rawSubagents.preferred_role_ids.filter(
+                  (value: unknown): value is string => typeof value === 'string' && value.length > 0,
+                )))
+              : [],
           }
       : null;
     return { modelOverride, strategy, attachedInputs, subagents };

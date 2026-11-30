@@ -635,6 +635,14 @@ export interface SubagentOptions {
   mode: 'off' | 'on' | 'auto';
   model_override?: ModelOverride | null;
   reasoning_effort?: 'inherit' | 'default' | 'low' | 'high';
+  preferred_role_ids?: string[];
+}
+
+export interface SubagentRolePreset {
+  id: string;
+  label: string;
+  label_en: string;
+  version: number;
 }
 
 export interface SubagentCapability {
@@ -643,6 +651,7 @@ export interface SubagentCapability {
   default_mode: 'off' | 'auto';
   modes: SubagentOptions['mode'][];
   reasoning_efforts: NonNullable<SubagentOptions['reasoning_effort']>[];
+  role_presets?: SubagentRolePreset[];
 }
 
 export interface NewScopeSelection {
