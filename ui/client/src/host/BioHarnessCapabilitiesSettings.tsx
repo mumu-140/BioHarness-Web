@@ -29,6 +29,7 @@ import {
 } from './bioharness';
 import { formatCompactTime, useBhText } from './i18n';
 import { useBioHarnessWorkspace } from './workspace';
+import { BioHarnessModuleManagerSettings } from './BioHarnessModuleManagerSettings';
 
 export function BioHarnessSkillsSettings() {
   const { tr } = useBhText();
@@ -171,61 +172,7 @@ export function BioHarnessMemorySettings() {
 }
 
 export function BioHarnessModulesSettings() {
-  const { tr } = useBhText();
-  const { service, workspace, openCapabilitiesView } = useBioHarnessWorkspace();
-
-  const capsQuery = useQuery<CapabilitiesResponse>({
-    queryKey: bhKeys.capabilities(service ?? 'svc', workspace ?? '', null, null, true),
-    queryFn: () => fetchCapabilities(workspace!, { probeMcp: true }),
-    enabled: Boolean(service && workspace),
-    staleTime: 10_000,
-    refetchOnWindowFocus: false,
-  });
-
-  if (!workspace) {
-    return <p className="text-text-tertiary text-xs">{tr('尚未选择工作区。', 'No workspace active.')}</p>;
-  }
-
-  return (
-    <div data-testid="bh-settings-modules-panel" className="space-y-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-text-secondary">
-          {tr(
-            '查看当前环境实际可发现的 MCP 服务、BioHarness 专业 CLI 模块及 R4 远端算力范围边界。',
-            'Review configured MCP servers, CLI scientific modules, and R4 deferred compute boundaries.',
-          )}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => openCapabilitiesView({ tab: 'modules' })}
-          className="gap-1.5 text-xs"
-        >
-          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{tr('打开专业科研模块工作台', 'Open Scientific Modules')}</span>
-        </Button>
-      </div>
-
-      {capsQuery.isLoading ? (
-        <Spinner className="h-3.5 w-3.5" />
-      ) : capsQuery.data ? (
-        <div className="space-y-2">
-          <div className="border-border-light bg-surface-secondary/30 rounded-lg border p-2.5">
-            <div className="font-medium">
-              MCP Servers: {capsQuery.data.mcp_servers.length} · CLI Modules:{' '}
-              {capsQuery.data.cli_modules.filter((m) => m.installed).length}/{capsQuery.data.cli_modules.length}
-            </div>
-            <p className="text-text-tertiary mt-1 text-[11px]">{capsDataNote(capsQuery.data)}</p>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function capsDataNote(data: CapabilitiesResponse): string {
-  return data.compute.note;
+  return <BioHarnessModuleManagerSettings />;
 }
 
 export function BioHarnessDiagnosticsSettings() {

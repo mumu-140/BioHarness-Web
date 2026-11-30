@@ -731,6 +731,8 @@ export const bhKeys = {
       requestId ?? 'none',
       Boolean(probeMcp),
     ] as const,
+  managedCatalog: (service: string, workspace: string) =>
+    ['bh', service, workspace, 'modules', 'manager-catalog'] as const,
   diagnostics: (service: string, workspace: string) =>
     ['bh', service, workspace, 'diagnostics'] as const,
   memoryStatus: (service: string, workspace: string) =>
@@ -1864,6 +1866,52 @@ export type ManagedBindingView =
       management_mode: 'host-operator';
     };
 
+export interface ManagedModuleCatalogItem {
+  module: string;
+  installation_id: string;
+  instance_id: string | null;
+  version: string;
+  revision: string;
+  installation_status: string;
+  installed: boolean | null;
+  retired: boolean;
+  enabled: boolean | null;
+  contributions: string[];
+  transport: 'local' | 'ssh-stdio' | 'streamable-http' | null;
+  mcp_tools: string[];
+  mcp_observed_tools: string[];
+  mcp_status: 'not_declared' | 'disabled' | 'unknown' | 'available' | 'partial_or_unavailable';
+  cli: {
+    status: 'not_declared' | 'unknown' | 'disabled' | 'unavailable' |
+      'not_bound' | 'invalid_release' | 'verified';
+    actions: string[];
+  };
+  actually_used: boolean | null;
+  use_count: number | null;
+}
+
+export interface ManagedModuleCatalogResponse {
+  status: 'verified';
+  workspace_id: string;
+  workspace: {
+    generation: number;
+    rollback_available: boolean;
+    pending_recovery: boolean;
+    config_drift: boolean;
+    binding_drift: boolean;
+    user_changes_pending: boolean;
+  };
+  hub_generation: number;
+  hub_current: boolean;
+  cli_plan_status: 'verified' | 'stale' | 'unavailable';
+  modules: ManagedModuleCatalogItem[];
+  configuration: {
+    mode: 'host-operator';
+    schema_available: boolean;
+    editable: boolean;
+  };
+}
+
 export interface CapabilitiesResponse {
   service: string;
   workspace: string;
@@ -1963,6 +2011,14 @@ export async function fetchCapabilities(
     `/api/workspaces/${encodeURIComponent(workspace)}/capabilities${query ? `?${query}` : ''}`,
   );
   return parseJsonOrError<CapabilitiesResponse>(res);
+}
+
+export async function fetchManagedModuleCatalog(workspace: string): Promise<ManagedModuleCatalogResponse> {
+  const res = await hostFetch(
+    `/api/workspaces/${encodeURIComponent(workspace)}/modules/manager`,
+    { headers: { Accept: 'application/json' } },
+  );
+  return parseJsonOrError<ManagedModuleCatalogResponse>(res);
 }
 
 export async function fetchDiagnostics(workspace: string): Promise<DiagnosticsResponse> {

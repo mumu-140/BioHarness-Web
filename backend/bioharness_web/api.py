@@ -702,6 +702,38 @@ def create_router(
                 {"origin": "bioharness-module-memory", "code": exc.code, "message": exc.message, "detail": exc.detail},
             ) from None
 
+    @router.get("/workspaces/{workspace_id}/modules/manager")
+    async def workspace_manager_modules(workspace_id: str):
+        """Project the actual Manager installation and Hub/CLI status into Settings.
+
+        The operator remains the only installation/configuration authority.
+        The scientific MCP transport never acquires administrative actions.
+        """
+        try:
+            ws = sources.workspace(workspace_id)
+        except UnknownWorkspace as error:
+            raise _http_error(error) from None
+        endpoint = settings.module_hubs.get(ws.id)
+        if endpoint is None:
+            raise HTTPException(503, {"origin": "web", "code": "MANAGER_UNCONFIGURED",
+                                      "message": "This workspace has no configured Module Manager"})
+        try:
+            view = await module_bindings.read_view(endpoint, probe=True)
+        except ToolError as error:
+            raise HTTPException(503, {"origin": "modules-manager", "code": error.code,
+                                      "message": error.message}) from None
+        plan = None
+        if view.hub_current:
+            try:
+                plan = await module_bindings.read_cli_plan(endpoint)
+            except ToolError:
+                # A CLI plan failure is not an empty installation catalog.
+                pass
+        return await asyncio.to_thread(
+            module_bindings.catalog_snapshot, view, plan,
+            runtime.ledger if runtime is not None else None, ws.id,
+        )
+
     @router.get("/workspaces/{workspace_id}/domain-modules")
     async def workspace_domain_modules(workspace_id: str):
         try:

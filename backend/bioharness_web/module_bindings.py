@@ -206,6 +206,93 @@ async def read_cli_plan(endpoint: HubEndpoint, timeout: float = 30.0) -> CliPlan
         raise ToolError("MANAGER_UNAVAILABLE", "The workspace CLI bindings could not be verified") from None
 
 
+
+def catalog_snapshot(
+    view: ManagerView, cli_plan: CliPlan | None,
+    ledger: Ledger | None, workspace_id: str,
+) -> dict:
+    """Manager-authoritative, browser-safe module directory.
+
+    Uses the existing installation/binding projection. No second registry,
+    private configuration, executable paths, or browser-driven management.
+    MCP and CLI readiness are separate observations; a failed CLI management
+    endpoint must not turn an installed module into 'not installed'.
+    """
+    projected = project(view, ledger, workspace_id)
+    valid_plan = (cli_plan is not None and view.hub_current
+                  and cli_plan.workspace_id == view.workspace_id
+                  and cli_plan.generation == view.workspace.generation)
+    entries = cli_plan.entries if valid_plan and cli_plan else []
+    rows: list[dict] = []
+    for item in projected["rows"]:
+        contributions = item["contributions"]
+        cli = {"status": "not_declared", "actions": []}
+        if "cli" in contributions:
+            if item["enabled"] is None:
+                cli["status"] = "unknown"
+            elif not item["enabled"]:
+                cli["status"] = "disabled"
+            elif not valid_plan:
+                cli["status"] = "unavailable"
+            else:
+                matches = [e for e in entries
+                           if e.module == item["module"]
+                           and e.installation_id == item["installation_id"]
+                           and e.instance_id == item["instance_id"]
+                           and e.revision == item["revision"]
+                           and e.authority_node == item["authority_node"]]
+                if not matches:
+                    cli["status"] = "not_bound"
+                else:
+                    cli["actions"] = sorted({action for e in matches for action in e.actions})
+                    try:
+                        for entry in matches:
+                            entry.verified_argv()
+                    except ToolError:
+                        cli["status"] = "invalid_release"
+                    else:
+                        cli["status"] = "verified"
+        rows.append({
+            "module": item["module"],
+            "installation_id": item["installation_id"],
+            "instance_id": item["instance_id"],
+            "version": item["version"],
+            "revision": item["revision"],
+            "installation_status": item["installation_status"],
+            "installed": item["installed"],
+            "retired": item["retired"],
+            "enabled": item["enabled"],
+            "contributions": contributions,
+            "transport": item["transport"],
+            "mcp_tools": item["tools"],
+            "mcp_observed_tools": item["available_tools"],
+            "mcp_status": (
+                "not_declared" if "mcp" not in contributions else
+                "disabled" if item["enabled"] is False else
+                "unknown" if item["enabled"] is None or view.observed_tools is None else
+                "available" if item["callable"] is True else "partial_or_unavailable"
+            ),
+            "cli": cli,
+            "actually_used": item["actually_used"],
+            "use_count": item["use_count"],
+        })
+    return {
+        "status": "verified",
+        "workspace_id": view.workspace_id,
+        "workspace": projected["workspace"],
+        "hub_generation": view.hub_generation,
+        "hub_current": view.hub_current,
+        "cli_plan_status": ("verified" if valid_plan else
+                            "stale" if not view.hub_current else "unavailable"),
+        "modules": rows,
+        "configuration": {
+            "mode": "host-operator",
+            "schema_available": False,
+            "editable": False,
+        },
+    }
+
+
 async def resolve_cli(settings: Settings, workspace: Workspace, module: str,
                       action: str, legacy: str) -> list[str]:
     endpoint = settings.module_hubs.get(workspace.id)

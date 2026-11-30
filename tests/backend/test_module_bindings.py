@@ -174,3 +174,95 @@ def test_cli_and_advisor_usage_not_inferred_from_mcp_ledger(tmp_path):
     ledger = Ledger(tmp_path / "ledger.sqlite3")
     row = module_bindings.project(view, ledger, "pilot")["rows"][0]
     assert row["use_count"] is None and row["actually_used"] is None
+
+
+def test_manager_catalog_keeps_mcp_and_cli_states_separate(tmp_path):
+    import hashlib
+    import os
+
+    source = view_data()
+    source["installations"].append({
+        "id": "stat-rel", "module": "statistics", "version": "0.2.0", "revision": REV,
+        "node": "fixture-node-b", "declared": True, "installed": True,
+        "installation_status": "observed", "retired": False,
+    })
+    source["bindings"].append({
+        "installation_id": "stat-rel", "module": "statistics", "instance_id": "stats",
+        "authority_node": "fixture-node-b", "transport": "local", "enabled": True,
+        "tools": [], "contributions": ["cli", "resources"],
+    })
+    view = module_bindings.ManagerView.model_validate(source)
+    release = tmp_path / "release"
+    release.mkdir(mode=0o700)
+    executable = release / "python"
+    script = release / "report.py"
+    executable.write_text("#!/bin/sh\nexit 0\n")
+    executable.chmod(0o700)
+    script.write_text("fixture\n")
+    script.chmod(0o600)
+    entry = module_bindings.CliBinding(
+        workspace_id=KEY, generation=3, installation_id="stat-rel",
+        module="statistics", instance_id="stats", revision=REV,
+        authority_node="fixture-node-b", version="0.2.0", uid=os.geteuid(),
+        contribution="statistics-report-binding", entrypoint="stat-report",
+        actions=["render", "verify"], release_root=str(release),
+        argv=[str(executable), str(script)],
+        sha256=[hashlib.sha256(x.read_bytes()).hexdigest() for x in (executable, script)],
+    )
+    plan = module_bindings.CliPlan(schema_version=1, workspace_id=KEY,
+                                    generation=3, entries=[entry])
+    snapshot = module_bindings.catalog_snapshot(view, plan, None, "pilot")
+    by_id = {row["module"]: row for row in snapshot["modules"] if not row["retired"]}
+    assert snapshot["status"] == "verified"
+    assert snapshot["cli_plan_status"] == "verified"
+    assert snapshot["configuration"] == {"mode": "host-operator",
+                                          "schema_available": False, "editable": False}
+    assert by_id["memory"]["mcp_status"] == "partial_or_unavailable"
+    assert by_id["statistics"]["mcp_status"] == "not_declared"
+    assert by_id["statistics"]["cli"] == {"status": "verified", "actions": ["render", "verify"]}
+    assert by_id["statistics"]["installed"] is True
+    assert str(release) not in json.dumps(snapshot)
+    assert str(executable) not in json.dumps(snapshot)
+
+    missing_api = module_bindings.catalog_snapshot(view, None, None, "pilot")
+    stats = next(row for row in missing_api["modules"] if row["module"] == "statistics")
+    assert missing_api["cli_plan_status"] == "unavailable"
+    assert stats["installed"] is True and stats["enabled"] is True
+    assert stats["cli"]["status"] == "unavailable"
+    executable.chmod(0o775)
+    untrusted = module_bindings.catalog_snapshot(view, plan, None, "pilot")
+    stats = next(row for row in untrusted["modules"] if row["module"] == "statistics")
+    assert stats["cli"]["status"] == "invalid_release"
+
+
+def test_manager_catalog_http_auth_and_partial_upstream_failure(settings, fake_runner, monkeypatch):
+    import dataclasses
+    from fastapi.testclient import TestClient
+    from bioharness_web.app import create_app
+    from bioharness_web.sources import Sources
+
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
+    enabled = dataclasses.replace(settings, module_hubs={"pilot": endpoint})
+
+    async def view(*args, **kwargs):
+        return module_bindings.ManagerView.model_validate(view_data())
+
+    async def missing_cli(*args, **kwargs):
+        raise ToolError("MANAGER_UNAVAILABLE", "The CLI plan is not available")
+
+    monkeypatch.setattr(module_bindings, "read_view", view)
+    monkeypatch.setattr(module_bindings, "read_cli_plan", missing_cli)
+    path = "/api/workspaces/pilot/modules/manager"
+    with TestClient(create_app(enabled, sources=Sources(enabled, fake_runner))) as client:
+        assert client.get(path).status_code == 401
+        assert client.get("/api/workspaces/unknown/modules/manager",
+                          headers={"Authorization": f"Bearer {settings.access_token}"}).status_code == 404
+        response = client.get(path, headers={"Authorization": f"Bearer {settings.access_token}"})
+        assert response.status_code == 200
+        data = response.json()
+        assert response.headers["cache-control"] == "no-store"
+        assert data["cli_plan_status"] == "unavailable"
+        assert data["modules"][0]["module"] == "memory"
+        assert "release_root" not in response.text
+        assert MANAGEMENT not in response.text
+        assert client.post(path, headers={"Authorization": f"Bearer {settings.access_token}"}).status_code == 405

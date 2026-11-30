@@ -292,6 +292,10 @@ New Core endpoints or Core schema changes without a separately reviewed demonstr
 
 ### 17.3 Phased V3 Roadmap (R1–R4) and Continuous Real-Project Acceptance
 
+**2026-12-01 · Manager-backed Settings integration (source candidate; not production):**
+The Modules authority is pinned to 63f1f5df7633e2211b4f9ac4935218db7b19c39a for this review; Web starts from 599b8f299dc873b8390e063edfd5bc1cd5f7947d. Existing Hub /management/v1/status, probe, and cli-bindings remain read-only; they do not publish editable per-Module config schemas or browser-safe lifecycle mutation actions. The Web-owned authenticated GET /api/workspaces/{workspace_id}/modules/manager projects exact Manager identities, the selected Hub generation, public MCP discoveries and CLI readiness into the existing LibreChat Settings Modules section, with search, release details and truthful partial/unavailable states. No new registry, package installation endpoint, privileged shell, external Provider ownership or model-callable administration MCP is introduced. On the observed shared production Hub, the first two workspaces return HTTP 503 from cli-bindings while Manager status and MCP probe work; the third workspace returns six local CLI bindings. These cases must remain distinct from "not installed". Configuration editing and enable/disable require a later, separately validated operator-mediated control contract; the Web must not infer settings or act on credentials from browser data. A source merge is not production deployment, and engineering tests are not scientific Eval.
+
+
 Use source-backed real-project checks throughout, separating fixture transport tests, read-only project walkthroughs and actual scientific execution/evaluation. No artificial test resource cutoffs or scientific-result truncation are permitted.
 
 - [x] **R1 — Historical workbench and contracts.** Behavior carried forward; custom four-zone frontend retired.
