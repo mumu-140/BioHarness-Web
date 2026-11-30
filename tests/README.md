@@ -23,7 +23,7 @@
 
 ## 3. 可复现入口与验收
 
-- 项目内 P5 真实模型入口：`tests/live/p5_provider_comparison.py`。`tests/live/fixtures/plantgrowth_question.txt` 是公开 PlantGrowth 的冻结 30 行输入，不是为了限制资源而抽样；文件 SHA-256 为 `bfbe0f55768ee942fcc42654d12332d89bdc71e9a0cb14ac49e8a9f1eeb02363`。同一隔离运行目录中原样放入 `question.txt`，分别选择 `off`、`on`；每次运行创建自己的新目录和完整记录。
+- 项目内 P5 真实模型入口：`tests/live/p5_provider_comparison.py`。`tests/live/fixtures/plantgrowth_question.txt` 是公开 PlantGrowth 的冻结 30 行输入，不是为了限制资源而抽样；文件 SHA-256 为 `bfbe0f55768ee942fcc42654d12332d89bdc71e9a0cb14ac49e8a9f1eeb02363`。同一隔离运行目录中原样放入 `question.txt`，分别选择 `off`、`on`、`auto`；每次运行创建自己的新目录和完整记录。
 - 运行前核查默认 `Settings/SubagentLimits` 资源字段为 `None`（500K 自动压缩作为上下文管理策略，不是任务终止配额），并核查响应输出上限为 `None`。真实服务商模型容量未知时不得猜测。
 - 开发回归和独立科学 Eval 是不同验收层次。科学正确性只能由独立检查支持；测试脚本无配额不等于已经证明运行正确。
 - 发现其他测试中遗留的硬超时、截断和隐式配额，应在相关修复范围内清理或明确标为未修复的规范违例；不能据此降低上述强制规则。

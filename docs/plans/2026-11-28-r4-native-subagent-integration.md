@@ -1,6 +1,6 @@
 # R4.1 — Native Subagent 产品接入与可视化
 
-**Current status (verified 2026-12-01):** R4.1 native Subagent engineering, private deployment and a real ON parent/child run have been observed. GitHub main `4759d9c`; production `599b8f2`, Healthy, with OFF/ON/AUTO (AUTO default), three v1 reusable role presets, and 1 successful delegation with 2 successful child operations. The earlier `bb9a427` zero-child snapshot is historic. S0/S2/S3/S4 engineering closed; S1 explicit effort/provider routing and S5 matched OFF/ON/AUTO scientific utility, long-running recovery, trustworthy Core step-version binding, and independent Eval remain open. This is the sole R4.1 subordinate plan linked to V2.
+**Current status (verified 2026-12-01):** R4.1 native Subagent engineering, private deployment and a real ON parent/child run have been observed. GitHub source baseline at audit start `4759d9c`; production `599b8f2`, Healthy, with OFF/ON/AUTO (AUTO default), three v1 reusable role presets, and 1 successful delegation with 2 successful child operations. The earlier `bb9a427` zero-child snapshot is historic. S0/S2/S3/S4 engineering closed; S1 explicit effort/provider routing and S5 matched OFF/ON/AUTO scientific utility, long-running recovery, trustworthy Core step-version binding, and independent Eval remain open. This is the sole R4.1 subordinate plan linked to V2.
 
 **2026-11-30 工程收尾：** 原生 Subagent 代码、Web UI、直接模型调用与 Ledger/SSE 已归入 Web `main`；生产采用固定源码 `bb9a427`，配置已开启且经健康检查、认证、四个只读 Governance 工具指纹核对。当天生产 Ledger 的 7 个 Run、135 个 Operation、316 条 Event 均未出现 `delegation`/`subagent`，因此仅关闭“工程集成”阶段，不关闭 `5 的 S1/S5 真实模型、浏览器与独立科学评价。当前 Web 无遗留 Subagent 工作树；历史源码/CI/回滚保留。后续沿唯一 V2 路线的 R4 开展实际委派和科研效用验证，不另建 Subagent 重构项目。此前 Modules 的 Legion/AutoScientists/Kosmos/Research Swarm/Pydantic AI 可选工作流规划已通过独立的文档提交 `f2d5a0f` 归入 Modules `main`；仍为 PLANNED，与本次工程收尾无生产依赖。\n\n## 1. 当前基线与直接接入条件
 
@@ -196,6 +196,22 @@ R4 的其余 Artifacts/Comparison、真实远程执行恢复和 Desktop 目标�
 **固定/动态角色最小实现（已合入主线，生产 API 已公开三种 v1 角色）：** Web 复用唯一原生 Subagent 执行器，提供通用的 evidence-auditor、method-checker、critical-reviewer 三种纯职责简报（ID + 版本 1）；父 Agent 仍可为当前任务生成无固定 ID 的 dynamic 临时子 Agent。可选角色由现有 Web 委派参数传入，固定 ID 严格按宿主白名单核验；子 Operation 记录宿主生成的 `origin=preset|dynamic` 与可信角色版本，Executions 在实际存在子 Operation 时展示身份，Composer 复用已有 LibreChat Popover 做多选。**角色不添加工具权限，不拥有科学方法、Core 计划、Memory 或独立 Runtime/Registry。** 无选中固定角色时既有 ON/AUTO 仍可动态委派，OFF 不可设置角色。
 
 **收尾工程验收（2026-11-30，授权 Linux 隔离工作树）：** 原生 Subagent 相关 Python 回归 **57/57 PASS**；按 `ui/package-lock.json` 安装锁定依赖（忽略安装脚本），使用 Node 24.22.3 完成 Web 全量构建、Host Jest **13 suites / 60 tests PASS**。Chromium 合成数据测试中，委派设置/续接/跨工作区隔离 **8 项 PASS**，Workflow Canvas 真实执行归属、断线续接、报告身份读取等 **10 项 PASS**。首次浏览器验收发现未选择固定角色时恢复旧配置会添加 `preferred_role_ids: []`，违反旧 wire 预期；仅修正 Web 前端的空列表序列化并增加取消选择的回归后，上述浏览器用例全部通过。**TypeScript（完整构建后串行 `tsc --noEmit`）零错误 PASS。** 初次并行类型检查因与依赖包重建交叠而看到尚未生成的 donor 类型导出，不作为源码错误或通过证据。前述真实 ON 父子正例仍发生于新角色源码发布之前，不证明角色已在生产可用；生产环境未切换，正式发布另需所有者授权。独立科学 Eval、OFF/ON/AUTO 同条件效益对照仍未完成；不建立第二套 Agent Runtime。
+
+### 5.3 2026-12-01 真实 S1 wire 与 S5 公共 PlantGrowth 同题先导对照
+
+**S1（部分已验证，未关闭）：** 使用当前已授权的 Direct Provider 接口向同一模型发出 default、low、high 三次真实请求。模型 API 均完成且 HTTP wire 分别观察到无 `reasoning_effort` 字段、`low`、`high`；没有任何人为 `max_tokens`/输出截止。Provider 的 `provider_reported_effort` 三次均未返回有效值，因此只证实请求参数已传递、服务端没有拒绝，并**不能**证实网关/模型真正执行不同推理强度。目前生产 `/api/meta` 只声明 `inherit/default`，只有 1 个已授权模型与 1 个 Provider，没有可做的显式跨模型对照。不得擅自把 low/high 加入生产可选支持列表。S1 仍需具可审核实际支持说明及真实回传的模型/endpoint，才能关闭。
+
+**S5（首轮先导，未关闭）：** 复用现有 `tests/live/p5_provider_comparison.py`，仅扩充 `auto` 入口与不施加人工资源硬限制的对应契约测试。公开完整 PlantGrowth 30 行输入 SHA-256 为 `bfbe0f55768ee942fcc42654d12332d89bdc71e9a0cb14ac49e8a9f1eeb02363`。同一输入、同一模型和端点，三次隔离真实 Web Runtime + 公共 Core 自然完成，无人为请求、输出 Token 或墙钟截止：
+
+| 模式 | Web/Core 终态 | 成功子 Agent | 模型请求 | 输入 Token | 输出 Token | 总 Token | 耗时秒 | 原有固定表格格式评分 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| OFF | FINISHED / DELIVERED | 0 | 4 | 45,444 | 13,640 | 59,084 | 78.702 | 6/11 |
+| ON | FINISHED / DELIVERED | 1 | 7 | 83,375 | 18,659 | 102,034 | 105.448 | 11/11 |
+| AUTO | FINISHED / DELIVERED | 1 | 7 | 98,861 | 35,138 | 133,999 | 192.800 | 6/11 |
+
+**科学质量判读：** 三份完整 Core 交付均报告正确的 ctrl、trt1、trt2 均值（5.032/4.661/5.526）、两项独立差值（−0.371/+0.494）、控制组分母百分比（−7.37%/+9.82%）、合并均值 5.0935 及其方向抵消含义；没有据此推断显著性或真实处理机制。旧评分器固定在一张表中找对照列，因此 OFF 和 AUTO 的分离表格答案触发**5 项格式假阴性**，不能把 6/11 与 11/11 用于科研准确性排名。ON 观察总 Token 为 OFF 的约 1.727 倍、耗时约 1.340 倍；AUTO 分别约 2.268 和 2.450 倍，属于本次单一样本的描述性观测，不是因果解释或总体性能结论。真实子 Agent 执行不等于科学增益。
+
+**证据边界：** 完整原问题、原回答、各模式 Ledger/events、Provider wire 元数据、SHA、严格原评分和格式缺陷说明均保存在授权 Linux 的**独立私有验收工作区**；不提交真实模型请求内容或私有机器配置到 Web 公共仓库。OFF 在新 AUTO CLI 变更尚未提交到 Git 时启动，随后 ON/AUTO 的 Git 标识前进；审查两个提交的 diff 确认无 Web Runtime 源码改动，仅有 CLI 三态支持、测试说明与对应策略测试。仍需对复杂真实 motif 研究、重复试验、完整科学来源核验、独立 Eval、可信 Core 步骤版本正向关联及长程恢复继续评估，S5 不勾完成。
 
 ## 6. 验收矩阵与交付定义
 
