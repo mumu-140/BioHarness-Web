@@ -13,6 +13,21 @@ QUESTION = WEB_ROOT / "tests/live/fixtures/plantgrowth_question.txt"
 HARNESS = WEB_ROOT / "tests/live/p5_provider_comparison.py"
 
 
+def test_comparison_cli_admits_off_on_and_auto_without_new_resource_caps():
+    tree = ast.parse(HARNESS.read_text())
+    options = [node for node in ast.walk(tree)
+               if isinstance(node, ast.Call)
+               and isinstance(node.func, ast.Attribute)
+               and node.func.attr == "add_argument"
+               and node.args
+               and isinstance(node.args[0], ast.Constant)
+               and node.args[0].value == "mode"]
+    assert len(options) == 1
+    choices = next(item.value for item in options[0].keywords if item.arg == "choices")
+    assert isinstance(choices, ast.Tuple)
+    assert [n.value for n in choices.elts] == ["off", "on", "auto"]
+
+
 def test_frozen_public_question_is_complete_and_identical():
     import hashlib
     data = QUESTION.read_bytes()

@@ -1,9 +1,10 @@
 """Real-provider P5 scientific pilot with NO artificial resource hard limits.
 
 Run only on an authorized isolated Linux server, using frozen question.txt and
-already-configured server API credentials. Run OFF and ON as separate processes:
+already-configured server API credentials. Run OFF, ON and AUTO as separate processes over the identical frozen input:
     python tests/live/p5_provider_comparison.py /private/isolated/run-root off
     python tests/live/p5_provider_comparison.py /private/isolated/run-root on
+    python tests/live/p5_provider_comparison.py /private/isolated/run-root auto
 
 The run has NO test-imposed request/token/turn/output/byte/wall-time ceilings.
 Optional warning thresholds affect observations only and NEVER stop the run.
@@ -319,7 +320,7 @@ def run(root: Path, mode: str, *, warn_requests: int | None = None,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_root", type=Path)
-    parser.add_argument("mode", choices=("off", "on"))
+    parser.add_argument("mode", choices=("off", "on", "auto"))
     parser.add_argument("--warn-requests", type=int, default=None,
                         help="Soft telemetry warning only. Never stops a run.")
     parser.add_argument("--warn-tokens", type=int, default=None,

@@ -39,8 +39,9 @@ install -m 600 tests/live/fixtures/plantgrowth_question.txt "$RUN_ROOT/question.
 # 运行时没有人为请求次数、Token、输出长度、墙钟或字节停止阈值。
 python -B tests/live/p5_provider_comparison.py "$RUN_ROOT" off
 python -B tests/live/p5_provider_comparison.py "$RUN_ROOT" on
+python -B tests/live/p5_provider_comparison.py "$RUN_ROOT" auto
 ```
 
-结果分别写入 `$RUN_ROOT/off/` 与 `$RUN_ROOT/on/`，不能覆盖原试验。脚本使用服务器端已有模型凭据；不能从 Mac/Windows 运行。只在具备监看和显式停止条件的获授权测试窗口启动实际模型调用。可选 `--warn-requests`、`--warn-tokens`、`--warn-seconds` 是**纯软告警**，不会修改请求、取消任务或触发自动退出。
+结果分别写入 `$RUN_ROOT/off/`、`$RUN_ROOT/on/` 与 `$RUN_ROOT/auto/`，不能覆盖原试验。脚本使用服务器端已有模型凭据；不能从 Mac/Windows 运行。只在具备监看和显式停止条件的获授权测试窗口启动实际模型调用。可选 `--warn-requests`、`--warn-tokens`、`--warn-seconds` 是**纯软告警**，不会修改请求、取消任务或触发自动退出。
 
 离线规范回归：`python -B -m pytest -q -p no:cacheprovider tests/test_p5_live_policy.py`。若已有测试含人工截止/截断，应在该测试对应修复中处理；**禁止**将其输出作为无限额正式验收。
