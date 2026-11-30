@@ -181,6 +181,14 @@ model_override 为 null 表示继承父 Run；指定时复用已有 ModelOverrid
 最新源头：`f9fa23857bb710b989ee46f5f8b79e39b287c355`。原 R4.1 大量逐批提交、失败及修复明细保留在该提交的 Git 历史正文，**不再作为活动 TODO**。
 R4 的其余 Artifacts/Comparison、真实远程执行恢复和 Desktop 目标由 [唯一 V2 产品路线 §17.3](2026-11-25-research-workspace-v2.md#173-phased-v3-roadmap-r1r4-and-continuous-real-project-acceptance) 统筹，不在本文另建路线。
 
+### 5.1 真实生产 API 负例与下一轮精准验收（2026-11-30）
+
+**工程证据（不等于 Subagent 通过）：** 一次用户明确选择 ON、使用现有生产 Direct API 的真实科研审查请求自然结束为 `FINISHED`，Core 六步骤和最终交付完成。持久执行账本中 11 次 Core、14 次模型、8 次父级工具 Operation，**没有 `delegation` 和 `subagent` Operation**。14 次模型请求均上报用量，总计 718,621 input tokens 和 71,674 output tokens（非费用账单）。这证明当前 Main Agent + Core + Memory/Governance 的真实链路，但 ON 未成功触发父子执行，不能将六个模型自行完成的科研步骤当成六个 Worker。未进行 OFF/AUTO 的独立对照、未验证真正的子报告/来源准确性、未证明独立科学收益；S1/S5 继续未完成。
+
+**候选技术根因，不下定论：** 用户明确 ON，但初始 NEEDS_PLAN 阶段模型声明“当前无 `delegate_subagents` 工具”。代码按设计仅在 Core `WORK/DO_STEP` 提供该工具。之后模型串行工作。优先核查 WORK 实际送达模型的 tool schema、模型所见阶段变化及其不派发的决策原因；先复现一个含真正可并行只读任务的定向真实请求，并以至少一条真实 `delegation` + `subagent` Operation、模型实际工具调用、结果哈希和父级复核作为正向 PASS。勿靠提示词内角色名或模型自述判定成功；勿对任意 ON 任务强行派发无用子任务。保留原 OFF 权威和 AUTO 自主判断。避免未经根因排查再运行同等高消耗任务。
+
+**产品需求归属（设计拟议，未实现）：** 用户希望“固定常用 Agent + 自动生成临时专项 Agent”并存。普通执行器仍只有现有 Web Runtime；固定角色是经过人工审核的 `可复用任务/能力配置`（如证据源核查、方法检查、反证审阅），动态角色是父模型针对本次任务生成的具体简报。未来最小接口可在已授权委派上下文中携带 `role_origin=preset|dynamic`、固定角色 `profile_id/profile_version`（动态不伪造固定身份）、实际 task/parent/child Operation、model/effort/allowlist 的冻结快照；呈现时只按实际子 Operation 出现实例。**角色标签永不授权工具、修改 Core 计划、复刻 Scientific Review、建立第二 Registry/Memory/Planner。** 固定专业方法复用 Modules 现有公开能力；配置与 UI 复用 Web ModelConfigStore、Capabilities、Executions/Workflow，不增加独立 Agent 产品。先完成实际委派与对照后再实现角色选择交互。
+
 ## 6. 验收矩阵与交付定义
 
 | 范围 | 必要验证 |
