@@ -576,13 +576,16 @@ const BioHarnessComposer = memo(function BioHarnessComposer({
                                   data-testid={"bh-role-" + role.id}
                                   checked={preferredRoles.includes(role.id)}
                                   disabled={activeRunId !== null}
-                                  onChange={(event) => onSelectSubagents({
-                                    ...subagentOptions,
-                                    mode: subagentMode,
-                                    preferred_role_ids: event.target.checked
+                                  onChange={(event) => {
+                                    const updated = event.target.checked
                                       ? [...preferredRoles, role.id]
-                                      : preferredRoles.filter((id) => id !== role.id),
-                                  })}
+                                      : preferredRoles.filter((id) => id !== role.id);
+                                    onSelectSubagents({
+                                      ...subagentOptions,
+                                      mode: subagentMode,
+                                      preferred_role_ids: updated.length ? updated : undefined,
+                                    });
+                                  }}
                                 />
                                 <span>{zh ? role.label : role.label_en}</span>
                               </label>

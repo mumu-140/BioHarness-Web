@@ -125,6 +125,8 @@ it('offers reusable briefs with independent selection while dynamic delegation r
   fireEvent.click(evidence);
   expect(evidence).toBeChecked();
   expect(method).not.toBeChecked();
+  fireEvent.click(evidence);
+  expect(evidence).not.toBeChecked();
   expect(screen.getByText(/main agent may still delegate dynamic tasks/i)).toBeInTheDocument();
   fireEvent.change(screen.getByRole('combobox', { name: 'Delegation mode' }), { target: { value: 'off' } });
   expect(screen.queryByRole('checkbox', { name: 'Evidence auditor' })).not.toBeInTheDocument();

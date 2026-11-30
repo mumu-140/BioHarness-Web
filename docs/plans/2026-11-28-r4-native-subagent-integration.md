@@ -195,7 +195,7 @@ R4 的其余 Artifacts/Comparison、真实远程执行恢复和 Desktop 目标�
 
 **固定/动态角色最小实现（当前源码候选；非已发布功能）：** Web 复用唯一原生 Subagent 执行器，提供通用的 evidence-auditor、method-checker、critical-reviewer 三种纯职责简报（ID + 版本 1）；父 Agent 仍可为当前任务生成无固定 ID 的 dynamic 临时子 Agent。可选角色由现有 Web 委派参数传入，固定 ID 严格按宿主白名单核验；子 Operation 记录宿主生成的 `origin=preset|dynamic` 与可信角色版本，Executions 在实际存在子 Operation 时展示身份，Composer 复用已有 LibreChat Popover 做多选。**角色不添加工具权限，不拥有科学方法、Core 计划、Memory 或独立 Runtime/Registry。** 无选中固定角色时既有 ON/AUTO 仍可动态委派，OFF 不可设置角色。
 
-**验证边界：** 隔离 Linux 下后端/委派相关定向契约及单元测试通过；真实正例发生于改动角色代码前的已部署版本，**不能**证明新 UI/角色功能已部署。当前源代码缺少可复现的 Node 依赖目录，最新角色 UI 的 Jest、TypeScript/Vite 和 Chromium 尚未通过验证，因此角色 UI 不作发布验收，当前生产服务保持运行且未重启。后续仅补齐原有 R4.1 S5 的 UI/完整对照，不另建项目或拓展新 Agent 系统。
+**收尾工程验收（2026-11-30，授权 Linux 隔离工作树）：** 原生 Subagent 相关 Python 回归 **57/57 PASS**；按 `ui/package-lock.json` 安装锁定依赖（忽略安装脚本），使用 Node 24.22.3 完成 Web 全量构建、Host Jest **13 suites / 60 tests PASS**。Chromium 合成数据测试中，委派设置/续接/跨工作区隔离 **8 项 PASS**，Workflow Canvas 真实执行归属、断线续接、报告身份读取等 **10 项 PASS**。首次浏览器验收发现未选择固定角色时恢复旧配置会添加 `preferred_role_ids: []`，违反旧 wire 预期；仅修正 Web 前端的空列表序列化并增加取消选择的回归后，上述浏览器用例全部通过。**TypeScript（完整构建后串行 `tsc --noEmit`）零错误 PASS。** 初次并行类型检查因与依赖包重建交叠而看到尚未生成的 donor 类型导出，不作为源码错误或通过证据。前述真实 ON 父子正例仍发生于新角色源码发布之前，不证明角色已在生产可用；生产环境未切换，正式发布另需所有者授权。独立科学 Eval、OFF/ON/AUTO 同条件效益对照仍未完成；不建立第二套 Agent Runtime。
 
 ## 6. 验收矩阵与交付定义
 
