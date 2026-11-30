@@ -350,9 +350,9 @@ def test_final1_literature_fetch_persists_pdfs_and_rewrites_downloads_json(tmp_p
         encoding="utf-8",
     )
 
-    # Stub scansci-pdf CLI that writes a real PDF inside --output and prints JSON manifest
-    fake_scansci = tmp_path / "fake_scansci"
-    fake_scansci.write_text(
+    # Stub paper-search CLI that writes a real PDF inside --output and prints JSON manifest
+    fake_papersearch = tmp_path / "fake_papersearch"
+    fake_papersearch.write_text(
         "#!/usr/bin/env python3\n"
         "import json, os, sys\n"
         "from pathlib import Path\n"
@@ -367,7 +367,7 @@ def test_final1_literature_fetch_persists_pdfs_and_rewrites_downloads_json(tmp_p
         "print(json.dumps({'downloaded': [{'identifier': '10.1000/test.pdf.1', 'file': str(pdf), 'status': 'downloaded'}]}))\n",
         encoding="utf-8",
     )
-    fake_scansci.chmod(0o755)
+    fake_papersearch.chmod(0o755)
 
     # Stub bioharness-literature fetch CLI to simulate exact downloads.json + PDF output inside --output
     fake_lit = tmp_path / "fake_lit"
@@ -376,6 +376,8 @@ def test_final1_literature_fetch_persists_pdfs_and_rewrites_downloads_json(tmp_p
         "import json, sys\n"
         "from pathlib import Path\n"
         "args = sys.argv[1:]\n"
+        "assert '--papersearch' in args and '--scansci' not in args\n"
+        "assert Path(args[args.index('--papersearch') + 1]).exists()\n"
         "out_dir = Path(args[args.index('--output') + 1])\n"
         "pdfs = out_dir / 'pdfs'\n"
         "pdfs.mkdir(parents=True, exist_ok=True)\n"
@@ -410,7 +412,7 @@ def test_final1_literature_fetch_persists_pdfs_and_rewrites_downloads_json(tmp_p
         access_token=TOKEN,
         ledger_path=state_dir / "ledger.sqlite3",
         literature_cli=str(fake_lit),
-        scansci_cli=str(fake_scansci),
+        papersearch_cli=str(fake_papersearch),
     )
 
     with TestClient(create_app(settings)) as client:

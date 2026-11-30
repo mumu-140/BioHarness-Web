@@ -332,7 +332,7 @@ def build_domain_modules_snapshot(
     lit_meta = meta("literature", settings.literature_cli)
     lit_probe = probe("literature", settings.literature_cli, ("--help",))
     ps_probe = probe_cli_callable(settings.paperseek_cli, ("--help",))
-    sc_probe = probe_cli_callable(settings.scansci_cli, ("--help",))
+    download_probe = probe_cli_callable(settings.papersearch_cli, ("--help",))
     lit_used = _usage_count("literature")
 
     stat_meta = meta("statistics", settings.statistics_cli)
@@ -376,7 +376,7 @@ def build_domain_modules_snapshot(
         "任何审查器适配器扩展均归属 BioHarness-Modules，Web 仅非阻断展示 Core 记录的审查结论、依据、分歧与修订记录。"
     )
 
-    lit_callable = lit_probe["callable"] and (ps_probe["callable"] or sc_probe["callable"])
+    lit_callable = lit_probe["callable"] and (ps_probe["callable"] or download_probe["callable"])
     modules = [
         {
             "id": "literature",
@@ -393,7 +393,7 @@ def build_domain_modules_snapshot(
             "use_count": lit_used,
             "status": (
                 "CALLABLE"
-                if (lit_probe["callable"] and ps_probe["callable"] and sc_probe["callable"])
+                if (lit_probe["callable"] and ps_probe["callable"] and download_probe["callable"])
                 else (
                     "PARTIAL_PROVIDERS"
                     if lit_callable
@@ -407,11 +407,11 @@ def build_domain_modules_snapshot(
                     "installed": ps_probe["installed"],
                     "role": "KnowledgeSeek 文献检索上游 CLI",
                 },
-                "scansci_pdf": {
-                    "command": Path(settings.scansci_cli).name,
-                    "available": sc_probe["callable"],
-                    "installed": sc_probe["installed"],
-                    "role": "ScanSci PDF 文献全文获取上游 CLI",
+                "papersearch": {
+                    "command": Path(settings.papersearch_cli).name,
+                    "available": download_probe["callable"],
+                    "installed": download_probe["installed"],
+                    "role": "PaperSearch 文献全文获取上游 CLI",
                 },
                 "paperqa2": {
                     "command": "paperqa2",
@@ -830,7 +830,7 @@ async def run_literature_cli(
                 "fetch",
                 str(search_file),
                 "--output", str(out_dir),
-                "--scansci", settings.scansci_cli,
+                "--papersearch", settings.papersearch_cli,
             ]
             if not lanes:
                 argv.append("--no-lanes")

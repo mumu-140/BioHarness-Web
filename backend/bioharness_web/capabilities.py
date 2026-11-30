@@ -559,12 +559,12 @@ async def build_capabilities_snapshot(
     cli_modules = []
     lit_provider_ok = endpoint is None and (
         domain_modules.probe_cli_callable(settings.paperseek_cli, ("--help",))["callable"]
-        or domain_modules.probe_cli_callable(settings.scansci_cli, ("--help",))["callable"]
+        or domain_modules.probe_cli_callable(settings.papersearch_cli, ("--help",))["callable"]
     )
     for mod_id, cmd_name, probe_args, desc in (
         ("core", settings.core_cli, ("--help",), "BioHarness Core 主线协调器 (bioharness-host)"),
         ("project-governance", settings.governance_cli, ("--help",), "项目树、上下文与证据引用只读投影 (bioharness-governance)"),
-        ("literature", settings.literature_cli, ("--help",), "文献检索与获取 CLI 适配器 (KnowledgeSeek + ScanSci)"),
+        ("literature", settings.literature_cli, ("--help",), "文献检索与获取 CLI 适配器 (KnowledgeSeek + PaperSearch)"),
         ("statistics", settings.statistics_cli, ("--help",), "统计学报告确定性绑定与数值一致性校验"),
         ("protein-methods", settings.protein_cli, ("--version",), "蛋白结构与设计审计 CLI"),
     ):

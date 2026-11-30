@@ -44,7 +44,7 @@ def test_r34_domain_modules_discovery_and_honest_boundaries(tmp_path: Path):
         statistics_cli=_find_cli("bioharness-statistics-report-binding") or "bioharness-statistics-report-binding",
         protein_cli=_find_cli("bioharness-protein-methods") or "bioharness-protein-methods",
         paperseek_cli="/nonexistent/paperseek",
-        scansci_cli="/nonexistent/scansci-pdf",
+        papersearch_cli="/nonexistent/paper-search",
     )
     with TestClient(create_app(settings)) as client:
         res = client.get("/api/workspaces/demo/domain-modules", headers=HEADERS)
@@ -299,7 +299,7 @@ print(json.dumps({
         access_token=TOKEN,
         literature_cli=lit_cli,
         paperseek_cli=str(fake_ps),
-        scansci_cli="/nonexistent/scansci-pdf",
+        papersearch_cli="/nonexistent/paper-search",
     )
     with TestClient(create_app(settings)) as client:
         run_res = client.post(
