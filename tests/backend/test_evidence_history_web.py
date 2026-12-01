@@ -93,3 +93,31 @@ def test_different_recorded_statuses_keep_null_contents(settings,fake_runner):
         assert answer.status_code==200,answer.text
         assert answer.json()["content_status"]==status
         assert answer.json()["content"] is None
+
+
+
+def test_managed_governance_owner_receives_explicit_content_flag_without_cli_fallback(
+        settings, fake_runner, monkeypatch):
+    from dataclasses import replace
+    from bioharness_web import mcp_tools
+    from bioharness_web.settings import HubEndpoint
+
+    hub = HubEndpoint("http://127.0.0.1:27861/mcp", "a" * 32,
+                      "shared-manager-profile", "b" * 32, execution_node="test-node")
+    configured = replace(settings, default_module_hub=hub)
+    observed = []
+
+    async def public_owner_read(endpoint, tool, arguments, **kwargs):
+        observed.append((endpoint, tool, arguments))
+        return owner_history()
+
+    monkeypatch.setattr(mcp_tools, "read_json_object", public_owner_read)
+    result = client_and_owner(configured, fake_runner).get(URL, params=ANCHOR, headers=AUTH)
+    assert result.status_code == 200, result.text
+    assert result.json()["content_status"] == "AVAILABLE"
+    assert len(observed) == 1
+    endpoint, tool, arguments = observed[0]
+    assert endpoint.manager_workspace_id == "shared-manager-profile"
+    assert tool == "governance_evidence"
+    assert arguments == {**ANCHOR, "include_content": True}
+    assert fake_runner.calls == []
