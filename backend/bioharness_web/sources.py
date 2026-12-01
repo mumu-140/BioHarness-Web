@@ -261,7 +261,7 @@ class Sources:
             argv = [self.settings.core_cli, "call", f"--workspace={workspace.path}",
                     "science_now", "-"]
             return await self.runner.run_json(argv, dict(selector))
-        endpoint = self.settings.module_hubs.get(workspace.id)
+        endpoint = self.settings.module_hub(workspace)
         if endpoint is not None:
             return await mcp_tools.read_json_object(endpoint, "governance_" + view, selector,
                 timeout=current_resource_limits(self.settings).tool_timeout_seconds, max_bytes=current_resource_limits(self.settings).cli_output_bytes)

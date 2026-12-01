@@ -17,7 +17,7 @@ from typing import Any
 import secrets
 import stat
 from . import evidence
-from .settings import Workspace
+from .settings import CHAT_ROUTE, Workspace
 from .sources import path_expander, path_redactor
 
 ALLOWED_UPLOAD_EXTENSIONS: frozenset[str] = frozenset({
@@ -207,7 +207,7 @@ def save_workspace_input(
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     try:
-        fd = os.open(str(target), flags, 0o640)
+        fd = os.open(str(target), flags, 0o666 if workspace.id == CHAT_ROUTE else 0o640)
     except FileExistsError:
         raise InputError(
             "INPUT_ALREADY_EXISTS",

@@ -295,7 +295,7 @@ def catalog_snapshot(
 
 async def resolve_cli(settings: Settings, workspace: Workspace, module: str,
                       action: str, legacy: str) -> list[str]:
-    endpoint = settings.module_hubs.get(workspace.id)
+    endpoint = settings.module_hub(workspace)
     if endpoint is None:
         return [legacy]
     # A transport-only compatibility endpoint has no verified CLI binding.

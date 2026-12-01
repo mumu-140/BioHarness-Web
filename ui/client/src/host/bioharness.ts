@@ -87,7 +87,8 @@ export interface WorkspaceInputsResponse {
 export interface BioHarnessMeta {
   service: string;
   workspaces: string[];
-  workspace_details?: Record<string, { upload_enabled: boolean }>;
+  ordinary_chat?: { route: string } | null;
+  workspace_details?: Record<string, { upload_enabled: boolean; history_only?: boolean }>;
   poll_interval_seconds: number;
   tools: Record<string, { command: string; found: boolean }>;
   runtime: {
@@ -683,8 +684,8 @@ export const bhKeys = {
       anchor.conversation_id, anchor.run_id, anchor.operation_id, anchor.parent_operation_id, anchor.sha256] as const,
   modules: (service: string, workspace: string, conversationId: string) =>
     ['bh', service, workspace, 'modules', conversationId] as const,
-  inputs: (service: string, workspace: string) =>
-    ['bh', service, workspace, 'inputs'] as const,
+  inputs: (service: string, workspace: string, conversationId?: string | null) =>
+    ['bh', service, workspace, 'inputs', ...(conversationId ? [conversationId] : [])] as const,
   evidencePreview: (service: string, workspace: string, anchor: EvidenceAnchor) =>
     [
       'bh',
@@ -871,8 +872,9 @@ export async function startRun(
   return parseJsonOrError(res);
 }
 
-export async function fetchWorkspaceInputs(workspace: string): Promise<WorkspaceInputsResponse> {
-  const res = await hostFetch(`/api/workspaces/${encodeURIComponent(workspace)}/inputs`);
+export async function fetchWorkspaceInputs(workspace: string, conversationId?: string | null): Promise<WorkspaceInputsResponse> {
+  const query = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : '';
+  const res = await hostFetch(`/api/workspaces/${encodeURIComponent(workspace)}/inputs${query}`);
   return parseJsonOrError<WorkspaceInputsResponse>(res);
 }
 
@@ -880,6 +882,7 @@ export async function uploadWorkspaceInput(
   workspace: string,
   file: File,
   scopeId?: string | null,
+  conversationId?: string | null,
 ): Promise<WorkspaceInputFile> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -889,7 +892,8 @@ export async function uploadWorkspaceInput(
   if (scopeId && scopeId.trim()) {
     headers['X-BioHarness-Scope'] = encodeURIComponent(scopeId.trim());
   }
-  const res = await hostFetch(`/api/workspaces/${encodeURIComponent(workspace)}/inputs`, {
+  const query = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : '';
+  const res = await hostFetch(`/api/workspaces/${encodeURIComponent(workspace)}/inputs${query}`, {
     method: 'POST',
     headers,
     body: file,

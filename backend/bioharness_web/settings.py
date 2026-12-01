@@ -7,7 +7,7 @@ import os
 import re
 import stat
 from urllib.parse import urlsplit
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping
 
@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MIN_TOKEN_LENGTH = 16
+CHAT_ROUTE = "~chat"  # conversation transport, not a research workspace ID
 # Only explicitly verified levels are selectable in this release.
 SUBAGENT_EFFORT_LEVELS = ("low", "high")
 
@@ -88,6 +89,7 @@ class Workspace:
     evidence_roots: tuple[Path, ...]
     # Optional explicitly authorized writable directory inside evidence_roots for small research inputs.
     upload_root: Path | None = None
+    history_only: bool = False
 
 
 class ModelWindow(BaseModel):
@@ -148,8 +150,16 @@ class HubEndpoint:
     token: str = field(repr=False)
     manager_workspace_id: str | None = None
     management_token: str | None = field(default=None, repr=False)
+    # Only a trusted shared service configuration enables this extension.
+    execution_node: str | None = None
+    execution_path: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        if (self.execution_node is not None and
+                (not _ID.fullmatch(self.execution_node) or self.manager_workspace_id is None)):
+            raise ValueError("Shared Hub requires an explicit node and Manager profile")
+        if self.execution_path is not None and self.execution_node is None:
+            raise ValueError("Execution context requires an explicit shared Hub")
         u = urlsplit(self.url)
         if (u.scheme != "http" or u.hostname != "127.0.0.1"
                 or u.username is not None or u.password is not None
@@ -192,9 +202,16 @@ class Settings:
     ledger_path: Path | None = None
     # name -> argv of a stdio MCP server; "{workspace}" stands for the workspace directory
     mcp_servers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    # Explicit workspace -> independently installed/operated Modules Hub.
-    # A configured Hub replaces (never silently falls back to) legacy stdio.
+    # Existing workspace-specific overrides remain supported. A separately
+    # configured shared capability profile does not register new projects.
     module_hubs: Mapping[str, HubEndpoint] = field(default_factory=dict)
+    default_module_hub: HubEndpoint | None = None
+    # Only explicitly identified superseded managed stdio routes are hidden.
+    # Independent external MCP connections retain their own lifecycle.
+    managed_stdio_servers: tuple[str, ...] = ()
+    # An ordinary directory on the authorized user filesystem; no project
+    # registration, Core state, or extra permission policy.
+    scratch_root: Path | None = None
     # A mutating Core call waits for the workspace's advisor, which Core allows up to 3600 s.
     # The bound must exceed that; when it passes, the outcome of the call is unknown.
     core_call_timeout_seconds: float | None = None
@@ -231,12 +248,56 @@ class Settings:
     def runtime_enabled(self) -> bool:
         return self.model is not None and self.ledger_path is not None
 
+    def module_hub(self, workspace: Workspace) -> HubEndpoint | None:
+        explicit = self.module_hubs.get(workspace.id)
+        if explicit is not None:
+            return explicit
+        if self.default_module_hub is None:
+            return None
+        # The actual execution directory, not the UI id or client name.
+        return replace(self.default_module_hub,
+                       execution_path=(None if workspace.id == CHAT_ROUTE and not workspace.path.is_dir()
+                                       else str(workspace.path)))
+
+    def chat_directory(self, conversation_id: str, *, initialize: bool = False) -> Workspace:
+        if self.scratch_root is None or not re.fullmatch(r"conv-[0-9a-f]{16}", conversation_id):
+            raise ValueError("Ordinary chat directory is not configured")
+        root = self.scratch_root
+        if root.resolve(strict=True) != root or not root.is_dir():
+            raise ValueError("Scratch root is no longer available")
+        path = root / conversation_id
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError("Chat directory is not a canonical child of the scratch root")
+        if initialize:
+            try:
+                path.mkdir()
+            except FileExistsError:
+                if not path.is_dir() or path.is_symlink():
+                    raise ValueError("Scratch directory collision") from None
+            else:
+                with (path / "README.md").open("x", encoding="utf-8") as note:
+                    note.write("# Temporary conversation files\n\nOrdinary working directory; not a registered research project.\n")
+            inputs = path / "inputs"
+            if inputs.is_symlink() or inputs.resolve() != inputs:
+                raise ValueError("Scratch input directory is not canonical")
+            inputs.mkdir(exist_ok=True)
+        return Workspace(CHAT_ROUTE, path, (path,), path / "inputs")
+
     def module_servers(self, workspace: Workspace) -> Mapping[str, tuple[str, ...] | HubEndpoint]:
-        hub = self.module_hubs.get(workspace.id)
-        return {"bioharness-modules": hub} if hub is not None else self.mcp_servers
+        hub = self.module_hub(workspace)
+        if hub is None:
+            return self.mcp_servers
+        return {"bioharness-modules": hub, **{
+            name: argv for name, argv in self.mcp_servers.items()
+            if name != "bioharness-modules" and name not in self.managed_stdio_servers
+        }}
 
     def module_server_names(self) -> set[str]:
-        return set(self.mcp_servers) | ({"bioharness-modules"} if self.module_hubs else set())
+        return set(self.mcp_servers) | ({"bioharness-modules"}
+                                        if self.module_hubs or self.default_module_hub else set())
+
+    def all_hubs(self) -> tuple[HubEndpoint, ...]:
+        return (*self.module_hubs.values(), *((self.default_module_hub,) if self.default_module_hub else ()))
 
     def verified_subagent_efforts(self, model: ModelSettings) -> tuple[str, ...]:
         return self.efforts_for_model(model.base_url, model.name)
@@ -249,6 +310,15 @@ class Settings:
         return ModelWindow.model_validate(raw) if raw is not None else None
 
     def __post_init__(self) -> None:
+        if self.scratch_root is not None:
+            root = self.scratch_root
+            if (root != root.resolve(strict=True) or not root.is_dir()
+                    or root in (Path("/"), Path.home().resolve())
+                    or ".bioharness" in root.parts
+                    or any(root.is_relative_to(w.path) or w.path.is_relative_to(root)
+                           for w in self.workspaces.values())
+                    or (self.ledger_path is not None and self.ledger_path.resolve().is_relative_to(root))):
+                raise ValueError("Scratch must be an independent ordinary directory")
         for key, window in self.model_windows.items():
             if (not isinstance(key, str) or key.count("|") != 1
                     or not key.split("|")[0].startswith(("http://", "https://"))
@@ -263,8 +333,16 @@ class Settings:
             raise ValueError("Module Hubs must identify distinct configured workspaces")
         # One listener may serve several workspaces. Never accept ambiguous
         # shared endpoints without distinct Manager identities and credentials.
-        for url in {v.url for v in self.module_hubs.values()}:
-            group = [v for v in self.module_hubs.values() if v.url == url]
+        if (self.default_module_hub is not None
+                and (self.default_module_hub.execution_node is None
+                     or self.default_module_hub.execution_path is not None)):
+            raise ValueError("Default Modules Hub requires a shared service profile")
+        if (set(self.managed_stdio_servers) - set(self.mcp_servers)
+                or any(not _ID.fullmatch(n) for n in self.managed_stdio_servers)):
+            raise ValueError("Superseded managed stdio names must identify configured MCP servers")
+        hubs = self.all_hubs()
+        for url in {v.url for v in hubs}:
+            group = [v for v in hubs if v.url == url]
             if len(group) > 1:
                 credentials = [token for v in group for token in (v.token, v.management_token)]
                 if (any(v.manager_workspace_id is None for v in group)
@@ -339,7 +417,12 @@ class Settings:
         windows = json.loads(get("MODEL_WINDOWS", "{}"))
         if not isinstance(windows, dict):
             raise ValueError("BIOHARNESS_WEB_MODEL_WINDOWS must be a JSON object")
-        workspaces = parse_workspaces(get("WORKSPACES"))
+        scratch = _directory(get("SCRATCH_ROOT"), "SCRATCH_ROOT") if get("SCRATCH_ROOT") else None
+        workspaces = parse_workspaces(get("WORKSPACES"), allow_empty=scratch is not None)
+        # Credentials must not be located under the ordinary file roots.
+        token_roots = dict(workspaces)
+        if scratch is not None:
+            token_roots[CHAT_ROUTE] = Workspace(CHAT_ROUTE, scratch, (scratch,))
         return cls(
             subagents_enabled=enabled == "1",
             subagent_tools=allowlist,
@@ -351,7 +434,11 @@ class Settings:
             model=model,
             ledger_path=Path(ledger) if model else None,
             mcp_servers=parse_mcp_servers(get("MCP_SERVERS")),
-            module_hubs=parse_module_hubs(get("MODULE_HUBS"), workspaces),
+            module_hubs=parse_module_hubs(get("MODULE_HUBS"), workspaces, credential_roots=token_roots),
+            default_module_hub=parse_default_module_hub(get("DEFAULT_MODULE_HUB"), token_roots),
+            scratch_root=scratch,
+            managed_stdio_servers=tuple(name.strip() for name in get("MANAGED_STDIO_SERVERS").split(",")
+                                        if name.strip()),
             tool_env_passthrough=tuple(name.strip() for name in get("TOOL_ENV").split(",") if name.strip()),
             service_id=service_id,
             workspaces=workspaces,
@@ -382,16 +469,18 @@ def _directory(raw: object, what: str) -> Path:
     return path
 
 
-def parse_workspaces(raw: str) -> dict[str, Workspace]:
+def parse_workspaces(raw: str, *, allow_empty: bool = False) -> dict[str, Workspace]:
     """BIOHARNESS_WEB_WORKSPACES: {"<id>": "<path>"} or
     {"<id>": {"path": "<path>", "evidence_roots": ["<dir>", ...]}}."""
     if not raw:
+        if allow_empty:
+            return {}
         raise ValueError("BIOHARNESS_WEB_WORKSPACES is required (JSON object)")
     try:
         data = json.loads(raw)
     except ValueError:
         raise ValueError("BIOHARNESS_WEB_WORKSPACES is not valid JSON") from None
-    if not isinstance(data, dict) or not data:
+    if not isinstance(data, dict) or (not data and not allow_empty):
         raise ValueError("BIOHARNESS_WEB_WORKSPACES must be a non-empty JSON object")
 
     workspaces: dict[str, Workspace] = {}
@@ -399,7 +488,7 @@ def parse_workspaces(raw: str) -> dict[str, Workspace]:
         if not _ID.fullmatch(workspace_id):
             raise ValueError(f"workspace id '{workspace_id}' is not a short identifier")
         spec = {"path": value} if isinstance(value, str) else value
-        if not isinstance(spec, dict) or set(spec) - {"path", "evidence_roots", "upload_root"}:
+        if not isinstance(spec, dict) or set(spec) - {"path", "evidence_roots", "upload_root", "history_only"}:
             raise ValueError(f"workspace '{workspace_id}' must be a path or an object")
         path = _directory(spec.get("path"), f"workspace '{workspace_id}' path")
         extra = spec.get("evidence_roots", [])
@@ -425,8 +514,12 @@ def parse_workspaces(raw: str) -> dict[str, Workspace]:
                     f"workspace '{workspace_id}' upload_root must reside within configured evidence_roots"
                 )
             upload_root = candidate
+        history_only = spec.get("history_only", False)
+        if type(history_only) is not bool:
+            raise ValueError("history_only must be a boolean")
         workspaces[workspace_id] = Workspace(
-            id=workspace_id, path=path, evidence_roots=roots, upload_root=upload_root
+            id=workspace_id, path=path, evidence_roots=roots, upload_root=upload_root,
+            history_only=history_only
         )
     return workspaces
 
@@ -469,7 +562,8 @@ def _hub_token(raw: str, workspaces: Mapping[str, Workspace]) -> str:
         return f.read(4098).decode("ascii").strip()
 
 
-def parse_module_hubs(raw: str, workspaces: Mapping[str, Workspace]) -> dict[str, HubEndpoint]:
+def parse_module_hubs(raw: str, workspaces: Mapping[str, Workspace], *,
+                      credential_roots: Mapping[str, Workspace] | None = None) -> dict[str, HubEndpoint]:
     """Read only operator-mounted private credential files outside research roots."""
     if not raw:
         return {}
@@ -484,11 +578,27 @@ def parse_module_hubs(raw: str, workspaces: Mapping[str, Workspace]) -> dict[str
             if (not isinstance(entry, dict) or set(entry) not in (base, base | management)
                     or not all(isinstance(v, str) for v in entry.values())):
                 raise ValueError()
-            result[key] = HubEndpoint(entry["url"], _hub_token(entry["token_file"], workspaces),
+            result[key] = HubEndpoint(entry["url"], _hub_token(entry["token_file"], credential_roots or workspaces),
                 manager_workspace_id=entry.get("manager_workspace_id"),
-                management_token=_hub_token(entry["management_token_file"], workspaces)
+                management_token=_hub_token(entry["management_token_file"], credential_roots or workspaces)
                                  if "management_token_file" in entry else None)
         return result
     except (OSError, UnicodeError, ValueError, TypeError):
         raise ValueError("BIOHARNESS_WEB_MODULE_HUBS requires configured workspaces, "
                          "fixed loopback URLs and owner-private external token files") from None
+
+def parse_default_module_hub(raw: str, workspaces: Mapping[str, Workspace]) -> HubEndpoint | None:
+    if not raw:
+        return None
+    try:
+        entry = json.loads(raw)
+        keys = {"url", "token_file", "manager_workspace_id", "management_token_file", "node_id"}
+        if (not isinstance(entry, dict) or set(entry) != keys
+                or not all(isinstance(v, str) for v in entry.values())):
+            raise ValueError()
+        return HubEndpoint(entry["url"], _hub_token(entry["token_file"], workspaces),
+                           manager_workspace_id=entry["manager_workspace_id"],
+                           management_token=_hub_token(entry["management_token_file"], workspaces),
+                           execution_node=entry["node_id"])
+    except (OSError, UnicodeError, TypeError, ValueError):
+        raise ValueError("Default Modules Hub requires a trusted shared profile and node") from None

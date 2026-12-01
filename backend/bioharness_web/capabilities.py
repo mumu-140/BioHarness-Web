@@ -81,10 +81,13 @@ async def discover_mcp_servers(
     workspace: Workspace,
     *,
     probe: bool = False,
+    exclude_hub: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Inspect configured MCP servers cleanly without fabricating callable status."""
     out: dict[str, dict[str, Any]] = {}
     for server_name, raw_argv in sorted(settings.module_servers(workspace).items()):
+        if exclude_hub and isinstance(raw_argv, HubEndpoint):
+            continue
         argv = _mcp_argv(raw_argv, workspace)
         http = isinstance(argv, HubEndpoint)
         cmd = "" if http else argv[0] if argv else ""
@@ -196,7 +199,7 @@ async def fetch_memory_overview(settings: Settings, workspace: Workspace) -> dic
     if resolved is None:
         return {
             "configured": any("memory" in name.lower() for name in settings.module_servers(workspace))
-                          or workspace.id in settings.module_hubs,
+                          or settings.module_hub(workspace) is not None,
             "callable": False,
             "server": None,
             "checked_at": checked_at,
@@ -448,7 +451,7 @@ async def build_capabilities_snapshot(
     # The Manager probe and MCP discovery share the same existing Hub pool.
     # For a managed workspace with the private view configured, use its
     # single generation-aware observation instead of a duplicate probe.
-    endpoint = settings.module_hubs.get(workspace.id)
+    endpoint = settings.module_hub(workspace)
     binding_view = None
     if endpoint is not None and endpoint.management_token is not None:
         try:
@@ -462,6 +465,9 @@ async def build_capabilities_snapshot(
                 "tools": [{"name": name} for name in view.observed_tools or []],
                 "error": None if view.hub_current else {"code": "BINDING_REFRESH_REQUIRED",
                     "message": "Manager binding and running Hub are not synchronized."}}}
+            # Manager observes its own managed profile, not independent MCP providers.
+            mcp_servers.update(await discover_mcp_servers(settings, workspace,
+                                                           probe=probe_mcp, exclude_hub=True))
         except ToolError as exc:
             binding_view = {"status": "unavailable", "error": {"code": exc.code, "message": exc.message}}
             # MCP reachability is independently observable, not a substitute

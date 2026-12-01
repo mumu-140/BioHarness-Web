@@ -16,7 +16,8 @@ def settings_for(tmp_path, endpoint, **kwargs):
     b.mkdir(exist_ok=True)
     return Settings(service_id="test", access_token="0123456789abcdef",
                     workspaces={"a": Workspace("a", a, (a,)), "b": Workspace("b", b, (b,))},
-                    module_hubs={"a": endpoint}, mcp_servers={"legacy": ("not-a-real-command",)}, **kwargs)
+                    module_hubs={"a": endpoint}, mcp_servers={"legacy": ("not-a-real-command",)},
+                    managed_stdio_servers=("legacy",), **kwargs)
 
 
 def test_workspace_hub_config_is_explicit_and_credentials_external(tmp_path):

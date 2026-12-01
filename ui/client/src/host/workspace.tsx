@@ -223,15 +223,13 @@ export function BioHarnessWorkspaceProvider({
   const workspaces = useMemo(() => meta?.workspaces ?? [], [meta?.workspaces]);
 
   const urlWs = searchParams.get('ws');
+  const chatRoute = meta?.ordinary_chat?.route;
   const workspace = useMemo(() => {
-    if (workspaces.length === 0) {
-      return urlWs || null;
-    }
-    if (urlWs && workspaces.includes(urlWs)) {
+    if (urlWs && (urlWs === chatRoute || workspaces.includes(urlWs))) {
       return urlWs;
     }
-    return workspaces[0];
-  }, [workspaces, urlWs]);
+    return chatRoute ?? workspaces[0] ?? urlWs ?? null;
+  }, [workspaces, urlWs, chatRoute]);
 
   const selectedRequestId = searchParams.get('req') || null;
   const selectedScopeId = searchParams.get('scope') || null;
@@ -345,7 +343,7 @@ export function BioHarnessWorkspaceProvider({
 
   const selectWorkspace = useCallback(
     (ws: string) => {
-      if (!workspaces.includes(ws)) {
+      if (ws !== chatRoute && !workspaces.includes(ws)) {
         return;
       }
       setBranchSource(null);
@@ -355,7 +353,7 @@ export function BioHarnessWorkspaceProvider({
       next.set('ws', ws);
       navigate(`/c/new?${next.toString()}`);
     },
-    [workspaces, navigate],
+    [workspaces, chatRoute, navigate],
   );
 
   const selectScope = useCallback(
