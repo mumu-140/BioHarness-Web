@@ -213,16 +213,16 @@ class Sources:
         except KeyError:
             raise UnknownWorkspace(workspace_id) from None
 
-    async def get(self, workspace_id: str, view: str, selector: dict[str, Any],
+    async def get(self, workspace_id: str | Workspace, view: str, selector: dict[str, Any],
                   *, max_age: float = 1.0) -> dict:
         """A snapshot no older than max_age seconds; concurrent identical reads share one call.
 
         Raises ToolError when the owner's tool could not answer at all. A refusal
         by the owner (unknown scope, ambiguous request, ...) is a snapshot with ok=false.
         """
-        workspace = self.workspace(workspace_id)
+        workspace = workspace_id if isinstance(workspace_id, Workspace) else self.workspace(workspace_id)
         selector = normalize_selector(view, selector)
-        key = (workspace.id, view, json.dumps(selector, sort_keys=True))
+        key = (workspace.id, str(workspace.path), view, json.dumps(selector, sort_keys=True))
         hit = self._cache.get(key)
         if hit and time.monotonic() - hit[0] <= max_age:
             return hit[1]

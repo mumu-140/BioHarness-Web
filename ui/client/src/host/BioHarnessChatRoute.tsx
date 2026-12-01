@@ -135,7 +135,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       request_id: effectiveRequestId ?? undefined,
     }),
     queryFn: () => fetchView<NowData>(workspace!, 'now', { request_id: effectiveRequestId! }),
-    enabled: Boolean(service && workspace && effectiveRequestId && !ordinaryChat),
+    enabled: Boolean(service && workspace && effectiveRequestId),
     staleTime: 10_000,
     refetchOnWindowFocus: false,
   });
@@ -854,8 +854,8 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       </h2>
       <p className="text-text-secondary mt-3 max-w-[640px] text-balance text-[15px] leading-relaxed">
         {runtimeEnabled
-          ? ordinaryChat ? tr('普通聊天不会启动科研流程。开始研究时，请选择左侧真实科研目录。',
-              'Chat does not start Core. Select a real research directory to start research.') : (
+          ? ordinaryChat ? tr('普通聊天使用 Core 科研指导和已有工具；科学问题按需进入科研流程。',
+              'Chat uses Core guidance and available tools. Scientific questions enter the research workflow as needed.') : (
               <>
                 <span className="inline-block">
                   {tr('问题会原样交给 Core 规划、执行并留下证据。', 'Your question goes to Core verbatim to plan, run and leave evidence. ')}

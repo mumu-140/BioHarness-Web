@@ -1,4 +1,4 @@
-"""Host-level chat regression: no Core request, no fake project, lazy ordinary files."""
+"""Core-guided chat, lazy files, and the same scientific mainline in scratch."""
 from dataclasses import replace
 import hashlib
 from unittest.mock import AsyncMock
@@ -40,7 +40,9 @@ def test_lazy_chat_files_and_no_core(host):
         assert client.get(CHAT + "/inputs", headers=AUTH).json()["files"] == []
         # Exercise a complete ordinary turn through the real Runtime and Ledger.
         async def model_turn(**kw):
-            assert all(not spec.name.startswith("science_") for spec in kw["tools"])
+            assert [spec.name for spec in kw["tools"] if spec.name.startswith("science_")] == ["science_begin"]
+            assert "# Research rules of BioHarness Core" in kw["instructions"]
+            assert "原始问题" in kw["instructions"]
             await kw["on_text"]("hello")
             return Turn("hello", [], "fixture", "stop")
         runtime.model.turn = model_turn
@@ -80,3 +82,55 @@ def test_lazy_chat_files_and_no_core(host):
         assert client.post(CHAT + "/conversations", headers=AUTH,
                            json={"request_id": "old-request"}).status_code == 422
         runtime.core.call.assert_not_called()
+
+
+def test_scientific_chat_reuses_core_cycle_and_continuation(tmp_path):
+    # Real Core public CLI and real Web provider transport; only model choices
+    # are scripted. No separate chat-science state machine.
+    from contract.test_runtime import AUTH, DELIVER, Harness, PLAN, SUBMIT, Script, tool, finished
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    question = "Please explain a count table, keeping the original wording. (fixture)"
+    ask = {"kind": "QUESTION_FOR_USER", "question_for_user": "Which organism? (fixture)"}
+    script = Script(
+        tool("science_begin", {"question": "This model paraphrase must NOT replace the native user message."}),
+        tool("science_plan", {"plan": PLAN}),
+        tool("science_deliver", ask),
+        {"text": "Which organism?"},
+    )
+    with Harness(tmp_path, script, scratch_root=scratch) as h:
+        h.url = CHAT + "/conversations"
+        response = h.post(text=question)
+        assert response.status_code == 201, response.text
+        cid = response.json()["conversation"]["id"]
+        rid = h.wait(cid)["conversation"]["request_id"]
+        assert rid, h.events(cid)
+        assert (scratch / cid / ".bioharness").is_dir()
+        assert not (h.workspace / ".bioharness").exists()
+        now = h.client.get(CHAT + "/views/now", params={"request_id": rid}, headers=AUTH)
+        assert now.status_code == 200, now.text
+        data = now.json()["data"]
+        assert data["question"] == question
+        assert data["action"] == "WAIT_FOR_USER"
+        assert len([e for e in h.events(cid) if e["type"] == "operation.started"
+                    and e["data"].get("name") == "science_begin"]) == 1
+
+        # A different conversation has neither Core state nor access via a
+        # guessed request ID. Real directory is recovered only by explicit id.
+        assert h.client.get(CHAT + "/views/now", params={"request_id": "unknown"}, headers=AUTH).status_code == 404
+        other = h.post().json()["conversation"]["id"]
+        assert not (scratch / other).exists()
+        attached = h.client.put(f"{h.url}/{other}/request", headers=AUTH, json={"request_id": rid})
+        assert attached.status_code == 422, attached.text
+        assert not (scratch / other).exists()
+
+        # Resume the same scientific request, not the unbound chat branch.
+        h.provider.script = Script(tool("science_submit", SUBMIT), tool("science_deliver", DELIVER))
+        assert h.post(f"/{cid}/runs", text="Arabidopsis (fixture reply)").status_code == 202
+        assert h.wait(cid)["conversation"]["request_id"] == rid
+        now = h.client.get(CHAT + "/views/now", params={"request_id": rid}, headers=AUTH)
+        assert now.json()["data"]["phase"] == "DELIVERED", h.events(cid)
+        assert len([e for e in h.events(cid) if e["type"] == "operation.started"
+                    and e["data"].get("name") == "science_begin"]) == 1
+        assert all(e["state"] == "FINISHED" for e in finished(h.events(cid)))

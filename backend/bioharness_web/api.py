@@ -341,7 +341,7 @@ def create_runtime_router(
             # OUTCOME_UNKNOWN (no answer) or EXISTING_REQUEST (Core answered with a request
             # that already existed). Either way the user attaches a request explicitly.
             "begin_reconcile": runtime.begin_reconcile(conversation_id),
-            "begin_candidates": [] if workspace_id == CHAT_ROUTE else path_redactor(settings.workspaces[workspace_id])(candidates),
+            "begin_candidates": candidates if workspace_id == CHAT_ROUTE else path_redactor(settings.workspaces[workspace_id])(candidates),
             # Core lists at most 20 open requests: a request may exist without being a candidate.
             "open_listing": listing,
         }
@@ -991,7 +991,11 @@ def create_router(
             include_related=include_related,
         )
         try:
-            return await sources.get(workspace_id, view, selector)
+            directory = (runtime.request_directory(workspace_id, request_id)
+                         if workspace_id == CHAT_ROUTE and runtime is not None else workspace_id)
+            return await sources.get(directory, view, selector)
+        except RuntimeRefusal as error:
+            raise _refusal(error) from None
         except (UnknownWorkspace, SelectorError, ToolError) as error:
             raise _http_error(error) from None
 
@@ -1004,11 +1008,14 @@ def create_router(
         sha256: str,
     ):
         try:
-            workspace = sources.workspace(workspace_id)
+            workspace = (runtime.request_directory(workspace_id, request_id)
+                         if workspace_id == CHAT_ROUTE and runtime is not None else sources.workspace(workspace_id))
             selector = normalize_selector("evidence", dict(
                 request_id=request_id, submission_index=submission_index,
                 evidence_id=evidence_id, sha256=sha256))
             raw = await sources.raw(workspace, "evidence", selector)
+        except RuntimeRefusal as error:
+            raise _refusal(error) from None
         except (UnknownWorkspace, SelectorError, ToolError) as error:
             raise _http_error(error) from None
         redact = path_redactor(workspace)
@@ -1039,11 +1046,14 @@ def create_router(
         sha256: str,
     ):
         try:
-            workspace = sources.workspace(workspace_id)
+            workspace = (runtime.request_directory(workspace_id, request_id)
+                         if workspace_id == CHAT_ROUTE and runtime is not None else sources.workspace(workspace_id))
             selector = normalize_selector("evidence", dict(
                 request_id=request_id, submission_index=submission_index,
                 evidence_id=evidence_id, sha256=sha256))
             raw = await sources.raw(workspace, "evidence", selector)
+        except RuntimeRefusal as error:
+            raise _refusal(error) from None
         except (UnknownWorkspace, SelectorError, ToolError) as error:
             raise _http_error(error) from None
         redact = path_redactor(workspace)
@@ -1118,11 +1128,14 @@ def create_router(
         limit: int = Query(100, ge=1),
     ):
         try:
-            workspace = sources.workspace(workspace_id)
+            workspace = (runtime.request_directory(workspace_id, request_id)
+                         if workspace_id == CHAT_ROUTE and runtime is not None else sources.workspace(workspace_id))
             selector = normalize_selector("evidence", dict(
                 request_id=request_id, submission_index=submission_index,
                 evidence_id=evidence_id, sha256=sha256))
             raw = await sources.raw(workspace, "evidence", selector)
+        except RuntimeRefusal as error:
+            raise _refusal(error) from None
         except (UnknownWorkspace, SelectorError, ToolError) as error:
             raise _http_error(error) from None
         redact = path_redactor(workspace)
