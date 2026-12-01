@@ -2,9 +2,10 @@
  * Host-owned Manager module directory inside the adopted LibreChat Settings UI.
  *
  * Only Manager's installed/bound releases are shown. A Module's MCP and CLI
- * interfaces have independent verification states. Installation, toggling,
- * operator configuration and external MCP providers have different owners;
- * no browser mutation or parallel package registry is introduced here.
+ * interfaces have independent verification states. External MCP providers are
+ * never managed here. When the operator enables BIOHARNESS_WEB_MODULE_ADMIN,
+ * BioHarnessModuleAdmin adds install/upgrade/uninstall/enable/configure actions
+ * that run the host's own bh-mod; no parallel package registry is introduced.
  */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -17,6 +18,7 @@ import {
   type ManagedModuleCatalogItem,
   type ManagedModuleCatalogResponse,
 } from './bioharness';
+import { BioHarnessModuleAdmin } from './BioHarnessModuleAdmin';
 import { useBhText } from './i18n';
 import { useBioHarnessWorkspace } from './workspace';
 
@@ -90,6 +92,7 @@ export function BioHarnessModuleManagerSettings() {
           </Button>
         </div>
       </div>
+      {service && <BioHarnessModuleAdmin service={service} workspace={workspace} />}
       {query.isLoading && !catalog ? (
         <div className="flex items-center gap-2 py-2">
           <Spinner className="h-3.5 w-3.5" />

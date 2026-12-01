@@ -752,6 +752,8 @@ export const bhKeys = {
     ] as const,
   managedCatalog: (service: string, workspace: string) =>
     ['bh', service, workspace, 'modules', 'manager-catalog'] as const,
+  moduleAdmin: (service: string, workspace: string) =>
+    ['bh', service, workspace, 'modules', 'admin'] as const,
   diagnostics: (service: string, workspace: string) =>
     ['bh', service, workspace, 'diagnostics'] as const,
   memoryStatus: (service: string, workspace: string) =>
@@ -2093,6 +2095,92 @@ export async function fetchManagedModuleCatalog(workspace: string): Promise<Mana
   );
   return parseJsonOrError<ManagedModuleCatalogResponse>(res);
 }
+
+/* Local-admin Module lifecycle (BIOHARNESS_WEB_MODULE_ADMIN); every action is a host bh-mod job. */
+export interface ModuleAdminField {
+  name: string;
+  kind: 'path' | 'string' | 'number' | 'boolean' | 'secret_ref' | 'entrypoint_ref';
+  required: boolean;
+  set: boolean;
+  /** Never present for secret_ref: secrets are write-only. */
+  value?: string;
+}
+
+export interface ModuleAdminJob {
+  id: string;
+  workspace_id: string;
+  action: string;
+  module: string | null;
+  state: 'queued' | 'running' | 'succeeded' | 'failed';
+  created_at: number;
+  finished_at: number | null;
+  steps: Array<{ step: string; state: string; error?: string }>;
+  result: Record<string, unknown> | null;
+  error: string | null;
+}
+
+export interface ModuleAdminModule {
+  module: string;
+  available_versions: string[];
+  latest_version: string | null;
+  installed: {
+    installation_id: string;
+    version: string;
+    revision: string;
+    installation_status: string;
+  } | null;
+  binding: { instance_id: string; enabled: boolean; tools: string[] } | null;
+  upgrade_to: string | null;
+  configuration: ModuleAdminField[];
+  mcp_tools_latest: string[];
+}
+
+export interface ModuleAdminView {
+  workspace_id: string;
+  manager_workspace_id: string;
+  generation: number | null;
+  duplicate_active_modules: Record<string, string[]>;
+  modules: ModuleAdminModule[];
+  jobs: ModuleAdminJob[];
+}
+
+const adminBase = (workspace: string) => `/api/workspaces/${encodeURIComponent(workspace)}/modules/admin`;
+
+async function postAdmin(workspace: string, action: string, body: unknown): Promise<ModuleAdminJob> {
+  const res = await hostFetch(`${adminBase(workspace)}/${action}`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return parseJsonOrError<ModuleAdminJob>(res);
+}
+
+export async function fetchModuleAdmin(workspace: string): Promise<ModuleAdminView> {
+  const res = await hostFetch(adminBase(workspace), { headers: { Accept: 'application/json' } });
+  return parseJsonOrError<ModuleAdminView>(res);
+}
+
+export async function fetchModuleAdminJob(workspace: string, jobId: string): Promise<ModuleAdminJob> {
+  const res = await hostFetch(`${adminBase(workspace)}/jobs/${encodeURIComponent(jobId)}`,
+    { headers: { Accept: 'application/json' } });
+  return parseJsonOrError<ModuleAdminJob>(res);
+}
+
+export const moduleAdminActions = {
+  install: (workspace: string, module: string, version: string) =>
+    postAdmin(workspace, 'install', { module, version }),
+  upgrade: (workspace: string, module: string, version: string) =>
+    postAdmin(workspace, 'upgrade', { module, version }),
+  uninstall: (workspace: string, installationId: string) =>
+    postAdmin(workspace, 'uninstall', { installation_id: installationId }),
+  setEnabled: (workspace: string, installationId: string, instanceId: string, enabled: boolean) =>
+    postAdmin(workspace, 'enabled', { installation_id: installationId, instance_id: instanceId, enabled }),
+  configure: (workspace: string, installationId: string, instanceId: string,
+    values: Record<string, string>, secrets: Record<string, string>, unset: string[]) =>
+    postAdmin(workspace, 'configure', {
+      installation_id: installationId, instance_id: instanceId, values, secrets, unset,
+    }),
+};
 
 export async function fetchDiagnostics(workspace: string): Promise<DiagnosticsResponse> {
   const res = await hostFetch(`/api/workspaces/${encodeURIComponent(workspace)}/diagnostics`);

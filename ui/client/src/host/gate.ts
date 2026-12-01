@@ -60,6 +60,10 @@ const APPROVED_API: Array<{ method: string; path: RegExp }> = [
   { method: 'POST', path: /^\/api\/workspaces\/[^/]+\/modules\/protein\/run$/ },
   /* P5: read-only Manager installation/binding projection for Settings (no mutation route) */
   { method: 'GET', path: /^\/api\/workspaces\/[^/]+\/modules\/manager$/ },
+  /* Local-admin Module lifecycle via the host's bh-mod (off unless BIOHARNESS_WEB_MODULE_ADMIN) */
+  { method: 'GET', path: /^\/api\/workspaces\/[^/]+\/modules\/admin$/ },
+  { method: 'GET', path: /^\/api\/workspaces\/[^/]+\/modules\/admin\/jobs\/[^/]+$/ },
+  { method: 'POST', path: /^\/api\/workspaces\/[^/]+\/modules\/admin\/(install|upgrade|uninstall|enabled|configure)$/ },
 ];
 
 export const NOT_PROVIDED = 'NOT_PROVIDED_BY_HOST';
