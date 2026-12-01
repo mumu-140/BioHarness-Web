@@ -121,3 +121,15 @@ def test_managed_governance_owner_receives_explicit_content_flag_without_cli_fal
     assert tool == "governance_evidence"
     assert arguments == {**ANCHOR, "include_content": True}
     assert fake_runner.calls == []
+
+
+    from bioharness_web.cli import ToolError
+
+    async def public_owner_failure(endpoint, tool, arguments, **kwargs):
+        raise ToolError("MCP_UNAVAILABLE", "Configured historical-content owner is unavailable")
+
+    monkeypatch.setattr(mcp_tools, "read_json_object", public_owner_failure)
+    refused = client_and_owner(configured, fake_runner).get(URL, params=ANCHOR, headers=AUTH)
+    assert refused.status_code == 502
+    assert refused.json()["detail"]["code"] == "MCP_UNAVAILABLE"
+    assert fake_runner.calls == []  # no CLI fallback when the selected Hub fails
