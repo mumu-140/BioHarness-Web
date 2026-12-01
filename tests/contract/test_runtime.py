@@ -592,6 +592,20 @@ def test_a_refused_begin_is_shown_as_refused_and_the_question_can_be_sent_again(
         assert h.now(state["conversation"]["request_id"])["phase"] == "WORK"
 
 
+def test_a_core_command_that_cannot_start_is_a_known_failure_not_an_unknown_begin(tmp_path):
+    with Harness(tmp_path, Script(tool("science_plan", {"plan": PLAN})),
+                 core_cli=str(tmp_path / "missing-bioharness-host")) as h:
+        conversation_id = h.post(text=QUESTION).json()["conversation"]["id"]
+        state = h.wait(conversation_id)
+        events = h.events(conversation_id)
+        assert operations(events, "core") == [("science_begin", "FAILED")]
+        assert finished(events) == [{"state": "FAILED", "reason": "the Core command could not be started"}]
+        assert [e["data"]["code"] for e in events if e["type"] == "notice"] == ["CORE_UNAVAILABLE"]
+        assert h.provider.requests == []
+        # Nothing was created, so the same conversation is not held for reconciliation.
+        assert state["begin_reconcile"] is None and state["conversation"]["request_id"] is None
+
+
 def test_an_existing_request_returned_by_core_is_not_adopted_without_the_users_choice(tmp_path):
     with Harness(tmp_path, Script(tool("science_plan", {"plan": PLAN}))) as h:
         existing = core(h.workspace, "science_begin", {"question": QUESTION})  # begun by another host
