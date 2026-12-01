@@ -153,9 +153,42 @@ def test_root_revoke_and_directory_replacement_never_redirect_previous_binding(t
         meta=call(client,"GET","/api/meta").json()
         assert wid in meta["workspaces"]
         assert meta["workspace_details"][wid]["location_status"]=="unavailable"
-        assert call(client,"GET","/api/workspace-directories/roots").json()=={"roots":[]}
+        # Removing the approved-parent configuration removes the mutation routes.
+        assert call(client,"GET","/api/workspace-directories/roots").status_code==404
         assert call(client,"POST",f"/api/workspaces/{wid}/conversations",
                     {"text":"synthetic question"}).status_code==503
+
+
+def test_partial_initialization_is_disclosed_and_never_auto_deleted(tmp_path, monkeypatch):
+    import os
+    from bioharness_web import project_directories
+    settings,parent=configured(tmp_path)
+    actual_open=os.open
+
+    def fail_second_template(path, flags, *args, **kwargs):
+        if path=="PROJECT_BRIEF.md" and kwargs.get("dir_fd") is not None:
+            raise PermissionError("synthetic second-file failure")
+        return actual_open(path,flags,*args,**kwargs)
+
+    with TestClient(create_app(settings)) as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(project_directories.os,"open",fail_second_template)
+            broken=call(client,"POST","/api/workspace-directories/create",
+                        {"root_id":"projects","directory_name":"partial-test"})
+        assert broken.status_code==503,broken.text
+        assert broken.json()["detail"]["code"]=="INITIALIZATION_PARTIAL"
+        dest=parent/"partial-test"
+        assert (dest/"README.md").exists()
+        assert not (dest/"PROJECT_BRIEF.md").exists()
+        assert not (dest/"AGENTS.md").exists()
+        assert not (dest/".bioharness").exists()
+        meta=call(client,"GET","/api/meta").json()
+        assert len(meta["workspaces"])==1  # existing static workspace only
+        imported=call(client,"POST","/api/workspace-directories/import",
+                      {"root_id":"projects","directory_name":"partial-test"})
+        assert imported.status_code==201
+        assert imported.json()["missing_documents"]==["PROJECT_BRIEF.md","AGENTS.md"]
+        assert not (dest/"PROJECT_BRIEF.md").exists()
 
 
 def test_approved_root_symlink_disappearing_parent_and_static_identity(tmp_path):

@@ -5,7 +5,7 @@
  */
 import React, { memo, Suspense, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Tree from '@rc-component/tree';
 import type { DataNode, Key } from '@rc-component/tree/lib/interface';
 import { ChevronDown, ChevronRight, Database, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
@@ -33,6 +33,7 @@ import {
 } from './bioharness';
 import { useBioHarnessWorkspace } from './workspace';
 import BioHarnessSelect from './BioHarnessSelect';
+import BioHarnessProjectDirectoryPicker from './BioHarnessProjectDirectoryPicker';
 import { formatCompactTime, formatPhaseLabel, formatRunStateLabel, useBhText } from './i18n';
 
 const AccountSettings = lazyWithRecovery(() => import('~/components/Nav/AccountSettings'));
@@ -232,6 +233,15 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
   const ordinaryChat = Boolean(chatRoute && workspace === chatRoute);
   const historyOnly = Boolean(workspace && meta?.workspace_details?.[workspace]?.history_only);
   const activeConversationId = routeConversationId ?? linkedConversationId;
+  const queryClient = useQueryClient();
+  const [selectAfterImport, setSelectAfterImport] = useState<string | null>(null);
+  useEffect(() => {
+    if (selectAfterImport && workspaces.includes(selectAfterImport)) {
+      selectWorkspace(selectAfterImport);
+      setSelectAfterImport(null);
+    }
+  }, [selectAfterImport, workspaces, selectWorkspace]);
+
   // The account menu needs the app's auth provider; isolated renders (tests) go without it.
   let hasAuth = false;
   try {
@@ -406,6 +416,16 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
           </label>
         )}
       </div>
+
+      {meta?.project_directory_import?.enabled && (
+        <BioHarnessProjectDirectoryPicker
+          service={service}
+          onConnected={(id) => {
+            setSelectAfterImport(id);
+            void queryClient.invalidateQueries({ queryKey: bhKeys.meta() });
+          }}
+        />
+      )}
 
       <div className="shrink-0 px-3 pb-2 pt-2">
         <button

@@ -15,8 +15,10 @@ from .ledger import Ledger
 from .settings import Settings, Workspace, WorkspaceUnavailable, locator_id
 
 _DOC_NAMES = ("README.md", "PROJECT_BRIEF.md", "AGENTS.md")
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_FILE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+_DIR_FLAGS = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+              | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+_FILE_FLAGS = (os.O_WRONLY | os.O_CREAT | os.O_EXCL
+               | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
 
 
 class DirectoryError(Exception):
@@ -35,6 +37,8 @@ def _directory_name(value: str) -> str:
 
 
 def _root(settings: Settings, root_id: str) -> Path:
+    if os.name != "posix" or not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
+        raise DirectoryError(503, "LOCAL_UNSUPPORTED", "Only protected local Linux directory operations are supported")
     parent = settings.import_roots.get(root_id)
     if parent is None:
         raise DirectoryError(404, "ROOT_NOT_CONFIGURED", "No approved project parent is configured")

@@ -529,6 +529,8 @@ def create_router(
                             "location_status": ws.location_status} if ws.locator_node_id else {})}
                 for ws_id, ws in sorted(settings.workspaces.items())
             },
+            **({"project_directory_import": {"enabled": True}}
+               if project_directories is not None else {}),
             "poll_interval_seconds": settings.poll_interval_seconds,
             "tools": {"core": tool(settings.core_cli),
                       "project-governance": tool(settings.governance_cli)},

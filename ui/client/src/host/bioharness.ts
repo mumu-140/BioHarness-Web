@@ -89,6 +89,7 @@ export interface BioHarnessMeta {
   workspaces: string[];
   ordinary_chat?: { route: string } | null;
   workspace_details?: Record<string, { upload_enabled: boolean; history_only?: boolean; display_name?: string; location_status?: 'configured' | 'available' | 'unavailable' }>;
+  project_directory_import?: { enabled: boolean };
   poll_interval_seconds: number;
   tools: Record<string, { command: string; found: boolean }>;
   runtime: {
@@ -779,6 +780,48 @@ async function parseJsonOrError<T>(response: Response): Promise<T> {
 export async function fetchMeta(): Promise<BioHarnessMeta> {
   const res = await hostFetch('/api/meta');
   return parseJsonOrError<BioHarnessMeta>(res);
+}
+
+export interface ApprovedProjectRoot {
+  id: string;
+  status: 'available' | 'unavailable';
+}
+
+export interface DirectoryCandidate {
+  name: string;
+  connected: boolean;
+}
+
+export interface ProjectDirectoryResult {
+  workspace_id: string;
+  display_name: string;
+  already_connected: boolean;
+  created: boolean;
+  missing_documents: string[];
+}
+
+export async function fetchProjectRoots(): Promise<{ roots: ApprovedProjectRoot[] }> {
+  return parseJsonOrError(await hostFetch('/api/workspace-directories/roots'));
+}
+
+export async function fetchProjectCandidates(
+  rootId: string,
+): Promise<{ root_id: string; candidates: DirectoryCandidate[]; partial: boolean; truncated: boolean }> {
+  return parseJsonOrError(await hostFetch(
+    \`/api/workspace-directories/candidates?root_id=\${encodeURIComponent(rootId)}\`,
+  ));
+}
+
+export async function connectProjectDirectory(
+  action: 'import' | 'create',
+  rootId: string,
+  directoryName: string,
+): Promise<ProjectDirectoryResult> {
+  return parseJsonOrError(await hostFetch(\`/api/workspace-directories/\${action}\`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ root_id: rootId, directory_name: directoryName }),
+  }));
 }
 
 export function conversationsPath(workspace: string, rest = ''): string {
