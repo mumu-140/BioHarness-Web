@@ -97,8 +97,8 @@ def locator_config(tmp_path, entries, node=LOCAL_NODE):
                                  BIOHARNESS_WEB_LOCAL_NODE_ID=node))
 
 
-def locator_entry(path, node=LOCAL_NODE, **kwargs):
-    return {"locator":{"node_id":node,"canonical_path":str(path)}, **kwargs}
+def locator_entry(directory, node=LOCAL_NODE, **kwargs):
+    return {"locator":{"node_id":node,"canonical_path":str(directory)}, **kwargs}
 
 
 def test_existing_locator_is_a_stable_selection_not_a_new_project(tmp_path):
