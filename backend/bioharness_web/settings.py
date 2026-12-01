@@ -290,6 +290,9 @@ class Settings:
     local_node_id: str | None = None
     # Approved same-host direct-child directory parents; no access to arbitrary paths.
     import_roots: Mapping[str, Path] = field(default_factory=dict)
+    # Local-admin Module lifecycle through the host's own bh-mod. Off unless
+    # BIOHARNESS_WEB_MODULE_ADMIN is set (see module_admin.ModuleAdminConfig).
+    module_admin: object | None = None
 
     def workspace(self, workspace_id: str) -> Workspace:
         return self.workspaces[workspace_id].require_available()
@@ -526,6 +529,7 @@ class Settings:
             scratch_root=scratch,
             local_node_id=local_node,
             import_roots=import_roots,
+            module_admin=_module_admin(get("MODULE_ADMIN"), workspaces),
             managed_stdio_servers=tuple(name.strip() for name in get("MANAGED_STDIO_SERVERS").split(",")
                                         if name.strip()),
             tool_env_passthrough=tuple(name.strip() for name in get("TOOL_ENV").split(",") if name.strip()),
@@ -545,6 +549,11 @@ class Settings:
             evidence_preview_max_bytes=preview_max_bytes,
             max_upload_bytes=max_upload_bytes,
         )
+
+
+def _module_admin(raw: str, workspaces):
+    from .module_admin import parse_module_admin
+    return parse_module_admin(raw, workspaces)
 
 
 def _directory(raw: object, what: str) -> Path:

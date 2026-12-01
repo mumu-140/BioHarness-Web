@@ -471,6 +471,37 @@ def _directory_refusal(error: DirectoryError) -> HTTPException:
                                         "message": error.message})
 
 
+class _AdminBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+AdminName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
+
+
+class ModuleReleaseBody(_AdminBody):
+    module: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")]
+    version: Annotated[str, Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+(?:[A-Za-z0-9.+-]+)?$")]
+
+
+class ModuleInstallationBody(_AdminBody):
+    installation_id: AdminName
+
+
+class ModuleEnabledBody(_AdminBody):
+    installation_id: AdminName
+    instance_id: AdminName
+    enabled: bool
+
+
+class ModuleConfigureBody(_AdminBody):
+    installation_id: AdminName
+    instance_id: AdminName
+    values: dict[AdminName, str] = Field(default_factory=dict)
+    # Write-only: forwarded to bh-mod on stdin, never stored or returned.
+    secrets: dict[AdminName, str] = Field(default_factory=dict, repr=False)
+    unset: list[AdminName] = Field(default_factory=list)
+
+
 def create_router(
     sources: Sources,
     settings: Settings,
@@ -802,6 +833,86 @@ def create_router(
             module_bindings.catalog_snapshot, view, plan,
             runtime.ledger if runtime is not None else None, workspace_id,
         )
+
+    admin = None
+    if settings.module_admin is not None:
+        from .module_admin import AdminError, ModuleAdmin
+        admin = ModuleAdmin(settings.module_admin,
+                            {k: w.path for k, w in settings.workspaces.items()})
+
+        def _admin_error(error: AdminError) -> HTTPException:
+            return HTTPException(error.status, {"origin": "modules-manager", "code": error.code,
+                                                "message": error.message})
+
+        def _admin_workspace(workspace_id: str) -> None:
+            try:
+                sources.workspace(workspace_id)
+            except UnknownWorkspace as error:
+                raise _http_error(error) from None
+            if not admin.enabled_for(workspace_id):
+                raise HTTPException(404, {"origin": "web", "code": "MODULE_ADMIN_DISABLED",
+                                          "message": "Module administration is not enabled for this workspace"})
+
+        def _job(job) -> dict:
+            return job.model_dump()
+
+        @router.get("/workspaces/{workspace_id}/modules/admin")
+        async def module_admin_view(workspace_id: str):
+            _admin_workspace(workspace_id)
+            try:
+                return await admin.view(workspace_id)
+            except AdminError as error:
+                raise _admin_error(error) from None
+
+        @router.get("/workspaces/{workspace_id}/modules/admin/jobs/{job_id}")
+        def module_admin_job(workspace_id: str, job_id: str):
+            _admin_workspace(workspace_id)
+            try:
+                return _job(admin.job(workspace_id, job_id))
+            except AdminError as error:
+                raise _admin_error(error) from None
+
+        @router.post("/workspaces/{workspace_id}/modules/admin/install", status_code=202)
+        async def module_admin_install(workspace_id: str, body: ModuleReleaseBody):
+            _admin_workspace(workspace_id)
+            try:
+                return _job(await admin.install(workspace_id, body.module, body.version))
+            except AdminError as error:
+                raise _admin_error(error) from None
+
+        @router.post("/workspaces/{workspace_id}/modules/admin/upgrade", status_code=202)
+        async def module_admin_upgrade(workspace_id: str, body: ModuleReleaseBody):
+            _admin_workspace(workspace_id)
+            try:
+                return _job(await admin.upgrade(workspace_id, body.module, body.version))
+            except AdminError as error:
+                raise _admin_error(error) from None
+
+        @router.post("/workspaces/{workspace_id}/modules/admin/uninstall", status_code=202)
+        async def module_admin_uninstall(workspace_id: str, body: ModuleInstallationBody):
+            _admin_workspace(workspace_id)
+            try:
+                return _job(admin.uninstall(workspace_id, body.installation_id))
+            except AdminError as error:
+                raise _admin_error(error) from None
+
+        @router.post("/workspaces/{workspace_id}/modules/admin/enabled", status_code=202)
+        async def module_admin_enabled(workspace_id: str, body: ModuleEnabledBody):
+            _admin_workspace(workspace_id)
+            try:
+                return _job(admin.set_enabled(workspace_id, body.installation_id,
+                                              body.instance_id, body.enabled))
+            except AdminError as error:
+                raise _admin_error(error) from None
+
+        @router.post("/workspaces/{workspace_id}/modules/admin/configure", status_code=202)
+        async def module_admin_configure(workspace_id: str, body: ModuleConfigureBody):
+            _admin_workspace(workspace_id)
+            try:
+                return _job(await admin.configure(workspace_id, body.installation_id, body.instance_id,
+                                                  body.values, body.secrets, body.unset))
+            except AdminError as error:
+                raise _admin_error(error) from None
 
     @router.get("/workspaces/{workspace_id}/domain-modules")
     async def workspace_domain_modules(workspace_id: str):

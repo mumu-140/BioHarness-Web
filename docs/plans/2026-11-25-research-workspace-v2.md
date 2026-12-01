@@ -125,6 +125,8 @@ Use a common module invocation inspector with optional specialized renderers ove
 
 The UI must not present raw JSON as the only interface. It must not claim a module was used if the runtime has no invocation record.
 
+**Local Module administration (2026-12-01).** Settings → Modules may offer Install / Upgrade / Uninstall / Enable-Disable / Configure only when the operator sets `BIOHARNESS_WEB_MODULE_ADMIN` (off by default; single-operator services, since the access token is the only identity). Each action is a background job that shells out to the host Manager's `bh-mod` and restarts the workspace Hub through operator-fixed commands; Web keeps no install, verification or binding logic and no second registry. Releases come from the configured Modules checkout's pinned manifests; configuration fields come from the installed manifest and secrets are write-only. External MCP providers remain outside this surface.
+
 ### 6.5 AI conversation
 
 Conversation is bound to an explicit project/scope/request and, when applicable, selected graph node. A new independent question creates a new Core request. Continuing an existing task uses its explicit request_id and science_now.
