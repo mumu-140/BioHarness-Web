@@ -17,6 +17,7 @@ from .api import create_router, create_runtime_router
 from .cli import CliRunner
 from .core import CoreHost
 from .ledger import Ledger
+from .project_directories import ProjectDirectories, restore_connections
 from .model_config import ModelConfigStore, create_model_settings_router
 from .provider import ModelClient
 from .runtime import Runtime
@@ -146,16 +147,22 @@ def create_app(
     static_dir: str | Path | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
+    ledger: Ledger | None = None
+    if settings.runtime_enabled:
+        ledger = Ledger(settings.ledger_path)  # type: ignore[arg-type]
+        # Connections are host metadata; requests remain solely in Core.
+        settings = restore_connections(settings, ledger)
     runner = CliRunner(timeout_seconds=settings.tool_timeout_seconds,
                        env_passthrough=settings.tool_env_passthrough,
                        core_cli=settings.core_cli)
     if sources is None:
         sources = Sources(settings, runner)
+    elif settings.import_roots:
+        raise ValueError("Directory import requires the standard public Sources adapter")
     model_store = ModelConfigStore(settings)
     runtime: Runtime | None = None
-    if settings.runtime_enabled:
-        ledger = Ledger(settings.ledger_path)  # type: ignore[arg-type]
-        ledger.recover()  # nothing of a previous process is still in flight here
+    if ledger is not None:
+        ledger.recover()  # no blind replay of Core or side-effecting operations
         effective_model = model_store.resolve_chat_settings() or settings.model
         runtime = Runtime(settings, ledger, CoreHost(settings, runner),
                           ModelClient(effective_model), sources)  # type: ignore[arg-type]
@@ -180,6 +187,8 @@ def create_app(
     app = FastAPI(title="BioHarness Research Workspace", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runtime = runtime
+    app.state.project_directories = ProjectDirectories(settings, ledger) if (
+        runtime is not None and settings.import_roots and ledger is not None) else None
 
     @app.exception_handler(WorkspaceUnavailable)
     async def unavailable_workspace(_request: Request, _error: WorkspaceUnavailable):
@@ -233,7 +242,8 @@ def create_app(
         response.set_cookie(SESSION_COOKIE, session, httponly=True, samesite="strict",
                             secure=request.url.scheme == "https", path="/")
 
-    app.include_router(create_router(sources, settings, runtime, model_store),
+    app.include_router(create_router(sources, settings, runtime, model_store,
+                                     app.state.project_directories),
                        dependencies=[Depends(require_session)])
     app.include_router(create_model_settings_router(model_store, runtime),
                        dependencies=[Depends(require_session)])

@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import capabilities, domain_modules, evidence, inputs, subagents
+from .project_directories import ProjectDirectories, DirectoryError
 from . import module_bindings
 from .cli import ToolError
 from .model_config import ModelConfigStore
@@ -458,13 +459,51 @@ def create_runtime_router(
     return router
 
 
+class ProjectDirectorySelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    root_id: str
+    directory_name: str
+
+
+def _directory_refusal(error: DirectoryError) -> HTTPException:
+    return HTTPException(error.status, {"origin": "web", "code": error.code,
+                                        "message": error.message})
+
+
 def create_router(
     sources: Sources,
     settings: Settings,
     runtime: Runtime | None = None,
     model_store: ModelConfigStore | None = None,
+    project_directories: ProjectDirectories | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api", dependencies=[Depends(_no_store)])
+
+    if project_directories is not None:
+        @router.get("/workspace-directories/roots")
+        def project_roots():
+            return project_directories.roots()
+
+        @router.get("/workspace-directories/candidates")
+        def project_candidates(root_id: str):
+            try:
+                return project_directories.candidates(root_id)
+            except DirectoryError as error:
+                raise _directory_refusal(error) from None
+
+        @router.post("/workspace-directories/import", status_code=201)
+        def import_project(body: ProjectDirectorySelection):
+            try:
+                return project_directories.import_existing(body.root_id, body.directory_name)
+            except DirectoryError as error:
+                raise _directory_refusal(error) from None
+
+        @router.post("/workspace-directories/create", status_code=201)
+        def create_project(body: ProjectDirectorySelection):
+            try:
+                return project_directories.create_new(body.root_id, body.directory_name)
+            except DirectoryError as error:
+                raise _directory_refusal(error) from None
 
     @router.get("/meta")
     def meta():

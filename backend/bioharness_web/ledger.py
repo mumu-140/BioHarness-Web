@@ -76,6 +76,17 @@ CREATE TABLE IF NOT EXISTS workspace_module_events (
     at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS module_events_by_workspace ON workspace_module_events(workspace, at DESC);
+-- Operational locator associations only; no Core request, project tree or science data.
+CREATE TABLE IF NOT EXISTS workspace_connections (
+    workspace_id TEXT PRIMARY KEY,
+    root_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    canonical_path TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    device_id INTEGER NOT NULL,
+    inode INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 RUN_ENDED = ("FINISHED", "FAILED", "INTERRUPTED", "CANCELLED")
@@ -161,6 +172,32 @@ class Ledger:
     def _one(self, sql: str, *args: Any) -> dict | None:
         rows = self._all(sql, *args)
         return rows[0] if rows else None
+
+    def workspace_connections(self) -> list[dict]:
+        return self._all("SELECT * FROM workspace_connections ORDER BY created_at, workspace_id")
+
+    def record_workspace_connection(self, workspace_id: str, root_id: str, node_id: str,
+                                    canonical_path: str, display_name: str,
+                                    device_id: int, inode: int) -> dict:
+        """Idempotent technical locator binding; never moves an old Core request."""
+        row = {
+            "workspace_id": workspace_id, "root_id": root_id, "node_id": node_id,
+            "canonical_path": canonical_path, "display_name": display_name,
+            "device_id": device_id, "inode": inode, "created_at": _now(),
+        }
+        with self._tx() as db:
+            db.execute(
+                """INSERT OR IGNORE INTO workspace_connections
+                   (workspace_id, root_id, node_id, canonical_path, display_name,
+                    device_id, inode, created_at)
+                   VALUES (:workspace_id,:root_id,:node_id,:canonical_path,:display_name,
+                           :device_id,:inode,:created_at)""", row)
+            existing = db.execute("SELECT * FROM workspace_connections WHERE workspace_id = ?",
+                                  (workspace_id,)).fetchone()
+            if existing is None or any(existing[key] != row[key] for key in (
+                    "root_id", "node_id", "canonical_path", "device_id", "inode")):
+                raise ValueError("Conflicting existing workspace locator")
+            return dict(existing)
 
     # ---- conversations ---------------------------------------------------
     def create_conversation(self, workspace: str, request_id: str | None = None) -> dict:

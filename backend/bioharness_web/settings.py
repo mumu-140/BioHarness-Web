@@ -109,12 +109,28 @@ class Workspace:
     history_only: bool = False
     locator_node_id: str | None = None
     display_name: str | None = None
+    # Only dynamically connected same-host roots use these technical guards.
+    connected_parent: Path | None = None
+    expected_directory_identity: tuple[int, int] | None = None
+    connection_authorized: bool = True
 
     def require_available(self) -> Workspace:
         if self.locator_node_id is not None:
+            if not self.connection_authorized:
+                raise WorkspaceUnavailable("The selected project directory is no longer authorized")
             try:
-                if self.path.resolve(strict=True) != self.path or not self.path.is_dir():
+                if (self.path.resolve(strict=True) != self.path or not self.path.is_dir()
+                        or self.path.is_symlink()):
                     raise WorkspaceUnavailable("The selected project directory is unavailable")
+                if self.connected_parent is not None:
+                    if (self.path.parent != self.connected_parent
+                            or self.connected_parent.resolve(strict=True) != self.connected_parent
+                            or self.connected_parent.is_symlink()):
+                        raise WorkspaceUnavailable("The original approved project parent is unavailable")
+                if self.expected_directory_identity is not None:
+                    found = self.path.stat(follow_symlinks=False)
+                    if (found.st_dev, found.st_ino) != self.expected_directory_identity:
+                        raise WorkspaceUnavailable("The project directory identity has changed")
             except (OSError, RuntimeError, ValueError):
                 raise WorkspaceUnavailable("The selected project directory is unavailable") from None
         return self
@@ -272,6 +288,8 @@ class Settings:
     subagent_timeout_seconds: float | None = None
     # Trusted local Nexus identity, distinct from the Manager's profile name.
     local_node_id: str | None = None
+    # Approved same-host direct-child directory parents; no access to arbitrary paths.
+    import_roots: Mapping[str, Path] = field(default_factory=dict)
 
     def workspace(self, workspace_id: str) -> Workspace:
         return self.workspaces[workspace_id].require_available()
@@ -355,6 +373,16 @@ class Settings:
     def __post_init__(self) -> None:
         if self.local_node_id is not None and not _NEXUS_NODE.fullmatch(self.local_node_id):
             raise ValueError("LOCAL_NODE_ID must identify the actual local Nexus node")
+        if self.import_roots and (self.local_node_id is None or not self.runtime_enabled):
+            raise ValueError("Directory import requires local Nexus identity and the existing native ledger")
+        for parent in self.import_roots.values():
+            if (parent in (Path("/"), Path.home().resolve())
+                    or ".bioharness" in parent.parts
+                    or (self.scratch_root is not None
+                        and (parent.is_relative_to(self.scratch_root)
+                             or self.scratch_root.is_relative_to(parent)))
+                    or (self.ledger_path is not None and self.ledger_path.resolve().is_relative_to(parent))):
+                raise ValueError("Import parent must be independent from private state and scratch")
         if any(_LOCATOR_ID.fullmatch(key) and w.locator_node_id is None
                for key, w in self.workspaces.items()):
             raise ValueError("Locator workspace ids cannot be reused as legacy directory ids")
@@ -475,6 +503,7 @@ class Settings:
             raise ValueError("BIOHARNESS_WEB_MODEL_WINDOWS must be a JSON object")
         scratch = _directory(get("SCRATCH_ROOT"), "SCRATCH_ROOT") if get("SCRATCH_ROOT") else None
         local_node = get("LOCAL_NODE_ID") or None
+        import_roots = parse_import_roots(get("IMPORT_ROOTS"))
         workspaces = parse_workspaces(get("WORKSPACES"), allow_empty=scratch is not None,
                                       local_node_id=local_node)
         # Credentials must not be located under the ordinary file roots.
@@ -496,6 +525,7 @@ class Settings:
             default_module_hub=parse_default_module_hub(get("DEFAULT_MODULE_HUB"), token_roots),
             scratch_root=scratch,
             local_node_id=local_node,
+            import_roots=import_roots,
             managed_stdio_servers=tuple(name.strip() for name in get("MANAGED_STDIO_SERVERS").split(",")
                                         if name.strip()),
             tool_env_passthrough=tuple(name.strip() for name in get("TOOL_ENV").split(",") if name.strip()),
@@ -694,3 +724,35 @@ def parse_default_module_hub(raw: str, workspaces: Mapping[str, Workspace]) -> H
                            execution_node=entry["node_id"])
     except (OSError, UnicodeError, TypeError, ValueError):
         raise ValueError("Default Modules Hub requires a trusted shared profile and node") from None
+
+
+
+def parse_import_roots(raw: str) -> dict[str, Path]:
+    """Trusted pre-approved direct-child parents, not browser-selected paths.
+
+    An unavailable parent may remain configured after a restart; it will refuse
+    listing/import until restored. Do not create it as a side effect of parsing.
+    """
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise ValueError("IMPORT_ROOTS must be a JSON object") from None
+    if not isinstance(data, dict):
+        raise ValueError("IMPORT_ROOTS must be a JSON object")
+    result: dict[str, Path] = {}
+    for name, value in data.items():
+        if not isinstance(name, str) or not _ID.fullmatch(name):
+            raise ValueError("Invalid approved import parent name")
+        if (not isinstance(value, str) or not value.startswith("/") or value.startswith("//")
+                or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value)):
+            raise ValueError("Import parent requires an absolute canonical Linux directory")
+        parent = Path(value)
+        if (str(parent) != value or ".." in parent.parts
+                or parent in (Path("/"), Path.home().resolve()) or ".bioharness" in parent.parts):
+            raise ValueError("Import parent must be a canonical approved directory")
+        if parent in result.values():
+            raise ValueError("Duplicate approved import parent")
+        result[name] = parent
+    return result
