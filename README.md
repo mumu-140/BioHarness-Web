@@ -2,7 +2,7 @@
 
 BioHarness 的第一方科研工作台。组织研究项目、推进科学问题、查看方法、执行记录、证据与结果。Web 后端直接调用模型 API，不依赖外部 Agent 产品。
 
-**当前状态（2026-12-01 核验）：** GitHub 主线在本轮审计起点为 `4759d9c`（后续可能前进），私有部署 `599b8f2`，服务 Healthy。R3/R4.1 Web 工程已集成。原生 Subagent 服务启用，提供 OFF/ON/AUTO（默认 AUTO），有三个 v1 通用固定角色和任务级动态委派；真实 ON 工作流观察到一个成功的父级 delegation、两个成功的子 Agent，父级读取报告并由 Core 完成交付。历史工程通过不等于独立科学质量；S1 显式 effort/模型真实路由，S5 OFF/ON/AUTO 同条件科研对照、长程恢复、Core 可信计划版本关联和独立 Eval 尚未关闭。Core/Modules/Eval 的权威边界不变，禁止人为资源硬截止。
+**当前唯一生产部署（2026-12-01）：** Web 产品代码版本 c62a52e4dfcf243095f4120ac793309127f3ea3a 已部署并健康运行，正式容器只有一套；Governance 0.1.3 与 Workspace Hub 0.2.3 已统一绑定到单一 Modules Hub（27861），Manager 十种模块各一个有效版本。旧的三套 Governance/Workspace Hub 发行目录及两套 Web 历史发布目录已精准清退，没有旧版本回滚服务。认证 API、三个工作区研究树、已登记证据的历史正文 SHA-256、首页 HTML 和 JavaScript 静态制品均通过真实 HTTP/公开 MCP 核查。既有 Core/Modules 权威边界、科研状态、权限和生产凭据未变。完整浏览器交互、真实模型科研表现、独立 Eval 和未授权的 PPGR 主项目挂载仍未验证；旧 Subagent 真实执行回执属于此前部署的历史证据，不能代替当前版本的独立科研评估。
 
 ## 系统职责
 
