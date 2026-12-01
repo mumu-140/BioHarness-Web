@@ -808,7 +808,7 @@ export async function fetchProjectCandidates(
   rootId: string,
 ): Promise<{ root_id: string; candidates: DirectoryCandidate[]; partial: boolean; truncated: boolean }> {
   return parseJsonOrError(await hostFetch(
-    \`/api/workspace-directories/candidates?root_id=\${encodeURIComponent(rootId)}\`,
+    `/api/workspace-directories/candidates?root_id=${encodeURIComponent(rootId)}`,
   ));
 }
 
@@ -817,7 +817,7 @@ export async function connectProjectDirectory(
   rootId: string,
   directoryName: string,
 ): Promise<ProjectDirectoryResult> {
-  return parseJsonOrError(await hostFetch(\`/api/workspace-directories/\${action}\`, {
+  return parseJsonOrError(await hostFetch(`/api/workspace-directories/${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ root_id: rootId, directory_name: directoryName }),
