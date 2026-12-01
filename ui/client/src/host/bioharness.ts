@@ -88,7 +88,7 @@ export interface BioHarnessMeta {
   service: string;
   workspaces: string[];
   ordinary_chat?: { route: string } | null;
-  workspace_details?: Record<string, { upload_enabled: boolean; history_only?: boolean }>;
+  workspace_details?: Record<string, { upload_enabled: boolean; history_only?: boolean; display_name?: string; location_status?: 'configured' | 'available' | 'unavailable' }>;
   poll_interval_seconds: number;
   tools: Record<string, { command: string; found: boolean }>;
   runtime: {

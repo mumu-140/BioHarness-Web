@@ -209,7 +209,7 @@ class Sources:
 
     def workspace(self, workspace_id: str) -> Workspace:
         try:
-            return self.settings.workspaces[workspace_id]
+            return self.settings.workspace(workspace_id)
         except KeyError:
             raise UnknownWorkspace(workspace_id) from None
 
@@ -220,7 +220,7 @@ class Sources:
         Raises ToolError when the owner's tool could not answer at all. A refusal
         by the owner (unknown scope, ambiguous request, ...) is a snapshot with ok=false.
         """
-        workspace = workspace_id if isinstance(workspace_id, Workspace) else self.workspace(workspace_id)
+        workspace = workspace_id.require_available() if isinstance(workspace_id, Workspace) else self.workspace(workspace_id)
         selector = normalize_selector(view, selector)
         key = (workspace.id, str(workspace.path), view, json.dumps(selector, sort_keys=True))
         hit = self._cache.get(key)
@@ -249,6 +249,7 @@ class Sources:
 
         Server-side use only: it may contain server paths.
         """
+        workspace.require_available()
         owner = VIEWS[view][0]
         if owner == CORE:
             # The Core CLI creates its state directories when they are missing. A

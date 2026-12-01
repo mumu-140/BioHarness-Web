@@ -44,6 +44,7 @@ class CoreHost:
     async def call(self, workspace: Workspace, tool: str, arguments: dict[str, Any]) -> dict:
         """Core's answer to one call. Raises ToolError when there is no answer: for a
         mutating call that means the outcome is unknown, not that nothing happened."""
+        workspace.require_available()
         argv = [self.settings.core_cli, "call", f"--workspace={workspace.path}", tool, "-"]
         if tool not in MUTATING:
             answer = await self.runner.run_json(
@@ -62,6 +63,7 @@ class CoreHost:
         """One Agent-host hook event. No --agent-host is passed: this host is not Claude
         Code, Codex or CodeArts and does not pose as one. A hook never reports failure, so
         its effect is always read back from science_now."""
+        workspace.require_available()
         argv = [self.settings.core_cli, "hook", event, f"--workspace={workspace.path}"]
         # Core keeps one unlocked record per session: its hooks must not overlap.
         async with self._locks[(workspace.id, "session:" + str(payload.get("session_id")))]:
@@ -69,6 +71,7 @@ class CoreHost:
                 argv, payload, empty_ok=True)
 
     async def rules(self, workspace: Workspace) -> str:
+        workspace.require_available()
         if workspace.id not in self._rules:
             argv = [self.settings.core_cli, "rules", f"--workspace={workspace.path}"]
             self._rules[workspace.id] = await self.runner.run_text(argv)
@@ -76,6 +79,7 @@ class CoreHost:
 
     async def tool_specs(self, workspace: Workspace) -> list[ToolSpec]:
         """Core's own definitions of the calls a model may make, as served by its MCP interface."""
+        workspace.require_available()
         if workspace.id not in self._specs:
             argv = [self.settings.core_cli, "mcp", f"--workspace={workspace.path}"]
             listed = await mcp_tools.list_tools(argv, env_passthrough=self.runner.env_passthrough)

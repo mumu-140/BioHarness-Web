@@ -1,6 +1,8 @@
 """Trusted deployment configuration. Nothing here comes from the browser."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 from contextvars import ContextVar
 import os
@@ -14,6 +16,8 @@ from typing import Mapping
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+_NEXUS_NODE = re.compile(r"node_[a-f0-9]{32}")
+_LOCATOR_ID = re.compile(r"loc-[a-z2-7]{52}")
 MIN_TOKEN_LENGTH = 16
 CHAT_ROUTE = "~chat"  # conversation transport, not a research workspace ID
 # Only explicitly verified levels are selectable in this release.
@@ -78,6 +82,19 @@ def current_resource_limits(settings: "Settings") -> SubagentLimits:
 
 
 
+class WorkspaceUnavailable(RuntimeError):
+    """A previously selected local locator is not currently usable."""
+
+
+def locator_id(node_id: str, canonical_path: Path) -> str:
+    # Display name is not execution identity. Full SHA-256 fits the
+    # existing workspace-id contract without exposing the private path.
+    identity = json.dumps([node_id, str(canonical_path)], ensure_ascii=False,
+                          separators=(",", ":")).encode("utf-8")
+    digest = base64.b32encode(hashlib.sha256(identity).digest()).decode("ascii").rstrip("=").lower()
+    return "loc-" + digest
+
+
 @dataclass(frozen=True)
 class Workspace:
     """One canonical research workspace, addressed by an explicit server-side id."""
@@ -90,6 +107,27 @@ class Workspace:
     # Optional explicitly authorized writable directory inside evidence_roots for small research inputs.
     upload_root: Path | None = None
     history_only: bool = False
+    locator_node_id: str | None = None
+    display_name: str | None = None
+
+    def require_available(self) -> Workspace:
+        if self.locator_node_id is not None:
+            try:
+                if self.path.resolve(strict=True) != self.path or not self.path.is_dir():
+                    raise WorkspaceUnavailable("The selected project directory is unavailable")
+            except (OSError, RuntimeError, ValueError):
+                raise WorkspaceUnavailable("The selected project directory is unavailable") from None
+        return self
+
+    @property
+    def location_status(self) -> str:
+        if self.locator_node_id is None:
+            return "configured"
+        try:
+            self.require_available()
+        except WorkspaceUnavailable:
+            return "unavailable"
+        return "available"
 
 
 class ModelWindow(BaseModel):
@@ -232,6 +270,11 @@ class Settings:
     model_windows: Mapping[str, ModelWindow | dict] = field(default_factory=dict)
     subagent_token_budget: int | None = None
     subagent_timeout_seconds: float | None = None
+    # Trusted local Nexus identity, distinct from the Manager's profile name.
+    local_node_id: str | None = None
+
+    def workspace(self, workspace_id: str) -> Workspace:
+        return self.workspaces[workspace_id].require_available()
 
     def default_subagent_limits(self) -> SubagentLimits:
         return SubagentLimits(token_budget=self.subagent_token_budget,
@@ -310,6 +353,19 @@ class Settings:
         return ModelWindow.model_validate(raw) if raw is not None else None
 
     def __post_init__(self) -> None:
+        if self.local_node_id is not None and not _NEXUS_NODE.fullmatch(self.local_node_id):
+            raise ValueError("LOCAL_NODE_ID must identify the actual local Nexus node")
+        if any(_LOCATOR_ID.fullmatch(key) and w.locator_node_id is None
+               for key, w in self.workspaces.items()):
+            raise ValueError("Locator workspace ids cannot be reused as legacy directory ids")
+        imported = [w for w in self.workspaces.values() if w.locator_node_id is not None]
+        for ws in imported:
+            if (ws.locator_node_id != self.local_node_id
+                    or ws.id != locator_id(ws.locator_node_id, ws.path)
+                    or self.workspaces.get(ws.id) is not ws
+                    or any(other is not ws and other.path == ws.path
+                           for other in self.workspaces.values())):
+                raise ValueError("Imported workspace locator conflicts with local identity or an existing workspace")
         if self.scratch_root is not None:
             root = self.scratch_root
             if (root != root.resolve(strict=True) or not root.is_dir()
@@ -418,7 +474,9 @@ class Settings:
         if not isinstance(windows, dict):
             raise ValueError("BIOHARNESS_WEB_MODEL_WINDOWS must be a JSON object")
         scratch = _directory(get("SCRATCH_ROOT"), "SCRATCH_ROOT") if get("SCRATCH_ROOT") else None
-        workspaces = parse_workspaces(get("WORKSPACES"), allow_empty=scratch is not None)
+        local_node = get("LOCAL_NODE_ID") or None
+        workspaces = parse_workspaces(get("WORKSPACES"), allow_empty=scratch is not None,
+                                      local_node_id=local_node)
         # Credentials must not be located under the ordinary file roots.
         token_roots = dict(workspaces)
         if scratch is not None:
@@ -437,6 +495,7 @@ class Settings:
             module_hubs=parse_module_hubs(get("MODULE_HUBS"), workspaces, credential_roots=token_roots),
             default_module_hub=parse_default_module_hub(get("DEFAULT_MODULE_HUB"), token_roots),
             scratch_root=scratch,
+            local_node_id=local_node,
             managed_stdio_servers=tuple(name.strip() for name in get("MANAGED_STDIO_SERVERS").split(",")
                                         if name.strip()),
             tool_env_passthrough=tuple(name.strip() for name in get("TOOL_ENV").split(",") if name.strip()),
@@ -469,9 +528,12 @@ def _directory(raw: object, what: str) -> Path:
     return path
 
 
-def parse_workspaces(raw: str, *, allow_empty: bool = False) -> dict[str, Workspace]:
-    """BIOHARNESS_WEB_WORKSPACES: {"<id>": "<path>"} or
-    {"<id>": {"path": "<path>", "evidence_roots": ["<dir>", ...]}}."""
+def parse_workspaces(raw: str, *, allow_empty: bool = False,
+                     local_node_id: str | None = None) -> dict[str, Workspace]:
+    """Existing explicit workspace configuration; a locator entry is an
+    operator-provisioned import of a previously identified same-node directory.
+    It is not a browser path selector or a new registration store.
+    """
     if not raw:
         if allow_empty:
             return {}
@@ -488,9 +550,34 @@ def parse_workspaces(raw: str, *, allow_empty: bool = False) -> dict[str, Worksp
         if not _ID.fullmatch(workspace_id):
             raise ValueError(f"workspace id '{workspace_id}' is not a short identifier")
         spec = {"path": value} if isinstance(value, str) else value
-        if not isinstance(spec, dict) or set(spec) - {"path", "evidence_roots", "upload_root", "history_only"}:
+        if not isinstance(spec, dict) or set(spec) - {"path", "locator", "evidence_roots", "upload_root", "history_only"}:
             raise ValueError(f"workspace '{workspace_id}' must be a path or an object")
-        path = _directory(spec.get("path"), f"workspace '{workspace_id}' path")
+        locator = spec.get("locator")
+        label = None
+        node_id = None
+        if "locator" in spec:
+            if ("path" in spec or not isinstance(locator, dict)
+                    or set(locator) != {"node_id", "canonical_path"}):
+                raise ValueError("Imported workspace requires an exact locator instead of path")
+            node_id = locator["node_id"]
+            if (not isinstance(node_id, str) or not _NEXUS_NODE.fullmatch(node_id)
+                    or node_id != local_node_id):
+                # Do not even resolve a foreign node's path on this host.
+                raise ValueError("Imported workspace locator is not on the configured local Nexus node")
+            value = locator["canonical_path"]
+            if (not isinstance(value, str) or not value.startswith("/") or value.startswith("//")
+                    or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value)):
+                raise ValueError("Imported workspace needs a canonical absolute directory")
+            path = Path(value)
+            if (str(path) != value or ".." in path.parts or ".bioharness" in path.parts
+                    or path in (Path("/"), Path.home().resolve())):
+                raise ValueError("Imported workspace needs a canonical project directory")
+            # Persist the exact previously observed identity even if the
+            # directory is temporarily unavailable. Recheck before each use.
+            label = workspace_id
+            workspace_id = locator_id(node_id, path)
+        else:
+            path = _directory(spec.get("path"), f"workspace '{workspace_id}' path")
         extra = spec.get("evidence_roots", [])
         if not isinstance(extra, list):
             raise ValueError(f"workspace '{workspace_id}' evidence_roots must be a list")
@@ -517,9 +604,14 @@ def parse_workspaces(raw: str, *, allow_empty: bool = False) -> dict[str, Worksp
         history_only = spec.get("history_only", False)
         if type(history_only) is not bool:
             raise ValueError("history_only must be a boolean")
+        if workspace_id in workspaces:
+            raise ValueError("Duplicate workspace identity")
+        if any(other.path == path and (node_id is not None or other.locator_node_id is not None)
+               for other in workspaces.values()):
+            raise ValueError("Directory already has a workspace identity; preserve its existing binding")
         workspaces[workspace_id] = Workspace(
             id=workspace_id, path=path, evidence_roots=roots, upload_root=upload_root,
-            history_only=history_only
+            history_only=history_only, locator_node_id=node_id, display_name=label
         )
     return workspaces
 

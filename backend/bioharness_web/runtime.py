@@ -23,7 +23,7 @@ from .cli import ToolError
 from .core import BEGIN_TOOL, MODEL_TOOLS, MUTATING, CoreHost
 from .ledger import Ledger, RunActive, bounded
 from .provider import ModelClient, ProviderError, ToolCall, ToolSpec, context_tokens
-from .settings import CHAT_ROUTE, HubEndpoint, ModelSettings, Settings, SubagentLimits, Workspace, current_resource_limits, active_resource_limits
+from .settings import CHAT_ROUTE, HubEndpoint, ModelSettings, Settings, SubagentLimits, Workspace, WorkspaceUnavailable, current_resource_limits, active_resource_limits
 
 
 def run_strategies(settings: Settings) -> list[dict[str, Any]]:
@@ -211,7 +211,10 @@ class Runtime:
                 return workspace
             except (OSError, ValueError):
                 raise RuntimeRefusal("SCRATCH_UNAVAILABLE", "The ordinary chat directory is unavailable", 503) from None
-        return self.settings.workspaces[conversation["workspace"]]
+        try:
+            return self.settings.workspace(conversation["workspace"])
+        except WorkspaceUnavailable:
+            raise RuntimeRefusal("WORKSPACE_UNAVAILABLE", "The selected project directory is unavailable", 503) from None
 
     def conversation_directory(self, workspace_id: str, conversation_id: str, *, initialize=False) -> Workspace:
         conversation = self._conversation(workspace_id, conversation_id)
@@ -224,7 +227,10 @@ class Runtime:
 
     def request_directory(self, workspace_id: str, request_id: str | None) -> Workspace:
         if workspace_id != CHAT_ROUTE:
-            return self.settings.workspaces[workspace_id]
+            try:
+                return self.settings.workspace(workspace_id)
+            except WorkspaceUnavailable:
+                raise RuntimeRefusal("WORKSPACE_UNAVAILABLE", "The selected project directory is unavailable", 503) from None
         if not request_id:
             raise RuntimeRefusal("REQUEST_REQUIRED", "Name the scratch research request explicitly.", 422)
         matches = [c for c in self.ledger.conversations(workspace_id) if c["request_id"] == request_id]
@@ -240,6 +246,8 @@ class Runtime:
         return conversation
 
     def create(self, workspace_id: str) -> dict:
+        if workspace_id != CHAT_ROUTE:
+            self.settings.workspace(workspace_id)
         return self.ledger.create_conversation(workspace_id)
 
     def invocations(self, workspace_id: str, conversation_id: str,

@@ -296,7 +296,7 @@ def create_runtime_router(
             try:
                 validated_attachments = await asyncio.to_thread(
                     inputs.validate_attachments,
-                    settings.workspaces[workspace_id],
+                    settings.workspace(workspace_id),
                     [a.model_dump(exclude_none=True) for a in body.attachments],
                 )
             except inputs.InputError as err:
@@ -485,7 +485,9 @@ def create_router(
             "workspaces": sorted(settings.workspaces),
             "ordinary_chat": {"route": CHAT_ROUTE} if runtime is not None and settings.scratch_root is not None else None,
             "workspace_details": {
-                ws_id: {"upload_enabled": ws.upload_root is not None, "history_only": ws.history_only}
+                ws_id: {"upload_enabled": ws.upload_root is not None, "history_only": ws.history_only,
+                        **({"display_name": ws.display_name or ws_id,
+                            "location_status": ws.location_status} if ws.locator_node_id else {})}
                 for ws_id, ws in sorted(settings.workspaces.items())
             },
             "poll_interval_seconds": settings.poll_interval_seconds,

@@ -71,6 +71,7 @@ The service needs Python 3.12+, the built frontend and the public `bioharness-ho
 | Variable | Meaning |
 |---|---|
 | `BIOHARNESS_WEB_WORKSPACES` | JSON object mapping existing research workspace ids to actual directories; object entries may set `history_only: true` for historical read/resume without new Core requests. May be empty when SCRATCH_ROOT is configured. |
+| `BIOHARNESS_WEB_LOCAL_NODE_ID` | Optional exact local Nexus `node_...` identity, required only when importing a verified locator below. Not a Manager profile name, credential, or additional access grant. |
 | `BIOHARNESS_WEB_ACCESS_TOKEN` | Required, at least 16 characters. Every data route needs it. |
 | `BIOHARNESS_WEB_HOST`, `BIOHARNESS_WEB_PORT` | Default `127.0.0.1:8080`. Keep loopback and reach it through an SSH tunnel or an authenticated HTTPS reverse proxy. |
 | `BIOHARNESS_WEB_STATIC_DIR` | Directory of the built adopted frontend (`ui/client/dist`). |
@@ -80,6 +81,17 @@ The service needs Python 3.12+, the built frontend and the public `bioharness-ho
 | `BIOHARNESS_WEB_LITERATURE_CLI`, `_PAPERSEEK_CLI`, `_PAPERSEARCH_CLI`, `_STATISTICS_CLI`, `_PROTEIN_CLI` | Optional commands of the legacy (non-Manager) domain-module adapters; default to `bioharness-literature`, `paperseek`, `paper-search`, `bioharness-statistics-report-binding`, `bioharness-protein-methods` on PATH. A workspace with a configured Module Hub uses the Manager's verified CLI bindings instead. |
 | `BIOHARNESS_WEB_MAX_UPLOAD_BYTES` | Optional soft observation for research-input uploads (positive integer); unset means no threshold. Uploads are enabled only for a workspace whose object form sets `upload_root` (an existing directory inside its `evidence_roots`, not under `.bioharness`). |
 | `BIOHARNESS_MODULES_ROOT` | Optional legacy module release root read by the module workbench for installed-release metadata; default `~/.local/share/bioharness-modules`. It is not the Manager root. |
+
+**Operator-mediated same-host project import.** The existing trusted `BIOHARNESS_WEB_WORKSPACES` mapping is still the explicit approved-directory list. An operator first uses Workspace Hub 0.2.3 `workspace_identify` on the authorized node and copies its returned `locator` object into an entry, instead of a path. For example (illustrative node and directory):
+
+```json
+{"PPGR":{"locator":{"node_id":"node_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canonical_path":"/approved/projects/PPGR"}}}
+```
+
+The local node must match the explicitly configured `BIOHARNESS_WEB_LOCAL_NODE_ID`; a remote directory is never resolved on this host. The same canonical node/path yields an opaque stable `loc-...` Web route ID (base32 SHA-256 of the pair) and the configured key is its display name. This reuses the existing ledger conversation/workspace/request association, not another project registry. Changing a display name preserves the route; changing the location does not silently redirect history. Keep the old locator entry if historical navigation is required. Existing path-only IDs and `history_only` entries remain unchanged; do not import a second identity for a previously configured directory. Existing default shared Modules Hub can serve this actual directory if it is already inside the Hub's independently authorized execution roots; explicit Module bindings still refer to their actual Web workspace ID. Do not copy Nexus operator credentials into Web.
+
+An imported location stays listed when unavailable; every new Core/owner read and run admission rechecks the exact canonical directory and refuses a missing or redirected path rather than creating it or using another directory. The browser sees a display label and availability, not the private absolute path or Nexus credential. No write-access, mount or remote executor is inferred from directory availability. This is the first same-host import/binding increment; dynamic browser import/create, remote discovery display, mount/dispatch and promotion remain later in the existing R4 lifecycle route. Production deployment changes require separate approval.
+
 
 The native runtime is off unless all of the following are set; the read side is unaffected.
 

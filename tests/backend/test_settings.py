@@ -86,3 +86,76 @@ def test_the_runtime_needs_the_model_and_the_ledger_together(tmp_path):
     assert ready.tool_env_passthrough == ("HTTPS_PROXY", "NO_PROXY")
     with pytest.raises(ValueError, match="MCP"):
         Settings.from_env(env(tmp_path, BIOHARNESS_WEB_MCP_SERVERS='{"gov": "not-a-list"}'))
+
+
+LOCAL_NODE = "node_" + "a" * 32
+OTHER_NODE = "node_" + "b" * 32
+
+
+def locator_config(tmp_path, entries, node=LOCAL_NODE):
+    return Settings.from_env(env(tmp_path, BIOHARNESS_WEB_WORKSPACES=json.dumps(entries),
+                                 BIOHARNESS_WEB_LOCAL_NODE_ID=node))
+
+
+def locator_entry(path, node=LOCAL_NODE, **kwargs):
+    return {"locator":{"node_id":node,"canonical_path":str(path)}, **kwargs}
+
+
+def test_existing_locator_is_a_stable_selection_not_a_new_project(tmp_path):
+    project = tmp_path/"PPGR"; project.mkdir()
+    old = tmp_path/"history"; old.mkdir()
+    original = project/"README.md"; original.write_bytes(b"existing project")
+    a = locator_config(tmp_path, {"PPGR":locator_entry(project),"old":{"path":str(old),"history_only":True}})
+    b = locator_config(tmp_path, {"renamed":locator_entry(project),"old":{"path":str(old),"history_only":True}})
+    aid = next(k for k in a.workspaces if k!="old")
+    assert aid in b.workspaces and a.workspace(aid).path==project
+    assert a.workspace(aid).display_name=="PPGR" and b.workspace(aid).display_name=="renamed"
+    assert a.workspace("old").history_only
+    assert a.workspace(aid).location_status=="available"
+    assert original.read_bytes()==b"existing project"
+    assert sorted(p.name for p in project.iterdir())==["README.md"]
+    # A different node/path is a different identity; never interpret another
+    # node's directory as a local path even if it exists here.
+    other = tmp_path/"another"; other.mkdir()
+    c = locator_config(tmp_path, {"PPGR":locator_entry(other)})
+    d = locator_config(tmp_path, {"PPGR":locator_entry(project,OTHER_NODE)}, node=OTHER_NODE)
+    assert aid not in c.workspaces and aid not in d.workspaces
+    with pytest.raises(ValueError,match="cannot be reused"):
+        locator_config(tmp_path,{aid:str(other)})
+    with pytest.raises(ValueError,match="local Nexus node"):
+        locator_config(tmp_path, {"foreign":locator_entry(project,OTHER_NODE)})
+    with pytest.raises(ValueError,match="local Nexus node"):
+        Settings.from_env(env(tmp_path, BIOHARNESS_WEB_WORKSPACES=json.dumps({"PPGR":locator_entry(project)})))
+
+
+def test_import_does_not_create_missing_directories_or_follow_changed_alias(tmp_path):
+    from bioharness_web.settings import WorkspaceUnavailable
+    project=tmp_path/"PPGR"; project.mkdir()
+    cfg=locator_config(tmp_path,{"PPGR":locator_entry(project)})
+    wid=next(iter(cfg.workspaces))
+    project.rename(tmp_path/"moved")
+    assert cfg.workspaces[wid].location_status=="unavailable"
+    with pytest.raises(WorkspaceUnavailable):
+        cfg.workspace(wid)
+    # Restart can keep the historical locator without allocating the path.
+    restarted=locator_config(tmp_path,{"PPGR":locator_entry(project)})
+    assert wid in restarted.workspaces and not project.exists()
+    project.symlink_to(tmp_path/"moved",target_is_directory=True)
+    assert restarted.workspaces[wid].location_status=="unavailable"
+    with pytest.raises(WorkspaceUnavailable):
+        restarted.workspace(wid)
+    assert not (tmp_path/"moved"/".bioharness").exists()
+
+
+def test_duplicate_and_malformed_locator_entries_are_refused(tmp_path):
+    project=tmp_path/"PPGR"; project.mkdir()
+    for entries in (
+        {"a":locator_entry(project),"b":locator_entry(project)},
+        {"old":str(project),"new":locator_entry(project)},
+        {"PPGR":locator_entry(project,path=str(project))},
+        {"PPGR":locator_entry(project,history_only="true")},
+        {"PPGR":locator_entry(project/".."/"PPGR")},
+        {"PPGR":locator_entry(project/".bioharness")},
+    ):
+        with pytest.raises(ValueError):
+            locator_config(tmp_path,entries)

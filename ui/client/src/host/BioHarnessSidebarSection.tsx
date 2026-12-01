@@ -394,7 +394,7 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
               {chatRoute && <option value={chatRoute}>{tr('普通聊天', 'Chat')}</option>}
               {workspaces.map((ws) => (
                 <option key={ws} value={ws}>
-                  {meta?.workspace_details?.[ws]?.history_only ? tr('历史：', 'History: ') : tr('研究：', 'Research: ')}{ws}
+                  {meta?.workspace_details?.[ws]?.history_only ? tr('历史：', 'History: ') : tr('研究：', 'Research: ')}{meta?.workspace_details?.[ws]?.display_name ?? ws}{meta?.workspace_details?.[ws]?.location_status === 'unavailable' ? tr('（目录不可用）', ' (directory unavailable)') : ''}
                 </option>
               ))}
             </BioHarnessSelect>

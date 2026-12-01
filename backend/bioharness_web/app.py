@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -20,7 +20,7 @@ from .ledger import Ledger
 from .model_config import ModelConfigStore, create_model_settings_router
 from .provider import ModelClient
 from .runtime import Runtime
-from .settings import Settings
+from .settings import Settings, WorkspaceUnavailable
 from .sources import Sources
 
 SESSION_COOKIE = "bhweb_session"
@@ -180,6 +180,12 @@ def create_app(
     app = FastAPI(title="BioHarness Research Workspace", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runtime = runtime
+
+    @app.exception_handler(WorkspaceUnavailable)
+    async def unavailable_workspace(_request: Request, _error: WorkspaceUnavailable):
+        return JSONResponse(status_code=503, headers={"Cache-Control": "no-store"},
+                            content={"detail": {"origin": "web", "code": "WORKSPACE_UNAVAILABLE",
+                                                "message": "The selected project directory is unavailable"}})
 
     resolved_static_dir = _resolve_static_dir(static_dir)
     static_root = resolved_static_dir.resolve() if resolved_static_dir is not None else None
