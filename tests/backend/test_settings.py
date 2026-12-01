@@ -159,3 +159,26 @@ def test_duplicate_and_malformed_locator_entries_are_refused(tmp_path):
     ):
         with pytest.raises(ValueError):
             locator_config(tmp_path,entries)
+
+
+def test_imported_locator_uses_existing_shared_profile_without_new_registration(tmp_path):
+    from dataclasses import replace
+    from bioharness_web.settings import HubEndpoint
+    a=tmp_path/"PPGR"; b=tmp_path/"DAP"; a.mkdir(); b.mkdir()
+    configured=locator_config(tmp_path,{"PPGR":locator_entry(a),"DAP":locator_entry(b)})
+    profile=HubEndpoint("http://127.0.0.1:27861/mcp", "a"*32,
+                        "shared-profile", "b"*32, execution_node="existing-manager-node")
+    settings=replace(configured,default_module_hub=profile,
+                     mcp_servers={"external":("external-provider",),"old-managed":("old",)},
+                     managed_stdio_servers=("old-managed",))
+    for wid in settings.workspaces:
+        workspace=settings.workspace(wid)
+        routes=settings.module_servers(workspace)
+        assert set(routes)=={"bioharness-modules","external"}
+        endpoint=routes["bioharness-modules"]
+        assert endpoint.manager_workspace_id=="shared-profile"
+        assert endpoint.execution_node=="existing-manager-node"
+        assert endpoint.execution_path==str(workspace.path)
+        assert workspace.locator_node_id==LOCAL_NODE
+    assert profile.execution_path is None and not settings.module_hubs
+    assert not (a/".bioharness").exists() and not (b/".bioharness").exists()
