@@ -155,7 +155,28 @@ With the runtime on, the service keeps the technical ledger and server-side mode
 
 A new workspace needs Core state before its read views work: run `bioharness-host init` in it (writes only the optional `config.toml`) and then `bioharness-host doctor`, or start the first question from Web, which creates `.bioharness/{requests,evidence,sessions}` through Core. Without a model the service still serves the read side; tests and local trials use the scripted OpenAI-compatible stand-in `tests/support/fake_openai.py` as `BIOHARNESS_WEB_MODEL_BASE_URL`. Unset proxy variables (`http_proxy`, `HTTPS_PROXY`, `ALL_PROXY`, ...) or set `NO_PROXY=127.0.0.1,localhost` when the model endpoint or Module Hub is on loopback.
 
-Start it with `python -m bioharness_web`. Configured directories are replaced by `$WORKSPACE` and `$EVIDENCE_ROOT_n` in responses. A recorded evidence file outside them is shown by file name only (`$OUTSIDE_CONFIGURED_ROOTS/name`) and cannot be previewed. Free text written by a model or a tool (summaries, instructions) and the content of a previewed evidence file are shown as recorded and are not scanned for paths. Core state of any workspace is never previewed, even when it lies under a configured evidence root. The single shared token is adequate for one trusted operator on a private network, not for multiple users: it does not expire, sign-in attempts are not rate limited, and the session cookie is marked Secure only when the service itself sees HTTPS (run it behind the proxy with forwarded-scheme support, or keep it on loopback). The Core and Governance commands are started with a reduced environment and never receive the token. The V1 container files were removed with the PostgreSQL service. The private managed deployment below uses a pinned base image and read-only installed-release mounts; it is not a published portable application image.
+Start it with `python -m bioharness_web`. Configured directories are replaced by `$WORKSPACE` and `$EVIDENCE_ROOT_n` in responses. A recorded evidence file outside them is shown by file name only (`$OUTSIDE_CONFIGURED_ROOTS/name`) and cannot be previewed. Free text written by a model or a tool (summaries, instructions) and the content of a previewed evidence file are shown as recorded and are not scanned for paths. Core state of any workspace is never previewed, even when it lies under a configured evidence root. The single shared token is adequate for one trusted operator on a private network, not for multiple users: it does not expire, sign-in attempts are not rate limited, and the session cookie is marked Secure only when the service itself sees HTTPS (run it behind the proxy with forwarded-scheme support, or keep it on loopback). The Core and Governance commands are started with a reduced environment and never receive the token.
+
+**Recorded historical text (Governance 0.1.3 and later, opt-in).** The evidence view now has a
+separate, authenticated GET \`/api/workspaces/{id}/evidence-history\` with the *same exact*
+\`request_id\`, 1-based \`submission_index\`, \`evidence_id\` and \`sha256\` query anchor as
+the existing preview. The user must request it explicitly in the Evidence detail panel;
+Web calls the already-installed public Project Governance \`governance_evidence\`
+\`include_content=true\` (or public CLI \`--include-content\`) using the verified actual
+workspace. Governance itself reads the existing Core snapshot; Web never opens Core
+private state, copies an old response into its Ledger or replays Core work. The result
+can be \`AVAILABLE\`, \`NOT_SNAPSHOTTED\`, \`UNAVAILABLE\`, \`MISMATCH\`,
+\`UNSUPPORTED_FORMAT\` or \`TOO_LARGE\`. Web independently checks that any returned
+UTF-8 bytes hash to the exact recorded SHA; any invalid owner response fails closed.
+The displayed saved text is *not* the live/current-file preview; a changed current
+file must not replace the saved version, and any snapshot content identity is not
+independent scientific verification. The route is no-store and does not accept
+an arbitrary filesystem path. An older Governance installation that does not
+support the explicit option remains unavailable, never a silent live-file fallback.
+The operator must separately install/enable the tested Governance release before
+claiming live historical-content availability; this source change is not production
+activation.
+ The V1 container files were removed with the PostgreSQL service. The private managed deployment below uses a pinned base image and read-only installed-release mounts; it is not a published portable application image.
 
 The authorized private deployment described below supersedes this document's former planning-only/no-deployment status; it does not authorize public exposure or imply scientific acceptance.
 

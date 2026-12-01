@@ -52,6 +52,7 @@ import { useBhText } from './i18n';
 import { matchesSnapshot, resolveBoundConversation, useScientificRoutePages } from './scientificViews';
 import BioHarnessRequestHeader from './BioHarnessRequestHeader';
 import BioHarnessPdfViewer from './BioHarnessPdfViewer';
+import BioHarnessHistoricalEvidence from './BioHarnessHistoricalEvidence';
 
 const BioHarnessEvidenceTable = lazy(() => import('./BioHarnessEvidenceTable'));
 const BioHarnessEvidenceCodeViewer = lazy(() => import('./BioHarnessEvidenceCodeViewer'));
@@ -492,6 +493,15 @@ const BioHarnessEvidenceRoute = memo(function BioHarnessEvidenceRoute() {
                   </div>
                 </div>
               )}
+
+              {/* Explicit historical-owner read; live-file preview remains a separate view. */}
+              <BioHarnessHistoricalEvidence
+                key={JSON.stringify([service, workspace, activeAnchor])}
+                service={service}
+                workspace={workspace}
+                anchor={activeAnchor}
+                name={displayName}
+              />
 
               {/* Viewer dispatch */}
               {previewQuery.isLoading ? (

@@ -35,7 +35,7 @@ VIEWS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "evidence": (GOVERNANCE, ("request_id", "submission_index", "evidence_id", "sha256"), ()),
 }
 _INTEGERS = {"limit", "offset", "submission_index"}
-_FLAGS = {"include_descendants", "include_related"}
+_FLAGS = {"include_descendants", "include_related", "include_content"}
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 # Core lists at most this many open requests in its ambiguity answer.
 CORE_OPEN_LISTING = 20

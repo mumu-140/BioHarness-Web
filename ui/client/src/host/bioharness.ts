@@ -453,6 +453,20 @@ export interface EvidencePreview {
   content: string | null;
 }
 
+export type HistoricalContentStatus = 'AVAILABLE' | 'NOT_SNAPSHOTTED' | 'UNAVAILABLE' |
+  'MISMATCH' | 'UNSUPPORTED_FORMAT' | 'TOO_LARGE';
+
+export interface HistoricalEvidenceResponse {
+  ok: boolean;
+  selector: Record<string, unknown>;
+  content_status?: HistoricalContentStatus;
+  content?: string | null;
+  recorded_reference?: string;
+  snapshot_integrity?: string;
+  source_note?: string | null;
+  error?: { origin: string; code: string | null; message: string };
+}
+
 export interface EvidencePreviewResponse {
   ok: boolean;
   selector: Record<string, unknown>;
@@ -698,6 +712,9 @@ export const bhKeys = {
       anchor.evidence_id,
       anchor.sha256,
     ] as const,
+  evidenceHistory: (service: string, workspace: string, anchor: EvidenceAnchor) =>
+    ['bh', service, workspace, 'evidence-history',
+      anchor.request_id, anchor.submission_index, anchor.evidence_id, anchor.sha256] as const,
   evidenceTable: (
     service: string,
     workspace: string,
@@ -1483,6 +1500,15 @@ export async function fetchEvidencePreview(
   const url = `/api/workspaces/${encodeURIComponent(workspace)}/evidence-preview?${evidenceAnchorParams(anchor).toString()}`;
   const res = await hostFetch(url, { headers: { Accept: 'application/json' } });
   return parseJsonOrError<EvidencePreviewResponse>(res);
+}
+
+export async function fetchEvidenceHistory(
+  workspace: string,
+  anchor: EvidenceAnchor,
+): Promise<HistoricalEvidenceResponse> {
+  const url = `/api/workspaces/${encodeURIComponent(workspace)}/evidence-history?${evidenceAnchorParams(anchor).toString()}`;
+  const res = await hostFetch(url, { headers: { Accept: 'application/json' } });
+  return parseJsonOrError<HistoricalEvidenceResponse>(res);
 }
 
 export async function fetchEvidenceTable(

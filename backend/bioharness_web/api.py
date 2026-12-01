@@ -4,6 +4,7 @@ from __future__ import annotations
 from .settings import current_resource_limits
 
 import asyncio
+import hashlib
 import os
 import shutil
 import tempfile
@@ -1077,6 +1078,55 @@ def create_router(
             "snapshot_integrity": raw.get("snapshot_integrity"),
             "source_note": raw.get("note"),
             "preview": {**redact(result), "content": content},
+        }
+
+    @router.get("/workspaces/{workspace_id}/evidence-history")
+    async def evidence_history(
+        workspace_id: str,
+        request_id: str,
+        submission_index: int,
+        evidence_id: str,
+        sha256: str,
+    ):
+        """Explicit owner-backed historical UTF-8 read; never a live-file fallback."""
+        try:
+            workspace = (runtime.request_directory(workspace_id, request_id)
+                         if workspace_id == CHAT_ROUTE and runtime is not None
+                         else sources.workspace(workspace_id))
+            selector = normalize_selector("evidence", dict(
+                request_id=request_id, submission_index=submission_index,
+                evidence_id=evidence_id, sha256=sha256))
+            raw = await sources.raw(workspace, "evidence",
+                                    {**selector, "include_content": True})
+        except RuntimeRefusal as error:
+            raise _refusal(error) from None
+        except (UnknownWorkspace, SelectorError, ToolError) as error:
+            raise _http_error(error) from None
+        redact = path_redactor(workspace)
+        if not raw or raw.get("ok") is not True:
+            return {"ok": False, "selector": selector,
+                    "error": redact(source_error(GOVERNANCE, raw or {}))}
+        item = raw.get("evidence")
+        status = raw.get("content_status")
+        content = raw.get("content")
+        statuses = {"AVAILABLE", "NOT_SNAPSHOTTED", "UNAVAILABLE",
+                    "MISMATCH", "UNSUPPORTED_FORMAT", "TOO_LARGE"}
+        if (raw.get("recorded_reference") != "MATCH" or not isinstance(item, dict)
+                or item.get("id") != evidence_id or item.get("sha256") != sha256
+                or status not in statuses or
+                (status == "AVAILABLE" and
+                 (not isinstance(content, str) or
+                  raw.get("snapshot_integrity") != "MATCH" or
+                  hashlib.sha256(content.encode("utf-8")).hexdigest() != sha256)) or
+                (status != "AVAILABLE" and content is not None)):
+            raise HTTPException(502, {"origin": "web", "code": "OWNER_HISTORY_INVALID",
+                                      "message": "Owner historical text response could not be verified"})
+        return {
+            "ok": True, "selector": selector, "content_status": status,
+            "content": content if status == "AVAILABLE" else None,
+            "recorded_reference": raw["recorded_reference"],
+            "snapshot_integrity": raw.get("snapshot_integrity"),
+            "source_note": redact(raw.get("note")),
         }
 
     @router.api_route("/workspaces/{workspace_id}/evidence-content", methods=["GET", "HEAD"])
