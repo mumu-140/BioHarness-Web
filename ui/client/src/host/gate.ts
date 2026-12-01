@@ -15,6 +15,11 @@ const APPROVED_API: Array<{ method: string; path: RegExp }> = [
   { method: 'GET', path: /^\/api\/health$/ },
   { method: 'GET', path: /^\/api\/meta$/ },
   { method: 'POST', path: /^\/api\/session$/ },
+  /* Project directory picker: approved-root listing, one-level candidates, import & create */
+  { method: 'GET', path: /^\/api\/workspace-directories\/roots$/ },
+  { method: 'GET', path: /^\/api\/workspace-directories\/candidates$/ },
+  { method: 'POST', path: /^\/api\/workspace-directories\/import$/ },
+  { method: 'POST', path: /^\/api\/workspace-directories\/create$/ },
   /* Step 3: R2 Model Configuration Center */
   { method: 'GET', path: /^\/api\/settings\/models$/ },
   { method: 'PUT', path: /^\/api\/settings\/models$/ },

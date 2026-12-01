@@ -134,3 +134,62 @@ def test_scientific_chat_reuses_core_cycle_and_continuation(tmp_path):
         assert len([e for e in h.events(cid) if e["type"] == "operation.started"
                     and e["data"].get("name") == "science_begin"]) == 1
         assert all(e["state"] == "FINISHED" for e in finished(h.events(cid)))
+
+
+def test_greeting_continues_when_core_rules_cannot_be_read(host):
+    """An unavailable Core does not fail ordinary chat; research entry is withheld honestly."""
+    from bioharness_web.cli import ToolError
+
+    app, runtime, root = host
+    runtime.core.rules = AsyncMock(side_effect=ToolError("TOOL_NOT_FOUND", "no Core CLI (fixture)"))
+    seen = {}
+
+    async def model_turn(**kw):
+        seen["tools"] = [spec.name for spec in kw["tools"]]
+        seen["instructions"] = kw["instructions"]
+        await kw["on_text"]("hello")
+        return Turn("hello", [], "fixture", "stop")
+
+    runtime.model.turn = model_turn
+    runtime.model.snapshot = lambda: runtime.model
+    with TestClient(app) as client:
+        created = client.post(CHAT + "/conversations", headers=AUTH, json={"text": "hello"})
+        assert created.status_code == 201, created.text
+        body = created.json()
+
+        async def wait():
+            import asyncio
+            await asyncio.gather(*tuple(runtime._tasks.values()))
+        client.portal.call(wait)
+        assert runtime.ledger.run(body["run_id"])["state"] == "FINISHED"
+        cid = body["conversation"]["id"]
+        assert runtime.ledger.conversation(cid)["request_id"] is None
+        # No research entry is offered while Core's rules are unreadable, and the
+        # model is told to say so rather than do unrecorded science.
+        assert "science_begin" not in seen["tools"]
+        assert "research cannot start" in seen["instructions"]
+        notices = [e["data"] for e in runtime.ledger.events(cid) if e["type"] == "notice"]
+        assert any(n.get("code") == "CORE_RULES_UNAVAILABLE" and "TOOL_NOT_FOUND" in n["text"]
+                   for n in notices), notices
+        assert list(root.iterdir()) == []
+        runtime.core.call.assert_not_called()
+
+
+def test_begin_candidates_never_return_server_paths(host):
+    app, runtime, root = host
+    with TestClient(app) as client:
+        cid = client.post(CHAT + "/conversations", headers=AUTH, json={}).json()["conversation"]["id"]
+        private = root / cid
+        runtime.begin_candidates = AsyncMock(return_value=(
+            [{"request_id": "req-1", "question": f"analyse {private}/inputs/data.csv",
+              "question_match": "EXACT",
+              "evidence": [{"kind": "file", "source": "/srv/private/elsewhere/table.tsv"}]}],
+            {"listed": 1, "may_be_incomplete": False, "source_message": f"Core store at {private}/.bioharness"},
+        ))
+        response = client.get(f"{CHAT}/conversations/{cid}", headers=AUTH)
+        assert response.status_code == 200, response.text
+        text = response.text
+        assert str(root) not in text and "/srv/private" not in text
+        body = response.json()
+        assert body["begin_candidates"][0]["question"] == "analyse $WORKSPACE/inputs/data.csv"
+        assert body["open_listing"]["source_message"] == "Core store at $WORKSPACE/.bioharness"

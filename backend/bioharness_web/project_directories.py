@@ -5,6 +5,7 @@ browser, no remote dispatch. Core alone writes scientific request history.
 """
 from __future__ import annotations
 
+import logging
 import os
 import stat
 from dataclasses import replace
@@ -13,6 +14,8 @@ from typing import Any
 
 from .ledger import Ledger
 from .settings import Settings, Workspace, WorkspaceUnavailable, locator_id
+
+log = logging.getLogger(__name__)
 
 _DOC_NAMES = ("README.md", "PROJECT_BRIEF.md", "AGENTS.md")
 _DIR_FLAGS = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
@@ -101,16 +104,37 @@ def restore_connections(settings: Settings, ledger: Ledger) -> Settings:
     """Rehydrate only technical bindings; an unapproved old root is unavailable.
 
     Missing/moved paths remain in the technical list for historical navigation,
-    never silently rebase the old locator to another folder.
+    never silently rebase the old locator to another folder. A conflicting or
+    stale row degrades only its own workspace (listed as unavailable with a
+    diagnostic, never executed, never redirected); it does not stop the service.
     """
     connected = dict(settings.workspaces)
     for row in ledger.workspace_connections():
         path = Path(row["canonical_path"])
         node = row["node_id"]
         wid = row["workspace_id"]
-        if (node != settings.local_node_id or locator_id(node, path) != wid
-                or wid in connected or any(w.path == path for w in connected.values())):
-            raise ValueError("Conflicting persistent Web workspace connection")
+        if wid in connected:
+            # Already configured under the same id (for example a static locator
+            # entry); the configured entry stays authoritative.
+            log.warning("Persistent workspace connection %s duplicates a configured workspace; "
+                        "kept the configured entry", wid)
+            continue
+        diagnostic = None
+        if node != settings.local_node_id:
+            diagnostic = "The project connection was recorded for another node identity"
+        elif locator_id(node, path) != wid:
+            diagnostic = "The recorded project locator does not match its directory"
+        elif any(w.path == path and w.connection_diagnostic is None for w in connected.values()):
+            diagnostic = "The recorded project directory conflicts with another workspace"
+        if diagnostic is not None:
+            log.warning("Persistent workspace connection %s is unavailable: %s", wid, diagnostic)
+            connected[wid] = Workspace(
+                wid, path, (path,), history_only=False, locator_node_id=node,
+                display_name=row["display_name"], connected_parent=None,
+                expected_directory_identity=(row["device_id"], row["inode"]),
+                connection_authorized=False, connection_diagnostic=diagnostic,
+            )
+            continue
         root = settings.import_roots.get(row["root_id"])
         authorized = root is not None and path.parent == root
         connected[wid] = Workspace(
@@ -167,7 +191,18 @@ class ProjectDirectories:
                 (current.st_dev, current.st_ino) != (st.st_dev, st.st_ino)):
             raise DirectoryError(409, "DIRECTORY_CHANGED", "Project path changed before connection")
         missing = _missing_docs(child_fd)
+        # Check-then-add under the table's writer lock: two concurrent imports
+        # of one folder must not both register it. Readers keep iterating the
+        # previous snapshot meanwhile (copy-on-write).
+        with self.settings.workspaces.lock:
+            return self._register_locked(root_id, name, path, st, missing, created=created)
+
+    def _register_locked(self, root_id: str, name: str, path: Path, st: os.stat_result,
+                         missing: list[str], *, created: bool) -> dict:
         for existing in self.settings.workspaces.values():
+            if existing.connection_diagnostic is not None:
+                # A degraded startup row is history only; it never captures a new selection.
+                continue
             if existing.path == path:
                 if created:
                     raise DirectoryError(409, "DIRECTORY_ALREADY_CONNECTED", "Project already connected")
@@ -181,14 +216,16 @@ class ProjectDirectories:
         node = self.settings.local_node_id
         assert node is not None
         wid = locator_id(node, path)
+        if wid in self.settings.workspaces:
+            raise DirectoryError(409, "LOCATOR_CONFLICT", "A conflicting locator was already recorded")
         try:
             record = self.ledger.record_workspace_connection(
                 wid, root_id, node, str(path), name, st.st_dev, st.st_ino)
         except ValueError:
             raise DirectoryError(409, "LOCATOR_CONFLICT", "A conflicting locator was already recorded") from None
-        self.settings.workspaces[wid] = Workspace(
+        self.settings.workspaces.add(wid, Workspace(
             wid, path, (path,), locator_node_id=node, display_name=record["display_name"],
-            connected_parent=path.parent, expected_directory_identity=(st.st_dev, st.st_ino))
+            connected_parent=path.parent, expected_directory_identity=(st.st_dev, st.st_ino)))
         return {"workspace_id": wid, "display_name": record["display_name"],
                 "already_connected": False, "created": created, "missing_documents": missing}
 

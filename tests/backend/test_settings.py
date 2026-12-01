@@ -182,3 +182,14 @@ def test_imported_locator_uses_existing_shared_profile_without_new_registration(
         assert workspace.locator_node_id==LOCAL_NODE
     assert profile.execution_path is None and not settings.module_hubs
     assert not (a/".bioharness").exists() and not (b/".bioharness").exists()
+
+
+@pytest.mark.parametrize("name", ["BIOHARNESS_STATE", "BIOHARNESS_WORKSPACE", "BIOHARNESS_CONFIG",
+                                  "BIOHARNESS_WEB_ACCESS_TOKEN"])
+def test_tool_env_refuses_service_wide_core_store_and_web_config(tmp_path, name):
+    # A global Core state/workspace/config would merge every project's Core records;
+    # Core receives its workspace per call instead.
+    with pytest.raises(ValueError, match=f"TOOL_ENV must not pass {name}"):
+        Settings.from_env(env(tmp_path, BIOHARNESS_WEB_TOOL_ENV=f"HTTPS_PROXY, {name}"))
+    allowed = Settings.from_env(env(tmp_path, BIOHARNESS_WEB_TOOL_ENV="HTTPS_PROXY, BIOHARNESS_STATE_HINT"))
+    assert allowed.tool_env_passthrough == ("HTTPS_PROXY", "BIOHARNESS_STATE_HINT")
