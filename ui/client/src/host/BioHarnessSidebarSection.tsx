@@ -228,6 +228,9 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
   } = useBioHarnessWorkspace();
 
   const runtimeEnabled = meta?.runtime?.enabled === true;
+  const chatRoute = meta?.ordinary_chat?.route;
+  const ordinaryChat = Boolean(chatRoute && workspace === chatRoute);
+  const historyOnly = Boolean(workspace && meta?.workspace_details?.[workspace]?.history_only);
   const activeConversationId = routeConversationId ?? linkedConversationId;
   // The account menu needs the app's auth provider; isolated renders (tests) go without it.
   let hasAuth = false;
@@ -248,7 +251,7 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
   const openRequestsQuery = useQuery<Snapshot<OpenRequestsData>>({
     queryKey: bhKeys.view(service ?? 'svc', workspace ?? '', 'open'),
     queryFn: () => fetchView<OpenRequestsData>(workspace!, 'open'),
-    enabled: Boolean(service && workspace),
+    enabled: Boolean(service && workspace && !ordinaryChat),
     staleTime: 15_000,
     refetchOnWindowFocus: false,
   });
@@ -271,7 +274,7 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
         'tree',
         selectedProjectId ? { project_id: selectedProjectId } : {},
       ),
-    enabled: Boolean(service && workspace),
+    enabled: Boolean(service && workspace && !ordinaryChat),
     staleTime: 20_000,
     refetchOnWindowFocus: false,
   });
@@ -388,9 +391,10 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
               }}
               className="h-7 min-w-0 text-[13px] text-[color:var(--bh-text)]"
             >
+              {chatRoute && <option value={chatRoute}>{tr('普通聊天', 'Chat')}</option>}
               {workspaces.map((ws) => (
                 <option key={ws} value={ws}>
-                  {ws}
+                  {meta?.workspace_details?.[ws]?.history_only ? tr('历史：', 'History: ') : tr('研究：', 'Research: ')}{ws}
                 </option>
               ))}
             </BioHarnessSelect>
@@ -414,19 +418,19 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
           }}
         >
           <Plus className="h-4 w-4 shrink-0 text-[color:var(--bh-accent)]" aria-hidden="true" />
-          <span className="truncate">{tr('新研究', 'New research')}</span>
+          <span className="truncate">{ordinaryChat ? tr('新对话', 'New chat') : tr('新研究', 'New research')}</span>
         </button>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-4 pt-2">
         {/* Governance research tree (@rc-component/tree 1.5.3) */}
-        <section aria-label={tr('研究项目', 'Research projects')} data-testid="bh-research-tree-section">
+        {!ordinaryChat && <section aria-label={tr('研究项目', 'Research projects')} data-testid="bh-research-tree-section">
           <SectionHeading
             title={tr('研究项目', 'Projects')}
             refreshLabel={tr('刷新研究项目', 'Refresh research tree')}
             onRefresh={() => void treeQuery.refetch()}
             action={
-              runtimeEnabled ? (
+              runtimeEnabled && !historyOnly ? (
                 <button
                   type="button"
                   data-testid="bh-new-project-btn"
@@ -477,7 +481,7 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
               className="text-text-tertiary px-2.5 py-1 text-[13px] leading-snug"
             >
               {tr('还没有研究项目。', 'No research projects yet.')}
-              {runtimeEnabled && (
+              {runtimeEnabled && !historyOnly && (
                 <button
                   type="button"
                   data-testid="bh-empty-new-project-btn"
@@ -552,7 +556,7 @@ const BioHarnessSidebarSection = memo(function BioHarnessSidebarSection() {
               )}
             </div>
           )}
-        </section>
+        </section>}
 
         {!runtimeEnabled && (
           <QuietLine testId="bh-runtime-unavailable">

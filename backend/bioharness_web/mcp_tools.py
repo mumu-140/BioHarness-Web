@@ -155,7 +155,22 @@ def _endpoint(route: Route) -> HubEndpoint | None:
     return route.endpoint if isinstance(route, PinnedHub) else route if isinstance(route, HubEndpoint) else None
 
 
+def _execution_meta(route: Route) -> dict | None:
+    endpoint = _endpoint(route)
+    if endpoint is None or endpoint.execution_node is None:
+        return None
+    return {"bioharness/execution": {"node_id": endpoint.execution_node,
+                                     "canonical_path": endpoint.execution_path}}
+
+
+def _check_execution(route: Route, meta) -> None:
+    expected = _execution_meta(route)
+    if expected is not None and (meta or {}).get("bioharness/execution") != expected["bioharness/execution"]:
+        raise ToolError("TOOL_CONTRACT_CHANGED", "Hub did not confirm the actual execution directory")
+
+
 def _check_hub_identity(route: Route, meta) -> int | None:
+    _check_execution(route, meta)
     endpoint = _endpoint(route)
     if endpoint is None or endpoint.manager_workspace_id is None:
         return None
@@ -181,7 +196,10 @@ async def _specs(client, route: Route) -> list[ToolSpec]:
     specs = []
     while True:
         if isinstance(client, ClientSession):
-            result = await client.list_tools(params=types.PaginatedRequestParams(cursor=cursor) if cursor else None)
+            metadata = _execution_meta(route)
+            params = (types.PaginatedRequestParams.model_validate({"cursor": cursor, "_meta": metadata})
+                      if cursor or metadata is not None else None)
+            result = await client.list_tools(params=params)
         else:
             result = await client.list_tools(cursor=cursor) if cursor else await client.list_tools()
         _check_hub_identity(route, result.meta)
@@ -234,7 +252,14 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
                         and (not matches[0].read_only_hint or matches[0].destructive_hint))):
                 raise ToolError("TOOL_CONTRACT_CHANGED",
                                 "The pinned tool contract changed or is not available; nothing was called.")
-        result = await client.call_tool(name, arguments)
+        metadata = _execution_meta(argv)
+        result = (await client.call_tool(name, arguments, meta=metadata)
+                  if metadata is not None else await client.call_tool(name, arguments))
+        if not result.is_error:
+            try:
+                _check_execution(argv, result.meta)
+            except ToolError:
+                raise ToolError("TOOL_FAILED", "Tool returned without the expected execution receipt; outcome may be unknown") from None
         texts = [item.text for item in result.content if getattr(item, "type", "") == "text"]
         other = [getattr(item, "type", "unknown") for item in result.content
                  if getattr(item, "type", "") != "text"]
@@ -272,7 +297,11 @@ async def read_json_object(endpoint: HubEndpoint, name: str, arguments: dict[str
         matches = [s for s in await _specs(client, endpoint) if s.name == name]
         if len(matches) != 1 or not matches[0].read_only_hint or matches[0].destructive_hint:
             raise ToolError("TOOL_UNAVAILABLE", "The selected read-only projection is unavailable")
-        result = await client.call_tool(name, arguments)
+        metadata = _execution_meta(endpoint)
+        result = (await client.call_tool(name, arguments, meta=metadata)
+                  if metadata is not None else await client.call_tool(name, arguments))
+        if not result.is_error:
+            _check_execution(endpoint, result.meta)
         raw = result.structured_content
         if raw is None:
             texts = [i.text for i in result.content if getattr(i, "type", "") == "text"]

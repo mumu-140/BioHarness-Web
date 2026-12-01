@@ -19,6 +19,19 @@ MUTATING = ("science_begin", "science_plan", "science_submit", "science_deliver"
 # What a model may call. science_begin is the host's call: it carries the user's own words.
 MODEL_TOOLS = ("science_now", "science_plan", "science_submit", "science_deliver")
 
+# Lazy intake of the existing public Core call. Listing Core's full MCP
+# tools constructs its FileScienceStore, even for an empty conversation.
+# Only expose its question argument here; the host supplies the actual
+# native user text and initializes the actual execution directory.
+BEGIN_TOOL = ToolSpec(
+    "science_begin",
+    "Start BioHarness Core for a scientific question, topic to explain, idea to evaluate, or analysis. "
+    "Call before scientific work. Use the user's words verbatim. The host provides the original "
+    "message and the actual working directory; follow Core's returned instruction and next call.",
+    {"type": "object", "properties": {"question": {"type": "string"}},
+     "required": ["question"]},
+)
+
 
 class CoreHost:
     def __init__(self, settings: Settings, runner: CliRunner):

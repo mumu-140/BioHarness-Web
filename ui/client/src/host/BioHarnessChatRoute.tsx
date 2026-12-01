@@ -103,6 +103,8 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   } = useBioHarnessWorkspace();
 
   const runtimeEnabled = meta?.runtime?.enabled === true;
+  const ordinaryChat = Boolean(meta?.ordinary_chat?.route && workspace === meta.ordinary_chat.route);
+  const historyOnly = Boolean(workspace && meta?.workspace_details?.[workspace]?.history_only);
   const activeModel = meta?.runtime?.model ?? null;
 
   useEffect(() => {
@@ -126,7 +128,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   const boundRequestId = stateQuery.data?.conversation.request_id ?? null;
   const effectiveRequestId = activeConversationId ? boundRequestId : selectedRequestId;
 
-  useBioHarnessVersionStream(service, workspace, effectiveRequestId);
+  useBioHarnessVersionStream(service, ordinaryChat ? null : workspace, effectiveRequestId);
 
   const nowQuery = useQuery<Snapshot<NowData>>({
     queryKey: bhKeys.view(service ?? 'svc', workspace ?? '', 'now', {
@@ -141,7 +143,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   const treeQuery = useQuery<Snapshot<TreeData>>({
     queryKey: bhKeys.view(service ?? 'svc', workspace ?? '', 'tree'),
     queryFn: () => fetchView<TreeData>(workspace!, 'tree'),
-    enabled: Boolean(service && workspace && isNew && !selectedRequestId),
+    enabled: Boolean(service && workspace && isNew && !selectedRequestId && !ordinaryChat),
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
@@ -166,8 +168,8 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   const [inputsDrawerOpen, setInputsDrawerOpen] = useState(false);
 
   const inputsQuery = useQuery<WorkspaceInputsResponse>({
-    queryKey: bhKeys.inputs(service ?? 'svc', workspace ?? ''),
-    queryFn: () => fetchWorkspaceInputs(workspace!),
+    queryKey: bhKeys.inputs(service ?? 'svc', workspace ?? '', ordinaryChat ? activeConversationId : null),
+    queryFn: () => fetchWorkspaceInputs(workspace!, ordinaryChat ? activeConversationId : null),
     enabled: Boolean(service && workspace && inputsDrawerOpen),
     staleTime: 15_000,
     refetchOnWindowFocus: false,
@@ -365,7 +367,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   const draftText = getDraft(draftKey);
 
   const scopeProblem = useMemo(() => {
-    if (!isNew || selectedRequestId) {
+    if (ordinaryChat || !isNew || selectedRequestId) {
       return null;
     }
     if (scopeMode === 'existing' && !selectedScopeId) {
@@ -375,7 +377,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       return tr('请输入新项目/子项目标识（如 project-a），或切换为独立问题。', 'Enter a new scope ID or switch to No scope.');
     }
     return null;
-  }, [isNew, selectedRequestId, scopeMode, selectedScopeId, newScopeId, tr]);
+  }, [ordinaryChat, isNew, selectedRequestId, scopeMode, selectedScopeId, newScopeId, tr]);
 
   const messages: TMessage[] = useMemo(() => {
     if (!activeConversationId) {
@@ -557,6 +559,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   );
 
   const composerBlocked =
+    uploadingInput ||
     !runtimeEnabled ||
     !workspace ||
     isActing ||
@@ -564,6 +567,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     isUnknownBegin ||
     isDelivered ||
     needsExplicitRequestStart ||
+    (historyOnly && !activeConversationId) ||
     scopeProblem !== null;
 
   const handleUploadFile = useCallback(
@@ -583,8 +587,27 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
             : scopeMode === 'new'
               ? newScopeId.trim() || parentScopeId || undefined
               : workspaceScopeId || undefined;
-        const uploaded = await uploadWorkspaceInput(snapWs, file, activeScope);
+        let targetConversation = activeConversationId;
+        if (ordinaryChat && !targetConversation) {
+          const created = await createConversation(snapWs, {});
+          targetConversation = created.conversation.id;
+        }
+        const uploaded = await uploadWorkspaceInput(snapWs, file, ordinaryChat ? undefined : activeScope,
+          ordinaryChat ? targetConversation : null);
         void queryClient.invalidateQueries({ queryKey: bhKeys.inputs(snapSvc, snapWs) });
+        if (ordinaryChat && !activeConversationId && targetConversation) {
+          setContinuationDraft?.(targetConversation, {
+            modelOverride: selectedModelOverride, strategy: selectedStrategy,
+            attachedInputs: [uploaded], subagents: { mode: 'off' },
+          });
+          setDraft(targetConversation, draftText);
+          if (contextKeyRef.current === snapKey) {
+            clearDraft(draftKey);
+            openConversation(targetConversation);
+          }
+          void queryClient.invalidateQueries({ queryKey: bhKeys.conversations(snapSvc, snapWs) });
+          return;
+        }
         if (contextKeyRef.current !== snapKey) {
           return;
         }
@@ -606,7 +629,9 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
         }
       }
     },
-    [workspace, service, scopeMode, selectedScopeId, newScopeId, parentScopeId, workspaceScopeId, queryClient, tr],
+    [workspace, service, scopeMode, selectedScopeId, newScopeId, parentScopeId, workspaceScopeId, queryClient, tr,
+      ordinaryChat, activeConversationId, setContinuationDraft, selectedModelOverride, selectedStrategy,
+      setDraft, draftText, clearDraft, draftKey, openConversation],
   );
 
   const handleSubmitText = useCallback(
@@ -630,13 +655,14 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
         ...(selectedModelOverride ? { model_override: selectedModelOverride } : {}),
         ...(selectedStrategy !== 'standard' ? { strategy: selectedStrategy } : {}),
         ...(attachmentRefs ? { attachments: attachmentRefs } : {}),
-        ...(subagentOptions ? { subagents: subagentOptions } : {}),
+        ...(ordinaryChat ? { subagents: { mode: 'off' as const } } :
+          subagentOptions ? { subagents: subagentOptions } : {}),
       };
       if (!activeConversationId) {
         let scope: NewScopeSelection | undefined;
-        if (scopeMode === 'existing') {
+        if (!ordinaryChat && scopeMode === 'existing') {
           scope = { id: selectedScopeId };
-        } else if (scopeMode === 'new') {
+        } else if (!ordinaryChat && scopeMode === 'new') {
           scope = {
             id: newScopeId.trim(),
             create: true,
@@ -688,6 +714,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     },
     [
       composerBlocked,
+      ordinaryChat,
       workspace,
       service,
       draftText,
@@ -765,7 +792,9 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
 
   const placeholder = !runtimeEnabled
     ? tr('模型运行时未启用，请在“设置 → 模型配置”中完成服务端配置', 'Native model runtime is not enabled — configure a model in Settings → Models')
-    : isDelivered
+    : ordinaryChat
+      ? tr('输入消息…', 'Type a message…')
+      : isDelivered
       ? tr('已交付，可从结论继续研究', 'Delivered — continue from the conclusion')
       : isUnknownBegin
         ? tr('请先完成上方的请求核对与绑定，再发送新消息', 'Reconcile the request binding above before sending another message')
@@ -821,11 +850,12 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       data-testid="bh-landing"
     >
       <h2 className="text-text-primary text-[clamp(28px,4vw,40px)] font-bold leading-[1.15] tracking-[-0.03em]">
-        {tr('今天想研究什么？', 'What would you like to research today?')}
+        {ordinaryChat ? tr('今天想聊些什么？', 'How can I help today?') : tr('今天想研究什么？', 'What would you like to research today?')}
       </h2>
       <p className="text-text-secondary mt-3 max-w-[640px] text-balance text-[15px] leading-relaxed">
         {runtimeEnabled
-          ? (
+          ? ordinaryChat ? tr('普通聊天使用 Core 科研指导和已有工具；科学问题按需进入科研流程。',
+              'Chat uses Core guidance and available tools. Scientific questions enter the research workflow as needed.') : (
               <>
                 <span className="inline-block">
                   {tr('问题会原样交给 Core 规划、执行并留下证据。', 'Your question goes to Core verbatim to plan, run and leave evidence. ')}
@@ -853,7 +883,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
     'How should motif enrichment in ATAC-seq peaks be background-corrected?',
   ]), [zh]);
 
-  const landingExtras = isNew && !selectedRequestId && runtimeEnabled ? (
+  const landingExtras = isNew && !selectedRequestId && runtimeEnabled && !ordinaryChat && !historyOnly ? (
     <div className="mx-auto flex w-full max-w-[736px] flex-col gap-5 px-4 pt-3 sm:px-2">
       <div className="px-4">
         <BioHarnessScopePicker
@@ -1011,8 +1041,8 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
                                     userEditedRunOptsRef.current = true;
                                     setSelectedStrategy(next);
                                   }}
-                                  subagentCapability={meta?.runtime?.subagents}
-                                  subagentOptions={subagentOptions}
+                                  subagentCapability={ordinaryChat ? undefined : meta?.runtime?.subagents}
+                                  subagentOptions={ordinaryChat ? { mode: 'off' } : subagentOptions}
                                   activeSubagentMode={activeSubagentMode}
                                   onSelectSubagents={(options) => setSubagentSelection({ contextKey, options })}
                                   onOpenModelSettings={openModelSettings}

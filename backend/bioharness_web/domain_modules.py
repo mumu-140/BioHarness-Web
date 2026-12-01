@@ -279,7 +279,7 @@ def build_domain_modules_snapshot(
     recent_invocations = ledger.module_invocations(workspace.id, limit=20) if ledger is not None else []
 
     def _usage_count(mod_id: str) -> int:
-        if workspace.id in settings.module_hubs:
+        if settings.module_hub(workspace) is not None:
             return 0  # exact Hub usage is shown in the Manager binding view
         direct = int(observed["servers"].get(mod_id, 0))
         by_tool = sum(
@@ -288,7 +288,7 @@ def build_domain_modules_snapshot(
         )
         return max(direct, by_tool)
 
-    managed = workspace.id in settings.module_hubs
+    managed = settings.module_hub(workspace) is not None
 
     def selected(slug):
         if not manager_view or manager_view.bindings is None:
@@ -985,7 +985,7 @@ async def run_statistics_report_binding(
     redact = path_redactor(workspace)
     base_resp: dict[str, Any] = {
         "action": action,
-        "cli": ("bioharness-statistics-report-binding" if workspace.id in settings.module_hubs
+        "cli": ("bioharness-statistics-report-binding" if settings.module_hub(workspace) is not None
                 else Path(settings.statistics_cli).name),
         "records_file": records_path.strip(),
         "records_sha256": hashlib.sha256(raw_bytes).hexdigest(),

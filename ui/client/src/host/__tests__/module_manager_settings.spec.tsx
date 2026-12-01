@@ -91,4 +91,41 @@ describe('Manager-backed modules settings', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Manager 状态无法核实'));
     expect(screen.queryByTestId('bh-managed-module-statistics')).not.toBeInTheDocument();
   });
+
+  it('explains a workspace without a configured Manager instead of reporting a host failure', async () => {
+    jest.spyOn(ws, 'useBioHarnessWorkspace').mockReturnValue({
+      service: 'test-service', workspace: 'test-ws', openCapabilitiesView: jest.fn(),
+    } as unknown as ReturnType<typeof ws.useBioHarnessWorkspace>);
+    const fetch = jest.spyOn(api, 'fetchManagedModuleCatalog').mockRejectedValue(
+      new api.BioHarnessApiError(503, 'MANAGER_UNCONFIGURED', 'This workspace has no configured Module Manager'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><BioHarnessModulesSettings /></QueryClientProvider>);
+    expect(await screen.findByTestId('bh-module-manager-unconfigured')).toHaveTextContent('BIOHARNESS_WEB_MODULE_HUBS');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('lets the Settings catalog read through the host gate, read-only', async () => {
+  const response = { status: 'verified', modules: [] };
+  const native = jest.fn().mockResolvedValue({ ok: true, json: async () => response });
+  const original = Object.getOwnPropertyDescriptor(window, 'fetch');
+  Object.defineProperty(window, 'fetch', { configurable: true, writable: true, value: native });
+  try {
+    let real!: typeof import('../bioharness');
+    let gate!: typeof import('../gate');
+    jest.isolateModules(() => {
+      real = require('../bioharness');
+      gate = require('../gate');
+    });
+    await expect(real.fetchManagedModuleCatalog('ws-a')).resolves.toEqual(response);
+    const called = native.mock.calls[0][0] as URL;
+    expect(called.pathname).toBe('/api/workspaces/ws-a/modules/manager');
+    await expect(gate.hostFetch(called.pathname, { method: 'POST' })).rejects.toThrow('host path is not approved');
+    await expect(gate.hostFetch(called.pathname, { method: 'PUT' })).rejects.toThrow('host path is not approved');
+    expect(native).toHaveBeenCalledTimes(1);
+  } finally {
+    if (original) Object.defineProperty(window, 'fetch', original);
+    else Reflect.deleteProperty(window, 'fetch');
+  }
 });

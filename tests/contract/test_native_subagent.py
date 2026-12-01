@@ -780,6 +780,7 @@ def test_native_delegate_uses_shared_http_hub_without_legacy_fallback(tmp_path):
         script = DelegateScript()
         with Harness(tmp_path, script, subagents_enabled=True,
                      mcp_servers={"legacy": ("unavailable-legacy-command",)},
+                     managed_stdio_servers=("legacy",),
                      module_hubs={"pilot": endpoint},
                      subagent_tools={"bioharness-modules/structured": subagents.fingerprint(reviewed)}) as h:
             response = h.post(text=QUESTION, subagents={"mode": "on"})
