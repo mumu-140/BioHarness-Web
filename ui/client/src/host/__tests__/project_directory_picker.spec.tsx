@@ -61,7 +61,11 @@ it('imports an explicitly selected existing folder and exposes only the server i
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   await waitFor(() => expect(connect).toHaveBeenCalledWith('import', 'approved', 'PPGR'));
-  await waitFor(() => expect(callback).toHaveBeenCalledWith('loc-synthetic'));
+  const success = await screen.findByTestId('bh-directory-connected');
+  expect(success).toHaveTextContent('AGENTS.md');
+  expect(callback).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('bh-open-imported-workspace'));
+  expect(callback).toHaveBeenCalledWith('loc-synthetic');
 });
 
 it('uses a separate explicit action for the minimal new folder and surfaces errors', async () => {

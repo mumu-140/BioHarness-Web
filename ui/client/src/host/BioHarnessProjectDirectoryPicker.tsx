@@ -1,7 +1,7 @@
 /** Bounded same-host directory selection; the existing LibreChat sidebar owns navigation. */
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { connectProjectDirectory, fetchProjectCandidates, fetchProjectRoots } from './bioharness';
+import { connectProjectDirectory, fetchProjectCandidates, fetchProjectRoots, type ProjectDirectoryResult } from './bioharness';
 import BioHarnessSelect from './BioHarnessSelect';
 import { useBhText } from './i18n';
 
@@ -17,6 +17,7 @@ export default function BioHarnessProjectDirectoryPicker({
   const [selectedRootId, setSelectedRootId] = useState('');
   const [selectedDirectoryName, setSelectedDirectoryName] = useState('');
   const [newDirectoryName, setNewDirectoryName] = useState('');
+  const [lastConnection, setLastConnection] = useState<ProjectDirectoryResult | null>(null);
   const rootQuery = useQuery({
     queryKey: ['bh', service ?? 'svc', 'directory-roots'],
     queryFn: fetchProjectRoots,
@@ -39,8 +40,9 @@ export default function BioHarnessProjectDirectoryPicker({
   const importMutation = useMutation({
     mutationFn: (value: { action: 'import' | 'create'; rootId: string; name: string }) =>
       connectProjectDirectory(value.action, value.rootId, value.name),
+    onMutate: () => setLastConnection(null),
     onSuccess: async (result) => {
-      onConnected(result.workspace_id);
+      setLastConnection(result);
       await queryClient.invalidateQueries({ queryKey: ['bh', service ?? 'svc', 'directory-candidates'] });
     },
   });
@@ -75,6 +77,7 @@ export default function BioHarnessProjectDirectoryPicker({
                       onChange={(event) => {
                         setSelectedRootId(event.target.value);
                         setSelectedDirectoryName('');
+                        setLastConnection(null);
                       }}
                     >
                       {availableRoots.map((root) => (
@@ -107,7 +110,7 @@ export default function BioHarnessProjectDirectoryPicker({
                         type="button"
                         data-testid="bh-import-existing-directory"
                         className="text-text-primary rounded-md border border-black/15 px-2 py-1 hover:bg-black/5 disabled:opacity-50"
-                        disabled={!activeRootId || !existingSelection || importMutation.isPending || candidateQuery.isLoading || candidateQuery.isError}
+                        disabled={!activeRootId || !existingSelection || importMutation.isLoading || candidateQuery.isLoading || candidateQuery.isError}
                         onClick={() => importMutation.mutate({
                           action: 'import', rootId: activeRootId, name: existingSelection!.name,
                         })}
@@ -129,7 +132,7 @@ export default function BioHarnessProjectDirectoryPicker({
                         type="button"
                         className="text-text-primary rounded-md border border-black/15 px-2 py-1 hover:bg-black/5 disabled:opacity-50"
                         data-testid="bh-create-project-directory"
-                        disabled={!newDirectoryName.trim() || importMutation.isPending}
+                        disabled={!newDirectoryName.trim() || importMutation.isLoading}
                         onClick={() => importMutation.mutate({
                           action: 'create', rootId: activeRootId, name: newDirectoryName,
                         })}
@@ -138,9 +141,28 @@ export default function BioHarnessProjectDirectoryPicker({
                       </button>
                     </>
                   ) : <p role="status">{tr('目录范围当前不可用。', 'Approved parent is unavailable.')}</p>}
-                  {importMutation.isPending && <p role="status">{tr('正在核实目录…', 'Verifying directory…')}</p>}
+                  {importMutation.isLoading && <p role="status">{tr('正在核实目录…', 'Verifying directory…')}</p>}
                   {importMutation.isError && <p role="alert">{importMutation.error instanceof Error
                     ? importMutation.error.message : tr('目录操作失败。', 'Directory operation failed.')}</p>}
+                  {lastConnection && (
+                    <div className="space-y-1" data-testid="bh-directory-connected" role="status">
+                      <p>{lastConnection.created
+                        ? tr('已新建空项目目录；尚未创建科研请求。', 'Empty project created; no research request started.')
+                        : tr('已有目录已连接；原文件保持不变。', 'Existing folder connected; original files unchanged.')}</p>
+                      {lastConnection.missing_documents.length > 0 && (
+                        <p className="text-text-tertiary">
+                          {tr('建议检查缺少的说明文件：', 'Suggested missing documentation: ')}
+                          {lastConnection.missing_documents.join(', ')}
+                          {tr('。没有自动补写。', '. Nothing was automatically written.')}
+                        </p>
+                      )}
+                      <button type="button" data-testid="bh-open-imported-workspace"
+                        className="text-text-primary rounded-md border border-black/15 px-2 py-1 hover:bg-black/5"
+                        onClick={() => onConnected(lastConnection.workspace_id)}>
+                        {tr('进入该项目', 'Open this project')}
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
             </div>
