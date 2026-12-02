@@ -272,6 +272,13 @@ def test_r33_memory_real_mcp_pipeline_and_honest_gaps(tmp_path: Path):
 
 
 def test_r33_skills_resources_documents_four_states_and_diagnostics(tmp_path: Path):
+    # This is a real public Core + Governance CLI integration test, not a
+    # simulated Web document-loader test. Require both runtimes explicitly.
+    governance_cli = shutil.which("bioharness-governance")
+    assert governance_cli is not None, (
+        "R3.3 integration fixture requires the installed bioharness-governance "
+        "CLI on PATH; provision the pinned Modules public CLI before running."
+    )
     ws_dir = tmp_path / "ws"
     ws_dir.mkdir()
     state_dir = tmp_path / "state"
@@ -320,6 +327,7 @@ how_to_use = "Call structured tool"
         access_token=TOKEN,
         model=ModelSettings(base_url="http://127.0.0.1:9/v1", api_key="sk-secret-dont-leak-9999", name="test-model"),
         ledger_path=ledger_path,
+        governance_cli=governance_cli,
         mcp_servers={"echo-mod": (sys.executable, echo_server)},
     )
 
@@ -334,6 +342,7 @@ how_to_use = "Call structured tool"
         assert data["core_state_present"] is True
         assert any(s["id"] == "rna-qc" and s["installed"] is True for s in data["skills"])
         assert any(r["id"] == "echo-mod" and r["declared"] and r["callable"] and r["actually_used"] for r in data["resources"])
+        assert data["documents"]["error"] is None, data["documents"]["error"]
         assert "status" in data["documents"]["loaded"]
         assert "All samples verified" in data["documents"]["loaded"]["status"]["preview"]
         assert data["compute"]["remote_compute_enabled"] is False
