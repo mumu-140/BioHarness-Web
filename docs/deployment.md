@@ -52,6 +52,9 @@ SSE connections must support reconnect, snapshot resync and stale/disconnected s
 - Mount source datasets read-only unless a documented workflow requires a separate writable output directory.
 - Keep generated outputs in explicit project output locations.
 - Do not grant arbitrary shell execution to model-generated text.
+- Set an explicit process umask of `022` (or `002` when Web and the researchers' SSH accounts deliberately share one group). Ordinary chat uploads, scratch folders and explicitly created project directories/templates are created with the platform default request modes (`0o666` files, `0o777` directories) so that the normal parent ACL and umask apply, as for any file the researcher creates; the umask is therefore the only thing preventing world-writable files. Never run the service with umask `000`. In a container, set it in the entrypoint or service unit (`UMask=0022` for systemd), not only in an interactive shell.
+- `BIOHARNESS_WEB_TOOL_ENV` cannot pass `BIOHARNESS_STATE`, `BIOHARNESS_WORKSPACE`, `BIOHARNESS_CONFIG` or any `BIOHARNESS_WEB_*` variable: Core receives its workspace on every call, and one service-wide store would merge every project's Core records. Startup fails with a message naming the refused variable.
+- A persisted directory connection that conflicts with the current node identity, its own locator or another workspace is listed as unavailable with a diagnostic (`location_detail` in `/api/meta`) instead of stopping the service. It is never redirected to another folder; reconnecting the folder is an explicit new selection.
 - Web stop/restart must not itself rewrite Core or Module scientific records. Verify what happens to in-flight local/remote operations and recover or report unknown outcomes explicitly.
 
 ## 6. Desktop

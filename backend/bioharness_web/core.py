@@ -52,7 +52,9 @@ class CoreHost:
         else:
             # Mutations of one request from this host go one at a time; other hosts stay
             # independent and Core answers STATE_CHANGED when they got there first.
-            key = (workspace.id, str(arguments.get("request_id") or ""))
+            # Keyed by the actual execution directory: every ordinary chat shares the
+            # "~chat" route id but has its own directory and its own Core store.
+            key = (str(workspace.path), str(arguments.get("request_id") or ""))
             async with self._locks[key]:
                 answer = await self.runner.run_json(
                     argv, arguments)
@@ -66,7 +68,7 @@ class CoreHost:
         workspace.require_available()
         argv = [self.settings.core_cli, "hook", event, f"--workspace={workspace.path}"]
         # Core keeps one unlocked record per session: its hooks must not overlap.
-        async with self._locks[(workspace.id, "session:" + str(payload.get("session_id")))]:
+        async with self._locks[(str(workspace.path), "session:" + str(payload.get("session_id")))]:
             return await self.runner.run_json(
                 argv, payload, empty_ok=True)
 

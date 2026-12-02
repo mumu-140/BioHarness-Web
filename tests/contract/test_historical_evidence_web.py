@@ -4,6 +4,7 @@ All scientific content is a synthetic engineering fixture.
 """
 import hashlib
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,9 +16,28 @@ from conftest import TOKEN
 from synthetic_workspace import build, TABLE
 from test_public_cli import state_files
 
-pytestmark = pytest.mark.skipif(
-    not (shutil.which("bioharness-host") and shutil.which("bioharness-governance")),
-    reason="installed public Core and Governance CLIs required")
+
+
+def _governance_has_include_content() -> bool:
+    """Project Governance >= 0.1.3 offers the public include_content evidence option."""
+    command = shutil.which("bioharness-governance")
+    if not command:
+        return False
+    try:
+        shown = subprocess.run([command, "evidence", "--help"], capture_output=True, text=True)
+    except OSError:
+        return False
+    return "--include-content" in (shown.stdout + shown.stderr)
+
+
+pytestmark = [
+    pytest.mark.skipif(
+        not (shutil.which("bioharness-host") and shutil.which("bioharness-governance")),
+        reason="installed public Core and Governance CLIs required"),
+    pytest.mark.skipif(
+        not _governance_has_include_content(),
+        reason="installed Project Governance lacks the include_content evidence contract (< 0.1.3)"),
+]
 
 AUTH={"Authorization":f"Bearer {TOKEN}"}
 

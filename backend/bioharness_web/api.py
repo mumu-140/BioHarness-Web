@@ -331,6 +331,12 @@ def create_runtime_router(
         workspace_exists(workspace_id)
         try:
             candidates, listing = await runtime.begin_candidates(workspace_id, conversation_id)
+            if candidates or listing:
+                # Core's open-request listing can carry server paths; the scratch
+                # chat directory is redacted the same way as a configured workspace.
+                redact = path_redactor(runtime.conversation_directory(workspace_id, conversation_id)
+                                       if workspace_id == CHAT_ROUTE else settings.workspaces[workspace_id])
+                candidates, listing = redact(candidates), redact(listing)
         except RuntimeRefusal as error:
             raise _refusal(error) from None
         except ToolError as error:
@@ -343,7 +349,7 @@ def create_runtime_router(
             # OUTCOME_UNKNOWN (no answer) or EXISTING_REQUEST (Core answered with a request
             # that already existed). Either way the user attaches a request explicitly.
             "begin_reconcile": runtime.begin_reconcile(conversation_id),
-            "begin_candidates": candidates if workspace_id == CHAT_ROUTE else path_redactor(settings.workspaces[workspace_id])(candidates),
+            "begin_candidates": candidates,
             # Core lists at most 20 open requests: a request may exist without being a candidate.
             "open_listing": listing,
         }
@@ -527,7 +533,9 @@ def create_router(
             "workspace_details": {
                 ws_id: {"upload_enabled": ws.upload_root is not None, "history_only": ws.history_only,
                         **({"display_name": ws.display_name or ws_id,
-                            "location_status": ws.location_status} if ws.locator_node_id else {})}
+                            "location_status": ws.location_status,
+                            **({"location_detail": ws.connection_diagnostic}
+                               if ws.connection_diagnostic else {})} if ws.locator_node_id else {})}
                 for ws_id, ws in sorted(settings.workspaces.items())
             },
             **({"project_directory_import": {"enabled": True}}

@@ -8,10 +8,11 @@ from contextvars import ContextVar
 import os
 import re
 import stat
+import threading
 from urllib.parse import urlsplit
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Mapping
+from typing import Iterator, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -86,6 +87,71 @@ class WorkspaceUnavailable(RuntimeError):
     """A previously selected local locator is not currently usable."""
 
 
+# Per-call overrides that select a Core state store, workspace or config. A
+# service-wide value would merge every project's Core records into one store.
+# Web service configuration (including its access token) is never a tool input.
+_FORBIDDEN_TOOL_ENV = ("BIOHARNESS_STATE", "BIOHARNESS_WORKSPACE", "BIOHARNESS_CONFIG")
+
+
+class WorkspaceMap(Mapping[str, "Workspace"]):
+    """Read-mostly workspace table shared by every request handler.
+
+    Readers always see one complete, never-mutated snapshot: an addition
+    publishes a new dict under a lock (copy-on-write), so iterating ``values()``
+    or ``items()`` while a directory is being imported cannot raise
+    ``dictionary changed size during iteration``.
+    """
+
+    __slots__ = ("_data", "_lock")
+
+    def __init__(self, initial: Mapping[str, "Workspace"] | None = None):
+        self._data: dict[str, Workspace] = dict(initial or {})
+        self._lock = threading.RLock()
+
+    def __getitem__(self, key: str) -> "Workspace":
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._data
+
+    def get(self, key, default=None):
+        return self._data.get(key, default)
+
+    def keys(self):
+        return self._data.keys()
+
+    def values(self):
+        return self._data.values()
+
+    def items(self):
+        return self._data.items()
+
+    def snapshot(self) -> dict[str, "Workspace"]:
+        return dict(self._data)
+
+    @property
+    def lock(self) -> threading.RLock:
+        """Held by writers for a check-then-add; readers never need it."""
+        return self._lock
+
+    def add(self, key: str, workspace: "Workspace") -> None:
+        with self._lock:
+            if key in self._data:
+                raise ValueError("Workspace id is already configured")
+            updated = dict(self._data)
+            updated[key] = workspace
+            self._data = updated
+
+    def __repr__(self) -> str:
+        return f"WorkspaceMap({self._data!r})"
+
+
 def locator_id(node_id: str, canonical_path: Path) -> str:
     # Display name is not execution identity. Full SHA-256 fits the
     # existing workspace-id contract without exposing the private path.
@@ -113,11 +179,14 @@ class Workspace:
     connected_parent: Path | None = None
     expected_directory_identity: tuple[int, int] | None = None
     connection_authorized: bool = True
+    # Why a restored locator was degraded at startup (operator-facing, no path).
+    connection_diagnostic: str | None = None
 
     def require_available(self) -> Workspace:
         if self.locator_node_id is not None:
             if not self.connection_authorized:
-                raise WorkspaceUnavailable("The selected project directory is no longer authorized")
+                raise WorkspaceUnavailable(self.connection_diagnostic
+                                           or "The selected project directory is no longer authorized")
             try:
                 if (self.path.resolve(strict=True) != self.path or not self.path.is_dir()
                         or self.path.is_symlink()):
@@ -375,6 +444,15 @@ class Settings:
         return ModelWindow.model_validate(raw) if raw is not None else None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.workspaces, WorkspaceMap):
+            object.__setattr__(self, "workspaces", WorkspaceMap(self.workspaces))
+        forbidden = sorted(name for name in self.tool_env_passthrough
+                           if name in _FORBIDDEN_TOOL_ENV or name.startswith("BIOHARNESS_WEB_"))
+        if forbidden:
+            raise ValueError(
+                "BIOHARNESS_WEB_TOOL_ENV must not pass " + ", ".join(forbidden)
+                + ": Core receives its workspace per call, and a service-wide state/workspace/config "
+                  "value would merge every project's Core records")
         if self.local_node_id is not None and not _NEXUS_NODE.fullmatch(self.local_node_id):
             raise ValueError("LOCAL_NODE_ID must identify the actual local Nexus node")
         if self.import_roots and (self.local_node_id is None or not self.runtime_enabled):
@@ -392,10 +470,16 @@ class Settings:
             raise ValueError("Locator workspace ids cannot be reused as legacy directory ids")
         imported = [w for w in self.workspaces.values() if w.locator_node_id is not None]
         for ws in imported:
+            if self.workspaces.get(ws.id) is not ws:
+                raise ValueError("Imported workspace locator conflicts with local identity or an existing workspace")
+            if not ws.connection_authorized:
+                # A degraded restored locator never executes; it is listed as
+                # unavailable with its diagnostic instead of blocking startup.
+                continue
             if (ws.locator_node_id != self.local_node_id
                     or ws.id != locator_id(ws.locator_node_id, ws.path)
                     or self.workspaces.get(ws.id) is not ws
-                    or any(other is not ws and other.path == ws.path
+                    or any(other is not ws and other.path == ws.path and other.connection_authorized
                            for other in self.workspaces.values())):
                 raise ValueError("Imported workspace locator conflicts with local identity or an existing workspace")
         if self.scratch_root is not None:
@@ -404,7 +488,7 @@ class Settings:
                     or root in (Path("/"), Path.home().resolve())
                     or ".bioharness" in root.parts
                     or any(root.is_relative_to(w.path) or w.path.is_relative_to(root)
-                           for w in self.workspaces.values())
+                           for w in self.workspaces.values() if w.connection_authorized)
                     or (self.ledger_path is not None and self.ledger_path.resolve().is_relative_to(root))):
                 raise ValueError("Scratch must be an independent ordinary directory")
         for key, window in self.model_windows.items():
