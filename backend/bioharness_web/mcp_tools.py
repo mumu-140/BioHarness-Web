@@ -65,6 +65,10 @@ class PinnedHub:
         self._session: ClientSession | None = None
         self._owner: asyncio.Task | None = None
         self.generation: int | None = None
+        self.consumer_identity: tuple[str, str] | None = None
+        self.identity_observed = False
+        self.tool_identities: dict[str, dict] = {}
+        self.tool_identity_observed = False
 
     async def _own(self):
         try:
@@ -169,31 +173,42 @@ def _check_execution(route: Route, meta) -> None:
         raise ToolError("TOOL_CONTRACT_CHANGED", "Hub did not confirm the actual execution directory")
 
 
-def _check_hub_identity(route: Route, meta) -> int | None:
+def _check_hub_identity(route: Route, meta):
     _check_execution(route, meta)
     endpoint = _endpoint(route)
     if endpoint is None or endpoint.manager_workspace_id is None:
         return None
     identity = (meta or {}).get("bioharness/hub")
-    if (not isinstance(identity, dict)
-            or identity.get("workspace_id") != endpoint.manager_workspace_id
-            or type(identity.get("generation")) is not int
-            or identity["generation"] < 0):
+    try:
+        from .module_bindings import HubSessionIdentity
+        parsed = HubSessionIdentity.model_validate(identity)
+    except (TypeError, ValueError):
+        raise ToolError("TOOL_CONTRACT_CHANGED", "Hub workspace or Consumer identity is unavailable") from None
+    if parsed.workspace_id != endpoint.manager_workspace_id:
         raise ToolError("TOOL_CONTRACT_CHANGED", "Hub workspace identity or generation is unavailable")
-    generation = identity["generation"]
     if isinstance(route, PinnedHub):
-        if route.generation is not None and route.generation != generation:
+        if route.generation is not None and route.generation != parsed.generation:
             raise ToolError("TOOL_CONTRACT_CHANGED", "Hub generation changed; reconnect in a new run")
-        route.generation = generation
-    return generation
+        consumer_identity = ((parsed.consumer_id, parsed.profile_role)
+                             if parsed.consumer_id is not None else None)
+        if route.identity_observed and route.consumer_identity != consumer_identity:
+            raise ToolError("TOOL_CONTRACT_CHANGED", "Hub Consumer identity changed; reconnect in a new run")
+        route.consumer_identity = consumer_identity
+        route.identity_observed = True
+        route.generation = parsed.generation
+    return parsed
 
 
-async def _specs(client, route: Route) -> list[ToolSpec]:
+async def _specs(client, route: Route, identity_observed: list | None = None,
+                 tool_identities_observed: dict | None = None) -> list[ToolSpec]:
     # Follow all official MCP pages; only reject an actual repeated cursor.
     # No artificial page count or discovery-result quota.
     cursor = None
     seen = set()
     specs = []
+    tool_identities = {}
+    session_identity = None
+    identity_seen = False
     while True:
         if isinstance(client, ClientSession):
             metadata = _execution_meta(route)
@@ -202,10 +217,50 @@ async def _specs(client, route: Route) -> list[ToolSpec]:
             result = await client.list_tools(params=params)
         else:
             result = await client.list_tools(cursor=cursor) if cursor else await client.list_tools()
-        _check_hub_identity(route, result.meta)
+        identity = _check_hub_identity(route, result.meta)
+        if identity is not None:
+            if identity_seen and identity != session_identity:
+                raise ToolError("TOOL_CONTRACT_CHANGED",
+                                "Hub workspace or Consumer identity changed during tool discovery")
+            session_identity = identity
+            identity_seen = True
+            if identity_observed is not None:
+                identity_observed.append(identity)
+        raw_tool_identities = (result.meta or {}).get("bioharness/tool-identities")
+        endpoint = _endpoint(route)
+        if (endpoint is not None and endpoint.manager_workspace_id is not None
+                and raw_tool_identities is None):
+            raise ToolError("TOOL_CONTRACT_CHANGED", "Hub tool identity map is unavailable")
+        if raw_tool_identities is not None:
+            if not isinstance(raw_tool_identities, dict):
+                raise ToolError("TOOL_CONTRACT_CHANGED", "Hub tool identity map is invalid")
+            from .module_bindings import HubInvocationIdentity
+            for tool_name, raw_identity in raw_tool_identities.items():
+                if not isinstance(tool_name, str) or not tool_name or not isinstance(raw_identity, dict):
+                    raise ToolError("TOOL_CONTRACT_CHANGED", "Hub tool identity entry is invalid")
+                try:
+                    parsed = HubInvocationIdentity.model_validate(raw_identity)
+                except ValueError:
+                    raise ToolError("TOOL_CONTRACT_CHANGED", "Hub tool identity entry is invalid") from None
+                if identity is not None and (
+                        parsed.identity_schema_version != identity.identity_schema_version
+                        or parsed.workspace_id != identity.workspace_id
+                        or parsed.generation != identity.generation
+                        or parsed.consumer_id != identity.consumer_id
+                        or parsed.profile_role != identity.profile_role):
+                    raise ToolError("TOOL_CONTRACT_CHANGED", "Hub tool identity differs from its Consumer session")
+                previous = tool_identities.get(tool_name)
+                if previous is not None and previous != raw_identity:
+                    raise ToolError("TOOL_CONTRACT_CHANGED", "Hub tool identity changed during pagination")
+                tool_identities[tool_name] = dict(raw_identity)
         specs.extend(_tool_spec(tool) for tool in result.tools)
         cursor = result.next_cursor
         if not cursor:
+            names = {spec.name for spec in specs}
+            if set(tool_identities) - names:
+                raise ToolError("TOOL_CONTRACT_CHANGED", "Hub advertised identity for an undiscovered tool")
+            if tool_identities_observed is not None:
+                tool_identities_observed.update(tool_identities)
             return specs
         if cursor in seen:
             raise ToolError("TOOL_UNAVAILABLE", "MCP returned a repeated pagination cursor")
@@ -215,9 +270,13 @@ async def _specs(client, route: Route) -> list[ToolSpec]:
 async def list_tools(argv: Route, *, timeout: float | None = None,
                      env_passthrough: Sequence[str] = (), cwd: str | None = None) -> list[ToolSpec]:
     async def ask() -> list[ToolSpec]:
+        tool_identities = {}
         async def discover(client):
-            return await _specs(client, argv)
+            return await _specs(client, argv, tool_identities_observed=tool_identities)
         specs = await _with_client(argv, env_passthrough, cwd, discover)
+        if isinstance(argv, PinnedHub):
+            argv.tool_identities = tool_identities
+            argv.tool_identity_observed = True
         token = _token(argv)
         if token and any(token in json.dumps(vars(s), ensure_ascii=False, default=str) for s in specs):
             raise ToolError("TOOL_UNAVAILABLE", "Tool metadata contains a private credential")
@@ -245,16 +304,30 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
         expected = reviewed_spec if reviewed_spec is not None else expected_spec
         endpoint = _endpoint(argv)
         managed = endpoint is not None and endpoint.manager_workspace_id is not None
+        listed_identities = []
+        listed_tool_identities = {}
         if expected is not None or managed:
-            matches = [tool for tool in await _specs(client, argv) if tool.name == name]
+            matches = [tool for tool in await _specs(
+                client, argv, listed_identities, listed_tool_identities) if tool.name == name]
             if (len(matches) != 1 or (expected is not None and matches[0] != expected)
                     or (reviewed_spec is not None
                         and (not matches[0].read_only_hint or matches[0].destructive_hint))):
                 raise ToolError("TOOL_CONTRACT_CHANGED",
                                 "The pinned tool contract changed or is not available; nothing was called.")
-        metadata = _execution_meta(argv)
+        metadata = dict(_execution_meta(argv) or {})
+        expected_tool_identity = listed_tool_identities.get(name)
+        if isinstance(argv, PinnedHub) and argv.tool_identity_observed:
+            pinned_identity = argv.tool_identities.get(name)
+            if pinned_identity != expected_tool_identity:
+                raise ToolError("TOOL_CONTRACT_CHANGED",
+                                "The Hub tool release identity changed during this run; nothing was called.")
+            expected_tool_identity = pinned_identity
+        if expected_tool_identity is not None:
+            # Hub checks this exact discovered identity before dispatch. Do not
+            # synthesize a partial identity or infer one from the tool name.
+            metadata["bioharness/expected-tool-identity"] = expected_tool_identity
         result = (await client.call_tool(name, arguments, meta=metadata)
-                  if metadata is not None else await client.call_tool(name, arguments))
+                  if metadata else await client.call_tool(name, arguments))
         if not result.is_error:
             try:
                 _check_execution(argv, result.meta)
@@ -273,15 +346,38 @@ async def call_tool(argv: Route, name: str, arguments: dict[str, Any], *, timeou
             # The successful result itself carries the Hub-owned exact
             # route identity. Do not attribute old/unidentified tool calls.
             identity = (result.meta or {}).get("bioharness/hub")
+            if expected_tool_identity is not None and not isinstance(identity, dict):
+                answer["hub_identity_unverified"] = (
+                    "The Hub omitted the identity for this tool; release attribution was omitted.")
             if isinstance(identity, dict):
-                from .module_bindings import InvocationBinding
+                from .module_bindings import HubInvocationIdentity
                 try:
-                    binding = InvocationBinding.model_validate(identity)
+                    binding = HubInvocationIdentity.model_validate(identity)
+                    consumer_identity = ((binding.consumer_id, binding.profile_role)
+                                         if binding.consumer_id is not None else None)
+                    listing_matches = (not listed_identities or (
+                        binding.identity_schema_version == listed_identities[-1].identity_schema_version
+                        and binding.generation == listed_identities[-1].generation
+                        and binding.consumer_id == listed_identities[-1].consumer_id
+                        and binding.profile_role == listed_identities[-1].profile_role))
+                    pinned_matches = (not isinstance(argv, PinnedHub) or (
+                        binding.generation == argv.generation
+                        and (not argv.identity_observed
+                             or consumer_identity == argv.consumer_identity)))
+                    advertised_matches = (expected_tool_identity is not None
+                                          and identity == expected_tool_identity)
                     if (binding.workspace_id == endpoint.manager_workspace_id
-                            and (not isinstance(argv, PinnedHub) or binding.generation == argv.generation)):
-                        answer["hub_binding"] = binding.model_dump()
+                            and listing_matches and pinned_matches and advertised_matches):
+                        answer["hub_binding"] = binding.ledger_binding()
+                        answer["hub_identity"] = binding.model_dump(exclude_none=True)
+                    else:
+                        answer["hub_identity_unverified"] = (
+                            "The Hub did not confirm the exact identity advertised for this tool; "
+                            "release attribution was omitted.")
                 except ValueError:
-                    pass  # execution observed, exact installation attribution unavailable
+                    if expected_tool_identity is not None:
+                        answer["hub_identity_unverified"] = (
+                            "The Hub returned an invalid tool identity; release attribution was omitted.")
         return answer
     try:
         return await _with_client(argv, env_passthrough, cwd, ask)
@@ -294,14 +390,25 @@ async def read_json_object(endpoint: HubEndpoint, name: str, arguments: dict[str
                            *, timeout: float | None, max_bytes: int | None) -> dict:
     """Return a complete owner projection with exact contract and credential checks."""
     async def read(client):
-        matches = [s for s in await _specs(client, endpoint) if s.name == name]
+        tool_identities = {}
+        matches = [s for s in await _specs(
+            client, endpoint, tool_identities_observed=tool_identities) if s.name == name]
         if len(matches) != 1 or not matches[0].read_only_hint or matches[0].destructive_hint:
             raise ToolError("TOOL_UNAVAILABLE", "The selected read-only projection is unavailable")
-        metadata = _execution_meta(endpoint)
+        expected_identity = tool_identities.get(name)
+        if endpoint.manager_workspace_id is not None and expected_identity is None:
+            raise ToolError("TOOL_CONTRACT_CHANGED",
+                            "The Hub did not advertise an exact identity for this projection")
+        metadata = dict(_execution_meta(endpoint) or {})
+        if expected_identity is not None:
+            metadata["bioharness/expected-tool-identity"] = expected_identity
         result = (await client.call_tool(name, arguments, meta=metadata)
-                  if metadata is not None else await client.call_tool(name, arguments))
+                  if metadata else await client.call_tool(name, arguments))
         if not result.is_error:
             _check_execution(endpoint, result.meta)
+            if expected_identity is not None and (result.meta or {}).get("bioharness/hub") != expected_identity:
+                raise ToolError("TOOL_CONTRACT_CHANGED",
+                                "The Hub returned a different identity for this projection")
         raw = result.structured_content
         if raw is None:
             texts = [i.text for i in result.content if getattr(i, "type", "") == "text"]

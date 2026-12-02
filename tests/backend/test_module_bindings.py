@@ -15,16 +15,18 @@ MANAGEMENT = "fixture-private-management-token"
 
 def view_data():
     return {
-        "schema_version": 1, "workspace_id": KEY, "hub_generation": 3, "hub_current": True,
+        "schema_version": 1, "identity_schema_version": 1,
+        "workspace_id": KEY, "hub_generation": 3, "hub_current": True,
+        "optional_envelope_extension": {"producer": "modules"},
         "workspace": {"generation": 3, "rollback_available": True, "pending_recovery": False,
                       "config_drift": False, "binding_drift": False, "user_changes_pending": False},
         "observed_tools": ["memory_status"],
         "installations": [
             {"id": "mem", "module": "memory", "version": "0.0.4", "revision": REV,
-             "node": "fixture-node-a", "declared": True, "installed": "unknown",
+             "tree": "c" * 40, "node": "fixture-node-a", "declared": True, "installed": "unknown",
              "installation_status": "remote-receipt", "retired": False},
             {"id": "old", "module": "memory", "version": "0.0.3", "revision": "b" * 40,
-             "node": "fixture-node-a", "declared": True, "installed": False,
+             "tree": "d" * 40, "node": "fixture-node-a", "declared": True, "installed": False,
              "installation_status": "retired", "retired": True}],
         "bindings": [{"installation_id": "mem", "module": "memory", "instance_id": "memory",
                       "authority_node": "fixture-node-a", "enabled": True, "transport": "streamable-http",
@@ -124,22 +126,43 @@ async def test_managed_cli_uses_exact_prefix_without_legacy_fallback(tmp_path, m
     exe.chmod(0o700)
     script.write_text("fixture")
     script.chmod(0o600)
-    entry = dict(workspace_id=KEY, generation=3, installation_id="stats-v1",
+    entry = dict(identity_schema_version=1, workspace_id=KEY, generation=3,
+                 installation_id="stats-v1",
                  module="statistics", instance_id="statistics", revision=REV,
-                 authority_node="fixture-node-b", version="0.1.0", uid=os.geteuid(),
-                 contribution="statistics-report-binding",
+                 authority_node="fixture-node-b", version="0.1.0", tree="e" * 40,
+                 consumer_id="codex", profile_role="consumer", optional_entry_extension="ignored",
+                 uid=os.geteuid(), contribution="statistics-report-binding",
                  entrypoint="bioharness-statistics-report-binding", actions=["render", "verify"],
                  release_root=str(root), argv=[str(exe), str(script)],
                  sha256=[hashlib.sha256(x.read_bytes()).hexdigest() for x in (exe, script)])
-    plan = module_bindings.CliPlan.model_validate(dict(schema_version=1, workspace_id=KEY,
-                                                      generation=3, entries=[entry]))
+    plan = module_bindings.CliPlan.model_validate(dict(schema_version=1,
+        identity_schema_version=1, workspace_id=KEY,
+        generation=3, consumer_id="codex", profile_role="consumer", entries=[entry],
+        optional_envelope_extension={"source": "modules"}))
     ws = Workspace("pilot", tmp_path, (tmp_path,))
     endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
     settings = Settings(service_id="fixture", access_token=TOKEN,
                         workspaces={"pilot": ws}, module_hubs={"pilot": endpoint})
     async def get_plan(*args, **kwargs):
         return plan
+    async def get_view(*args, **kwargs):
+        source = view_data()
+        source["consumer_profile"] = {"consumer_id": "codex", "profile_role": "consumer"}
+        source["installations"].append({
+            "id": "stats-v1", "module": "statistics", "version": "0.1.0",
+            "revision": REV, "tree": "e" * 40, "node": "fixture-node-b",
+            "declared": True, "installed": True, "installation_status": "observed",
+            "retired": False,
+        })
+        source["bindings"].append({
+            "installation_id": "stats-v1", "module": "statistics",
+            "instance_id": "statistics", "authority_node": "fixture-node-b",
+            "transport": "local", "enabled": True, "tools": [],
+            "contributions": ["cli"],
+        })
+        return module_bindings.ManagerView.model_validate(source)
     monkeypatch.setattr(module_bindings, "read_cli_plan", get_plan)
+    monkeypatch.setattr(module_bindings, "read_view", get_view)
     assert await module_bindings.resolve_cli(settings, ws, "statistics", "render", "legacy") == entry["argv"]
     with pytest.raises(ToolError):
         await module_bindings.resolve_cli(settings, ws, "statistics", "unknown", "legacy")
@@ -147,8 +170,18 @@ async def test_managed_cli_uses_exact_prefix_without_legacy_fallback(tmp_path, m
     with pytest.raises(ToolError):
         await module_bindings.resolve_cli(settings, ws, "statistics", "verify", "legacy")
     with pytest.raises(ValueError):
-        module_bindings.CliPlan.model_validate(dict(schema_version=1, workspace_id=KEY,
-            generation=4, entries=[entry]))
+        module_bindings.CliPlan.model_validate(dict(schema_version=1, identity_schema_version=1,
+            workspace_id=KEY, generation=4, entries=[entry]))
+    stale_entry = dict(entry)
+    stale_entry["generation"] = 2
+    stale_plan = module_bindings.CliPlan.model_validate(dict(
+        schema_version=1, identity_schema_version=1, workspace_id=KEY,
+        generation=2, consumer_id="codex", profile_role="consumer", entries=[stale_entry]))
+    async def get_stale_plan(*args, **kwargs):
+        return stale_plan
+    monkeypatch.setattr(module_bindings, "read_cli_plan", get_stale_plan)
+    with pytest.raises(ToolError):
+        await module_bindings.resolve_cli(settings, ws, "statistics", "render", "legacy")
     unmanaged = Settings(service_id="fixture", access_token=TOKEN, workspaces={"pilot": ws})
     assert await module_bindings.resolve_cli(unmanaged, ws, "statistics", "render", "legacy") == ["legacy"]
 
@@ -181,9 +214,10 @@ def test_manager_catalog_keeps_mcp_and_cli_states_separate(tmp_path):
     import os
 
     source = view_data()
+    source["consumer_profile"] = {"consumer_id": "codex", "profile_role": "consumer"}
     source["installations"].append({
         "id": "stat-rel", "module": "statistics", "version": "0.2.0", "revision": REV,
-        "node": "fixture-node-b", "declared": True, "installed": True,
+        "tree": "e" * 40, "node": "fixture-node-b", "declared": True, "installed": True,
         "installation_status": "observed", "retired": False,
     })
     source["bindings"].append({
@@ -201,16 +235,19 @@ def test_manager_catalog_keeps_mcp_and_cli_states_separate(tmp_path):
     script.write_text("fixture\n")
     script.chmod(0o600)
     entry = module_bindings.CliBinding(
-        workspace_id=KEY, generation=3, installation_id="stat-rel",
+        identity_schema_version=1, workspace_id=KEY, generation=3,
+        installation_id="stat-rel",
         module="statistics", instance_id="stats", revision=REV,
-        authority_node="fixture-node-b", version="0.2.0", uid=os.geteuid(),
+        authority_node="fixture-node-b", version="0.2.0", tree="e" * 40,
+        consumer_id="codex", profile_role="consumer", uid=os.geteuid(),
         contribution="statistics-report-binding", entrypoint="stat-report",
         actions=["render", "verify"], release_root=str(release),
         argv=[str(executable), str(script)],
         sha256=[hashlib.sha256(x.read_bytes()).hexdigest() for x in (executable, script)],
     )
-    plan = module_bindings.CliPlan(schema_version=1, workspace_id=KEY,
-                                    generation=3, entries=[entry])
+    plan = module_bindings.CliPlan(schema_version=1, identity_schema_version=1,
+        workspace_id=KEY, generation=3, consumer_id="codex",
+        profile_role="consumer", entries=[entry])
     snapshot = module_bindings.catalog_snapshot(view, plan, None, "pilot")
     by_id = {row["module"]: row for row in snapshot["modules"] if not row["retired"]}
     assert snapshot["status"] == "verified"
@@ -221,6 +258,50 @@ def test_manager_catalog_keeps_mcp_and_cli_states_separate(tmp_path):
     assert by_id["statistics"]["mcp_status"] == "not_declared"
     assert by_id["statistics"]["cli"] == {"status": "verified", "actions": ["render", "verify"]}
     assert by_id["statistics"]["installed"] is True
+    assert by_id["statistics"]["cli"]["status"] == "verified"
+
+    wrong_profile_entry = entry.model_copy(update={"consumer_id": "other"})
+    wrong_profile = module_bindings.CliPlan(schema_version=1, identity_schema_version=1,
+        workspace_id=KEY,
+        generation=3, consumer_id="other", profile_role="consumer", entries=[wrong_profile_entry])
+    profile_mismatch = module_bindings.catalog_snapshot(view, wrong_profile, None, "pilot")
+    assert profile_mismatch["cli_plan_status"] == "unavailable"
+    stats = next(row for row in profile_mismatch["modules"] if row["module"] == "statistics")
+    assert stats["cli"]["status"] == "unavailable"
+
+    wrong_version_entry = entry.model_copy(update={"version": "0.2.1"})
+    wrong_version = module_bindings.CliPlan(schema_version=1, identity_schema_version=1,
+        workspace_id=KEY, generation=3, consumer_id="codex",
+        profile_role="consumer", entries=[wrong_version_entry])
+    version_mismatch = module_bindings.catalog_snapshot(view, wrong_version, None, "pilot")
+    stats = next(row for row in version_mismatch["modules"] if row["module"] == "statistics")
+    assert stats["cli"]["status"] == "invalid_release"
+
+    wrong_tree_entry = entry.model_copy(update={"tree": "f" * 40})
+    wrong_tree = module_bindings.CliPlan(schema_version=1, identity_schema_version=1,
+        workspace_id=KEY,
+        generation=3, consumer_id="codex", profile_role="consumer", entries=[wrong_tree_entry])
+    tree_mismatch = module_bindings.catalog_snapshot(view, wrong_tree, None, "pilot")
+    stats = next(row for row in tree_mismatch["modules"] if row["module"] == "statistics")
+    assert tree_mismatch["cli_plan_status"] == "verified"
+    assert stats["cli"]["status"] == "invalid_release"
+
+    with pytest.raises(ValueError):
+        module_bindings.CliBinding.model_validate({
+            **entry.model_dump(), "profile_role": None})
+    with pytest.raises(ValueError):
+        module_bindings.CliPlan.model_validate({
+            **plan.model_dump(), "profile_role": None})
+    partial_profile = view.model_dump(mode="json")
+    partial_profile["consumer_profile"] = {"consumer_id": "codex"}
+    with pytest.raises(ValueError):
+        module_bindings.ManagerView.model_validate(partial_profile)
+    legacy_view = view.model_dump(mode="json")
+    legacy_view.pop("consumer_profile")
+    legacy_view = module_bindings.ManagerView.model_validate(legacy_view)
+    mixed = module_bindings.catalog_snapshot(legacy_view, plan, None, "pilot")
+    assert mixed["cli_plan_status"] == "unavailable"
+
     assert str(release) not in json.dumps(snapshot)
     assert str(executable) not in json.dumps(snapshot)
 
@@ -233,6 +314,262 @@ def test_manager_catalog_keeps_mcp_and_cli_states_separate(tmp_path):
     untrusted = module_bindings.catalog_snapshot(view, plan, None, "pilot")
     stats = next(row for row in untrusted["modules"] if row["module"] == "statistics")
     assert stats["cli"]["status"] == "invalid_release"
+
+
+def test_hub_invocation_identity_accepts_consumer_fields_without_changing_ledger_key():
+    identity = {
+        "identity_schema_version": 1, "workspace_id": KEY, "generation": 3,
+        "consumer_id": "codex", "profile_role": "consumer",
+        "module": "memory", "version": "0.0.6",
+        "revision": REV, "tree": "c" * 40, "installation_id": "mem",
+        "instance_id": "memory", "authority_node": "fixture-node-a",
+        "optional_envelope_extension": {"producer": "modules"},
+    }
+    parsed = module_bindings.HubInvocationIdentity.model_validate(identity)
+    assert parsed.version == "0.0.6" and parsed.tree == "c" * 40
+    assert parsed.consumer_id == "codex" and parsed.profile_role == "consumer"
+    assert parsed.ledger_binding() == {
+        "workspace_id": KEY, "generation": 3, "installation_id": "mem",
+        "module": "memory", "instance_id": "memory", "revision": REV,
+        "authority_node": "fixture-node-a",
+    }
+    with pytest.raises(ValueError):
+        module_bindings.HubInvocationIdentity.model_validate({
+            **identity, "profile_role": None})
+    with pytest.raises(ValueError):
+        module_bindings.HubInvocationIdentity.model_validate({
+            **identity, "identity_schema_version": 2})
+    with pytest.raises(ValueError):
+        module_bindings.CliPlan(schema_version=1, identity_schema_version=1,
+            workspace_id=KEY, generation=3, consumer_id="codex", entries=[])
+    with pytest.raises(ValueError):
+        module_bindings.HubSessionIdentity.model_validate({
+            "workspace_id": KEY, "generation": 3})
+    with pytest.raises(ValueError):
+        module_bindings.HubSessionIdentity.model_validate({
+            "identity_schema_version": 2, "workspace_id": KEY, "generation": 3})
+    with pytest.raises(ValueError):
+        module_bindings.ManagerView.model_validate({
+            k: v for k, v in view_data().items() if k != "identity_schema_version"})
+
+
+async def test_managed_call_records_consumer_release_identity_and_ledger_binding(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
+    session_identity = {
+        "identity_schema_version": 1, "workspace_id": KEY, "generation": 3,
+        "consumer_id": "codex", "profile_role": "consumer",
+        "optional_session_extension": "ignored",
+    }
+    invocation_identity = {
+        **session_identity, "module": "memory", "version": "0.0.6",
+        "revision": REV, "tree": "c" * 40, "installation_id": "mem",
+        "instance_id": "memory", "authority_node": "fixture-node-a",
+    }
+
+    class Client:
+        async def list_tools(self, cursor=None):
+            return NS(tools=[NS(name="memory_status", description="status",
+                                input_schema={"type": "object", "properties": {}})],
+                      next_cursor=None, meta={
+                          "bioharness/hub": session_identity,
+                          "bioharness/tool-identities": {"memory_status": invocation_identity},
+                      })
+
+        async def call_tool(self, name, arguments, meta=None):
+            assert meta["bioharness/expected-tool-identity"] == invocation_identity
+            return NS(is_error=False, content=[NS(type="text", text="ok")],
+                      structured_content=None,
+                      meta={"bioharness/hub": invocation_identity})
+
+    async def with_client(route, env_passthrough, cwd, operation):
+        return await operation(Client())
+
+    monkeypatch.setattr(mcp_tools, "_with_client", with_client)
+    result = await mcp_tools.call_tool(endpoint, "memory_status", {}, timeout=5)
+    assert result["text"] == "ok"
+    parsed_identity = module_bindings.HubInvocationIdentity.model_validate(invocation_identity)
+    assert result["hub_identity"] == parsed_identity.model_dump(exclude_none=True)
+    assert result["hub_binding"] == parsed_identity.ledger_binding()
+    assert set(result["hub_binding"]) == {
+        "workspace_id", "generation", "installation_id", "module",
+        "instance_id", "revision", "authority_node",
+    }
+
+    ledger = Ledger(tmp_path / "ledger.sqlite3")
+    conversation = ledger.create_conversation("pilot")
+    run_id = ledger.start_run(conversation["id"])
+    ledger.append(conversation["id"], run_id, "operation.finished", {
+        "kind": "tool", "name": "memory_status", "server": "bioharness-modules",
+        "state": "SUCCEEDED", "hub_binding": result["hub_binding"],
+        "hub_identity": result["hub_identity"],
+    })
+    assert ledger.binding_use_count("pilot", result["hub_binding"]) == 1
+
+
+async def test_read_json_object_pins_the_advertised_tool_identity(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
+    session_identity = {
+        "identity_schema_version": 1, "workspace_id": KEY, "generation": 3,
+        "consumer_id": "codex", "profile_role": "consumer",
+    }
+    tool_identity = {
+        **session_identity, "module": "project-governance", "version": "0.1.3",
+        "revision": REV, "tree": "c" * 40, "installation_id": "gov",
+        "instance_id": "governance", "authority_node": "fixture-node-a",
+    }
+
+    class Client:
+        async def list_tools(self, cursor=None):
+            return NS(tools=[NS(name="governance_context", description="context",
+                input_schema={"type": "object", "properties": {}},
+                annotations=NS(read_only_hint=True, destructive_hint=False))],
+                next_cursor=None, meta={
+                    "bioharness/hub": session_identity,
+                    "bioharness/tool-identities": {"governance_context": tool_identity},
+                })
+
+        async def call_tool(self, name, arguments, meta=None):
+            assert meta["bioharness/expected-tool-identity"] == tool_identity
+            return NS(is_error=False, content=[], structured_content={"ok": True},
+                      meta={"bioharness/hub": tool_identity})
+
+    async def with_client(route, env_passthrough, cwd, operation):
+        return await operation(Client())
+
+    monkeypatch.setattr(mcp_tools, "_with_client", with_client)
+    result = await mcp_tools.read_json_object(
+        endpoint, "governance_context", {}, timeout=5, max_bytes=4096)
+    assert result == {"ok": True}
+
+
+async def test_managed_call_omits_attribution_when_returned_identity_differs(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
+    session_identity = {
+        "identity_schema_version": 1, "workspace_id": KEY, "generation": 3,
+        "consumer_id": "codex", "profile_role": "consumer",
+    }
+    advertised = {
+        **session_identity, "module": "memory", "version": "0.0.6",
+        "revision": REV, "tree": "c" * 40, "installation_id": "mem",
+        "instance_id": "memory", "authority_node": "fixture-node-a",
+    }
+    returned = {**advertised, "tree": "d" * 40}
+
+    class Client:
+        async def list_tools(self, cursor=None):
+            return NS(tools=[NS(name="memory_status", description="status",
+                                input_schema={"type": "object", "properties": {}})],
+                      next_cursor=None, meta={
+                          "bioharness/hub": session_identity,
+                          "bioharness/tool-identities": {"memory_status": advertised},
+                      })
+
+        async def call_tool(self, name, arguments, meta=None):
+            assert meta["bioharness/expected-tool-identity"] == advertised
+            # A misbehaving server returns success but not the identity it advertised.
+            return NS(is_error=False, content=[NS(type="text", text="ok")],
+                      structured_content=None, meta={"bioharness/hub": returned})
+
+    async def with_client(route, env_passthrough, cwd, operation):
+        return await operation(Client())
+
+    monkeypatch.setattr(mcp_tools, "_with_client", with_client)
+    result = await mcp_tools.call_tool(endpoint, "memory_status", {}, timeout=5)
+    assert result["text"] == "ok"
+    assert "hub_binding" not in result
+    assert "hub_identity" not in result
+    assert "hub_identity_unverified" in result
+
+
+async def test_pinned_hub_rejects_release_identity_change_before_dispatch(monkeypatch):
+    from types import SimpleNamespace as NS
+    from bioharness_web.mcp_tools import PinnedHub
+
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
+    route = PinnedHub(endpoint)
+    session_identity = {
+        "identity_schema_version": 1, "workspace_id": KEY, "generation": 3,
+        "consumer_id": "codex", "profile_role": "consumer",
+    }
+    advertised = {
+        **session_identity, "module": "memory", "version": "0.0.6",
+        "revision": REV, "tree": "c" * 40, "installation_id": "mem",
+        "instance_id": "memory", "authority_node": "fixture-node-a",
+    }
+    changed = {**advertised, "tree": "d" * 40}
+
+    class Client:
+        def __init__(self, identity):
+            self.identity = identity
+            self.dispatched = False
+
+        async def list_tools(self, cursor=None):
+            return NS(tools=[NS(name="memory_status", description="status",
+                                input_schema={"type": "object", "properties": {}})],
+                      next_cursor=None, meta={
+                          "bioharness/hub": session_identity,
+                          "bioharness/tool-identities": {"memory_status": self.identity},
+                      })
+
+        async def call_tool(self, name, arguments, meta=None):
+            self.dispatched = True
+            return NS(is_error=False, content=[NS(type="text", text="unexpected")],
+                      structured_content=None, meta={"bioharness/hub": self.identity})
+
+    first_client, changed_client = Client(advertised), Client(changed)
+    clients = [first_client, changed_client]
+    async def with_client(route_arg, env_passthrough, cwd, operation):
+        return await operation(clients.pop(0))
+
+    monkeypatch.setattr(mcp_tools, "_with_client", with_client)
+    await mcp_tools.list_tools(route)
+    assert route.tool_identity_observed is True
+    assert route.tool_identities["memory_status"] == advertised
+    with pytest.raises(ToolError):
+        await mcp_tools.call_tool(route, "memory_status", {}, timeout=5)
+    assert changed_client.dispatched is False
+
+
+async def test_managed_discovery_rejects_identity_change_between_pages():
+    from types import SimpleNamespace as NS
+
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
+    first = {"identity_schema_version": 1, "workspace_id": KEY, "generation": 3,
+             "consumer_id": "codex", "profile_role": "consumer"}
+    changed = {**first, "generation": 4}
+
+    class Client:
+        async def list_tools(self, cursor=None):
+            if cursor is None:
+                return NS(tools=[], next_cursor="next", meta={"bioharness/hub": first,
+                           "bioharness/tool-identities": {}})
+            return NS(tools=[], next_cursor=None, meta={"bioharness/hub": changed,
+                       "bioharness/tool-identities": {}})
+
+    with pytest.raises(ToolError):
+        await mcp_tools._specs(Client(), endpoint)
+
+
+def test_pinned_hub_rejects_consumer_identity_change_before_next_dispatch():
+    from bioharness_web.mcp_tools import PinnedHub, _check_hub_identity
+
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
+    route = PinnedHub(endpoint)
+    identity = _check_hub_identity(route, {"bioharness/hub": {
+        "identity_schema_version": 1, "workspace_id": KEY, "generation": 3, "consumer_id": "codex",
+        "profile_role": "consumer"}})
+    assert identity.generation == route.generation == 3
+    assert route.consumer_identity == ("codex", "consumer")
+    with pytest.raises(ToolError):
+        _check_hub_identity(route, {"bioharness/hub": {
+            "identity_schema_version": 1, "workspace_id": KEY, "generation": 3, "consumer_id": "chatgpt",
+            "profile_role": "consumer"}})
 
 
 def test_manager_catalog_http_auth_and_partial_upstream_failure(settings, fake_runner, monkeypatch):

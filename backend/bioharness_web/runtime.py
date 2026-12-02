@@ -347,6 +347,7 @@ class Runtime:
                 item.update(server=row.get("server"), tool=row["name"],
                             reviewed_contract_sha256=detail.get("reviewed_contract_sha256"),
                             hub_binding=detail.get("hub_binding"),
+                            hub_identity=detail.get("hub_identity"),
                             output_status=detail.get("recorded_output_status", "unavailable"),
                             sha256=detail.get("recorded_output_sha256"))
             items.append(item)
@@ -389,6 +390,7 @@ class Runtime:
                 "server": row.get("server"), "tool": row["name"],
                 "reviewed_contract_sha256": detail.get("reviewed_contract_sha256"),
                 "hub_binding": detail.get("hub_binding"),
+                "hub_identity": detail.get("hub_identity"),
                 "sha256": arguments.sha256, "characters": len(serialized),
                 "offset": arguments.offset, "next_offset": end if end < len(serialized) else None,
                 "json_excerpt": serialized[arguments.offset:end],
@@ -2025,9 +2027,14 @@ class Runtime:
                    else {}))
             state = "FAILED" if result["is_error"] else "SUCCEEDED"
             binding = result.pop("hub_binding", None)
+            identity = result.pop("hub_identity", None)
             detail = {"output": redact(result)}
             if binding is not None and state == "SUCCEEDED":
                 detail["hub_binding"] = redact(binding)
+                if identity is not None:
+                    # Keep the complete Hub-owned release identity separate from
+                    # the stable seven-field ledger lookup key.
+                    detail["hub_identity"] = redact(identity)
         except ToolError as error:
             detail = {"error": {"code": error.code, "message": error.message}}
             if error.code == "TOOL_CONTRACT_CHANGED":
