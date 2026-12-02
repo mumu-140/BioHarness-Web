@@ -21,6 +21,21 @@
 5. 只有成对、同条件、自然完成的结果才能用于质量、成本、速度或委派效益比较；不完整请求、网关缺失容量信息、软阈值提醒与待续接任务均标为未验证/不可比较，不靠放宽安全与来源验证标准刷 PASS。
 6. 旧测试中出现人为硬上限的结果只作为**有边界的历史诊断**保留，不能引用为“无限额默认策略已通过真实验收”。修正测试时保留原始记录和版本，不原地覆盖。
 
+### R3.3 Project Governance 文档集成测试的实际依赖
+
+`tests/backend/test_r3_memory_and_capabilities.py::test_r33_skills_resources_documents_four_states_and_diagnostics` 使用真实 Core Host 和 Modules Project Governance **公开 CLI**，并非 Web 内置的 Markdown 读取实现。隔离 Linux CI 中应将已审核版本的 `bioharness-host` 和 `bioharness-governance` 放入 `PATH`，在验收记录中固定它们的来源仓库、版本与 revision；用 `command -v bioharness-governance` 先检查启动入口。此测试的 `STATUS.md` 通过 Governance `context --documents-json` 加载；缺失 CLI 会返回 `TOOL_UNAVAILABLE`，不能误报为 Web 文档扫描错误。
+
+隔离 CI 环境准备示例（`MODULES` 为已审核 SHA 的 Modules 源码副本，`RUN` 为本轮隔离目录）：
+
+```bash
+uv build --wheel --out-dir "$RUN/wheels" "$MODULES/packages/bioharness-module-project-governance"
+uv pip install --python "$RUN/web-venv/bin/python" --no-deps "$RUN"/wheels/bioharness_module_project_governance-0.1.3-*.whl
+export PATH="$RUN/web-venv/bin:$PATH"
+command -v bioharness-governance
+```
+
+不得为使此测试通过而在 Web 中实现 Governance 文档读取副本、绕过公开接口、删除 `documents.loaded` 的真实断言或把缺少受测依赖悄悄当作 PASS。只有具备真实 Governance CLI 的完整后端回归才能被声明为本集成路径已通过；无 CLI 的回归需明确标为**环境缺依赖、未通过完整验收**。
+
 ## 3. 可复现入口与验收
 
 - 项目内 P5 真实模型入口：`tests/live/p5_provider_comparison.py`。`tests/live/fixtures/plantgrowth_question.txt` 是公开 PlantGrowth 的冻结 30 行输入，不是为了限制资源而抽样；文件 SHA-256 为 `bfbe0f55768ee942fcc42654d12332d89bdc71e9a0cb14ac49e8a9f1eeb02363`。同一隔离运行目录中原样放入 `question.txt`，分别选择 `off`、`on`、`auto`；每次运行创建自己的新目录和完整记录。
