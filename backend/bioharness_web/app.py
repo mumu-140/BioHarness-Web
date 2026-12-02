@@ -245,6 +245,10 @@ def create_app(
     app.include_router(create_router(sources, settings, runtime, model_store,
                                      app.state.project_directories),
                        dependencies=[Depends(require_session)])
+    # The optional local operator UI is not part of the model/tool surface.
+    from .local_manager import create_local_manager_router
+    app.include_router(create_local_manager_router(settings),
+                       dependencies=[Depends(require_session)])
     app.include_router(create_model_settings_router(model_store, runtime),
                        dependencies=[Depends(require_session)])
     if runtime is not None:
