@@ -31,6 +31,8 @@ class Wire(BaseModel):
 
 
 class InvocationBinding(Wire):
+    # Stable seven-field key used by the existing Web ledger. Do not add
+    # transport-only Hub metadata here: binding_use_count requires this exact shape.
     workspace_id: Name
     generation: Annotated[int, Field(ge=0)]
     installation_id: Name
@@ -38,6 +40,52 @@ class InvocationBinding(Wire):
     instance_id: Name
     revision: Revision
     authority_node: Name
+
+
+class ConsumerProfile(Wire):
+    consumer_id: Name
+    profile_role: Literal["consumer", "authority"]
+
+
+class HubSessionIdentity(BaseModel):
+    # Hub identity envelopes may gain optional metadata. All authority-bearing
+    # fields used by Web are declared and validated; unknown additions are ignored.
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
+
+    identity_schema_version: Literal[1]
+    workspace_id: Name
+    generation: Annotated[int, Field(ge=0)]
+    consumer_id: Name | None = None
+    profile_role: Literal["consumer", "authority"] | None = None
+
+    @model_validator(mode="after")
+    def consumer_identity_is_paired(self):
+        if (self.consumer_id is None) != (self.profile_role is None):
+            raise ValueError("incomplete Consumer Profile identity")
+        return self
+
+
+class HubInvocationIdentity(HubSessionIdentity):
+    module: Name
+    version: Annotated[str, Field(min_length=1, max_length=128)]
+    revision: Revision
+    tree: Revision
+    installation_id: Name
+    instance_id: Name
+    authority_node: Name
+
+    def ledger_binding(self) -> dict:
+        # Preserve the exact historical ledger key; richer identity is stored
+        # separately as hub_identity and does not require a ledger migration.
+        return {
+            "workspace_id": self.workspace_id,
+            "generation": self.generation,
+            "installation_id": self.installation_id,
+            "module": self.module,
+            "instance_id": self.instance_id,
+            "revision": self.revision,
+            "authority_node": self.authority_node,
+        }
 
 
 class WorkspaceState(Wire):
@@ -54,6 +102,7 @@ class Installation(Wire):
     module: Name
     version: Annotated[str, Field(min_length=1, max_length=128)]
     revision: Revision
+    tree: Revision
     node: Name
     declared: bool
     installation_status: Literal["observed", "remote-receipt", "changed-or-missing", "retired"]
@@ -73,8 +122,14 @@ class Binding(Wire):
 
 
 class ManagerView(Wire):
+    # The envelope is forward-compatible; nested identity and binding objects
+    # remain strict and explicitly typed.
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
+
     schema_version: Literal[1]
+    identity_schema_version: Literal[1]
     workspace_id: Name
+    consumer_profile: ConsumerProfile | None = None
     workspace: WorkspaceState
     hub_generation: Annotated[int, Field(ge=0)]
     hub_current: bool
@@ -141,7 +196,13 @@ async def read_view(endpoint: HubEndpoint, *, probe: bool, timeout: float = 30.0
 
 
 class CliBinding(InvocationBinding):
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
+
+    identity_schema_version: Literal[1]
     version: Annotated[str, Field(min_length=1, max_length=128)]
+    tree: Revision
+    consumer_id: Name | None = None
+    profile_role: Literal["consumer", "authority"] | None = None
     uid: Annotated[int, Field(ge=0)]
     contribution: Name
     entrypoint: Name
@@ -149,6 +210,12 @@ class CliBinding(InvocationBinding):
     release_root: str
     argv: Annotated[list[str], Field(min_length=1, max_length=2)]
     sha256: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]]
+
+    @model_validator(mode="after")
+    def consumer_identity_is_paired(self):
+        if (self.consumer_id is None) != (self.profile_role is None):
+            raise ValueError("incomplete CLI Consumer Profile identity")
+        return self
 
     def verified_argv(self) -> list[str]:
         # Same absolute path mapping as the trusted host, and narrow immutable
@@ -182,16 +249,28 @@ class CliBinding(InvocationBinding):
             raise ToolError("TOOL_UNAVAILABLE", "The selected CLI release is not mounted at its verified identity") from None
 
 
-class CliPlan(Wire):
+class CliPlan(BaseModel):
+    # schema_version=1 keeps additive envelope metadata forward-compatible.
+    # The identity fields below are explicit and must never be silently inferred.
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
+
     schema_version: Literal[1]
+    identity_schema_version: Literal[1]
     workspace_id: Name
     generation: Annotated[int, Field(ge=0)]
+    consumer_id: Name | None = None
+    profile_role: Literal["consumer", "authority"] | None = None
     entries: list[CliBinding]
 
     @model_validator(mode="after")
     def consistent(self):
-        if any(e.workspace_id != self.workspace_id or e.generation != self.generation for e in self.entries):
-            raise ValueError("CLI binding identity differs")
+        if (self.consumer_id is None) != (self.profile_role is None):
+            raise ValueError("incomplete CLI Consumer Profile identity")
+        if any(e.identity_schema_version != self.identity_schema_version
+               or e.workspace_id != self.workspace_id or e.generation != self.generation
+               or e.consumer_id != self.consumer_id or e.profile_role != self.profile_role
+               for e in self.entries):
+            raise ValueError("CLI binding identity differs from its plan")
         return self
 
 
@@ -219,9 +298,19 @@ def catalog_snapshot(
     endpoint must not turn an installed module into 'not installed'.
     """
     projected = project(view, ledger, workspace_id)
+    profile_matches = (
+        cli_plan is not None
+        and cli_plan.identity_schema_version == view.identity_schema_version
+        and ((view.consumer_profile is None
+              and cli_plan.consumer_id is None and cli_plan.profile_role is None)
+             or (view.consumer_profile is not None
+                 and cli_plan.consumer_id == view.consumer_profile.consumer_id
+                 and cli_plan.profile_role == view.consumer_profile.profile_role))
+    )
     valid_plan = (cli_plan is not None and view.hub_current
                   and cli_plan.workspace_id == view.workspace_id
-                  and cli_plan.generation == view.workspace.generation)
+                  and cli_plan.generation == view.workspace.generation
+                  and profile_matches)
     entries = cli_plan.entries if valid_plan and cli_plan else []
     rows: list[dict] = []
     for item in projected["rows"]:
@@ -243,6 +332,9 @@ def catalog_snapshot(
                            and e.authority_node == item["authority_node"]]
                 if not matches:
                     cli["status"] = "not_bound"
+                elif any(e.version != item["version"] or e.tree != item.get("tree")
+                         for e in matches):
+                    cli["status"] = "invalid_release"
                 else:
                     cli["actions"] = sorted({action for e in matches for action in e.actions})
                     try:
@@ -300,10 +392,17 @@ async def resolve_cli(settings: Settings, workspace: Workspace, module: str,
         return [legacy]
     # A transport-only compatibility endpoint has no verified CLI binding.
     # Do not fall back to a mutable old path in a managed workspace.
-    plan = await read_cli_plan(endpoint, timeout=current_resource_limits(settings).tool_timeout_seconds)
+    timeout = current_resource_limits(settings).tool_timeout_seconds
+    view = await read_view(endpoint, probe=False, timeout=timeout)
+    plan = await read_cli_plan(endpoint, timeout=timeout)
+    projection = catalog_snapshot(view, plan, None, workspace.id)
+    ready = [row for row in projection["modules"]
+             if row["module"] == module and row["cli"]["status"] == "verified"
+             and action in row["cli"]["actions"]]
     matches = [e for e in plan.entries if e.module == module and action in e.actions]
-    if len(matches) != 1:
-        raise ToolError("TOOL_UNAVAILABLE", "No unique enabled local CLI binding for this workspace and action")
+    if len(ready) != 1 or len(matches) != 1:
+        raise ToolError("TOOL_UNAVAILABLE",
+                        "No unique current Manager-verified CLI binding for this workspace and action")
     return await asyncio.to_thread(matches[0].verified_argv)
 
 

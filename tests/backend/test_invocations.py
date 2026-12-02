@@ -155,10 +155,13 @@ def test_parent_record_reads_preserve_tool_identity_and_page_exact_return(host):
         "operation_id": tool_id, "kind": "tool", "name": "recall", "server": "memory",
         "reviewed_contract_sha256": "a" * 64})
     binding = {"workspace_id": "fixture-ws", "generation": 3, "installation_id": "fixture-install",
-               "module": "memory", "instance_id": "fixture-instance", "revision": "fixture-rev",
+               "module": "memory", "instance_id": "fixture-instance", "revision": "a" * 40,
                "authority_node": "fixture-node"}
+    identity = {**binding, "identity_schema_version": 1, "consumer_id": "codex",
+                "profile_role": "consumer", "version": "0.0.6", "tree": "b" * 40}
     runtime._finish_operation(tool_id, "SUCCEEDED", {"output": output, "server": "memory",
-        "recorded_output_status": "complete", "recorded_output_sha256": sha, "hub_binding": binding})
+        "recorded_output_status": "complete", "recorded_output_sha256": sha,
+        "hub_binding": binding, "hub_identity": identity})
     omitted = ledger.start_operation(rid, "tool", "recall", child)
     runtime._finish_operation(omitted, "SUCCEEDED", {"output": {"omitted": True},
                                                   "recorded_output_status": "omitted"})
@@ -179,6 +182,7 @@ def test_parent_record_reads_preserve_tool_identity_and_page_exact_return(host):
         assert page["offset"] == offset and page["sha256"] == sha
         assert page["reviewed_contract_sha256"] == "a" * 64
         assert page["hub_binding"] == binding
+        assert page["hub_identity"] == identity
         assert page["scientific_verification"] == "unverified"
         assert len(page["json_excerpt"]) <= 4000
         chunks.append(page["json_excerpt"])
@@ -245,6 +249,48 @@ def test_oversized_record_and_credentials_are_not_reconstructed_or_leaked(host):
     assert KEY not in response.text and TOKEN not in response.text
     assert workspace_path not in response.text
     assert response.json()["items"][1]["output"] == {"blob": "x" * 100_000}
+
+
+async def test_runtime_dispatch_persists_full_hub_identity_outside_model_output(host, monkeypatch):
+    from types import SimpleNamespace as NS
+    client, runtime, conversation = host
+    cid = conversation["id"]
+    run_id = runtime.ledger.start_run(cid)
+    binding = {
+        "workspace_id": "ws-fixture", "generation": 7,
+        "installation_id": "memory-0.0.6", "module": "memory",
+        "instance_id": "memory", "revision": "a" * 40,
+        "authority_node": "fixture-node",
+    }
+    identity = {
+        **binding, "identity_schema_version": 1, "consumer_id": "codex",
+        "profile_role": "consumer", "version": "0.0.6", "tree": "b" * 40,
+    }
+
+    async def fake_call_tool(*args, **kwargs):
+        return {"is_error": False, "text": "ok",
+                "hub_binding": binding, "hub_identity": identity}
+
+    monkeypatch.setattr("bioharness_web.runtime.mcp_tools.call_tool", fake_call_tool)
+    runtime._module_tools[run_id] = {
+        "memory_status": ("memory", ToolSpec(
+            "memory_status", "status", {"type": "object", "properties": {}}))
+    }
+    runtime._module_routes[run_id] = {"memory": ("fixture-memory",)}
+    workspace = runtime.settings.workspaces["pilot"]
+    result, _, completed = await runtime._dispatch(
+        conversation, workspace, run_id,
+        NS(id="call-identity", name="memory_status", arguments={}))
+    assert completed is True
+    assert result == {"is_error": False, "text": "ok"}
+    runtime.ledger.end_run(run_id, "FINISHED")
+
+    page = client.get(url(conversation) + "/invocations", headers=AUTH)
+    assert page.status_code == 200
+    item = next(x for x in page.json()["items"] if x["name"] == "memory_status")
+    assert item["details"]["hub_binding"] == binding
+    assert item["details"]["hub_identity"] == identity
+    assert item["output"] == {"is_error": False, "text": "ok"}
 
 
 def test_projection_routes_keep_existing_access_and_workspace_boundaries(host):
