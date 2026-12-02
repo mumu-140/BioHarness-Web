@@ -292,6 +292,8 @@ class Settings:
     import_roots: Mapping[str, Path] = field(default_factory=dict)
     # Opt-in single-operator local Manager control; never a research workspace.
     local_manager_file: Path | None = None
+    # Distinct owner-private operator credential; never the ordinary Web token.
+    local_manager_operator_token_file: Path | None = None
 
     def workspace(self, workspace_id: str) -> Workspace:
         return self.workspaces[workspace_id].require_available()
@@ -529,6 +531,7 @@ class Settings:
             local_node_id=local_node,
             import_roots=import_roots,
             local_manager_file=Path(get("LOCAL_MANAGER_FILE")) if get("LOCAL_MANAGER_FILE") else None,
+            local_manager_operator_token_file=Path(get("LOCAL_MANAGER_OPERATOR_TOKEN_FILE")) if get("LOCAL_MANAGER_OPERATOR_TOKEN_FILE") else None,
             managed_stdio_servers=tuple(name.strip() for name in get("MANAGED_STDIO_SERVERS").split(",")
                                         if name.strip()),
             tool_env_passthrough=tuple(name.strip() for name in get("TOOL_ENV").split(",") if name.strip()),

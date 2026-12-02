@@ -15,6 +15,14 @@ from bioharness_web.app import create_app
 from bioharness_web.local_manager import LocalManager
 
 REV = "a" * 40
+OPERATOR = "owner-independent-operator-" + "x" * 48
+
+
+def private_operator(directory):
+    path = directory / "operator.key"
+    path.write_text(OPERATOR + "\n")
+    path.chmod(0o600)
+    return path
 
 
 def private_directory(p):
@@ -29,7 +37,8 @@ def private_json(path, data):
 
 
 def auth(settings):
-    return {"Authorization": f"Bearer {settings.access_token}"}
+    return {"Authorization": f"Bearer {settings.access_token}",
+            "X-BioHarness-Local-Operator": OPERATOR, "Origin": "http://127.0.0.1"}
 
 
 def make_target(base, cli, *, scope="public", name="shared", writable=True):
@@ -63,6 +72,10 @@ log=root/"calls.jsonl"
 with log.open("a") as f: f.write(json.dumps(args[4:])+"\\n")
 rev="a"*40
 if op=="status":
+    if (root/"bad_contract").exists():
+        print(json.dumps({"installations": [{"id":"rel","retired":False}],
+                          "module_conflicts":{}}))
+        sys.exit(0)
     enabled=not (root/"disabled").exists()
     bound=not (root/"unbound").exists()
     retired=(root/"retired").exists()
@@ -124,11 +137,11 @@ def configured(tmp_path, settings):
     shared = make_target(base, cli)
     personal = make_target(base, cli, scope="personal", name="mine", writable=False)
     cfg = private_json(base / "local.json", {"targets": [shared, personal]})
-    return replace(settings, local_manager_file=cfg), Path(shared["root"]), Path(personal["root"])
+    return replace(settings, local_manager_file=cfg, local_manager_operator_token_file=private_operator(base)), Path(shared["root"]), Path(personal["root"])
 
 
 def test_default_is_off_and_authenticated(settings):
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         assert client.get("/api/local-modules").status_code == 401
         assert client.get("/api/local-modules", headers=auth(settings)).json() == {"enabled": False, "targets": []}
         assert client.get("/api/local-modules/shared", headers=auth(settings)).status_code == 404
@@ -137,7 +150,7 @@ def test_default_is_off_and_authenticated(settings):
 def test_owner_projection_redaction_and_mutation(configured):
     settings, shared, personal = configured
     h = auth(settings)
-    with TestClient(create_app(settings)) as c:
+    with TestClient(create_app(settings), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as c:
         assert c.get("/api/local-modules", headers=h).json()["targets"][1]["scope"] == "personal"
         base = "/api/local-modules/shared"
         resp = c.get(base, headers=h)
@@ -154,6 +167,14 @@ def test_owner_projection_redaction_and_mutation(configured):
         body = {"operation": "disable", "consumer": "web", "installation": "rel", "instance": "fixture",
                 "generation": 3, "revision": REV, "confirmed": True}
         assert c.post(base + "/action", json=body).status_code == 401
+        regular = {"Authorization": h["Authorization"], "Origin": h["Origin"]}
+        assert c.get(base, headers=regular).status_code == 403
+        assert c.post(base + "/action", json=body, headers=regular).status_code == 403
+        assert c.get(base, headers={**h, "X-BioHarness-Local-Operator": settings.access_token}).status_code == 403
+        assert c.post(base + "/action", json=body,
+                      headers={k: v for k, v in h.items() if k != "Origin"}).status_code == 403
+        assert c.post(base + "/action", json=body,
+                      headers={**h, "X-Forwarded-For": "127.0.0.1"}).status_code == 403
         assert c.post(base + "/action", json=body, headers={**h, "Origin": "https://evil.invalid"}).status_code == 403
         invalid = c.post(base + "/action", json={**body, "secret": "NEVER_RETURN_SECRET"}, headers=h)
         assert invalid.status_code == 422 and "NEVER_RETURN_SECRET" not in invalid.text
@@ -166,7 +187,7 @@ def test_owner_projection_redaction_and_mutation(configured):
         assert c.post(base + "/action", json=body, headers=h).status_code == 409
         uninstall = {"operation": "uninstall", "installation": "rel", "revision": REV, "confirmed": True}
         refusal = c.post(base + "/action", json=uninstall, headers=h)
-        assert refusal.status_code == 409 and "NEVER_RETURN" not in refusal.text
+        assert refusal.status_code == 503 and refusal.json()["detail"]["code"] == "MANAGER_OUTCOME_UNKNOWN" and "NEVER_RETURN" not in refusal.text
         assert c.post(base + "/action", json={**body, "operation": "unbind", "generation": 4}, headers=h).status_code == 200
         assert c.post(base + "/action", json=uninstall, headers=h).status_code == 200
         assert c.get(base, headers=h).json()["installations"][0]["retired"]
@@ -193,7 +214,8 @@ def test_reject_research_root_target(tmp_path, settings):
         "id": "bad", "scope": "personal", "root": str(root), "node": "fixture-node",
         "cli": str(cli), "writable": True}]})
     with pytest.raises(ValueError):
-        LocalManager(replace(settings, local_manager_file=cfg))
+        LocalManager(replace(settings, local_manager_file=cfg,
+            local_manager_operator_token_file=private_operator(base)))
     assert not (root / "workspaces").exists()
 
 
@@ -211,7 +233,8 @@ def test_real_installed_manager_empty_consumer_contract(tmp_path, settings):
         "id": "actual", "scope": "personal", "root": str(root), "node": "fixture-node",
         "cli": str(cli), "writable": True, "consumers": [{"id": "web"}]}]})
     before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*.toml")}
-    with TestClient(create_app(replace(settings, local_manager_file=cfg))) as c:
+    with TestClient(create_app(replace(settings, local_manager_file=cfg,
+            local_manager_operator_token_file=private_operator(base))), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as c:
         response = c.get("/api/local-modules/actual", headers=auth(settings))
         assert response.status_code == 200, response.text
         result = response.json()
@@ -256,15 +279,14 @@ def test_real_pinned_literature_lifecycle(tmp_path, settings):
     }]})
     cfg = private_json(base / "local.json", {"targets": [{
         "id": "shared", "scope": "public", "root": str(root), "node": "fixture-node",
-        "cli": str(cli), "writable": True, "consumers": [{"id": "web"}],
-        "recipes": [{"id": "install-literature", "title": "Install-Literature",
-                     "operation": "install-stack", "plan": str(plan)}]
+        "cli": str(cli), "writable": True, "consumers": [{"id": "web"}]
     }, {"id": "personal", "scope": "personal", "root": str(personal), "node": "fixture-node",
         "cli": str(cli), "writable": False, "consumers": [{"id": "web"}]}]})
     original = settings.workspaces["pilot"].path / "original.txt"
     original.write_bytes(b"untouched research fixture")
     path = "/api/local-modules/shared"
-    with TestClient(create_app(replace(settings, local_manager_file=cfg))) as c:
+    with TestClient(create_app(replace(settings, local_manager_file=cfg,
+            local_manager_operator_token_file=private_operator(base))), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as c:
         h = auth(settings)
         def snapshot():
             response = c.get(path, headers=h)
@@ -274,7 +296,8 @@ def test_real_pinned_literature_lifecycle(tmp_path, settings):
             response = c.post(path + "/action", headers=h, json={**body, "confirmed": True})
             assert response.status_code == expected, response.text
         assert snapshot()["installations"] == []
-        action({"operation": "recipe", "recipe": "install-literature"})
+        action({"operation": "recipe", "recipe": "install-literature"}, expected=422)
+        manager("install-stack", plan)
         rel = snapshot()["installations"][0]
         assert rel["id"] == "literature-t6" and rel["installed"] is True and rel["managed_locally"]
         assert snapshot()["consumers"][0]["bindings"] == []
@@ -294,7 +317,7 @@ def test_real_pinned_literature_lifecycle(tmp_path, settings):
         release_identity = {"installation": "literature-t6", "revision": revision}
         b = {**release_identity, "consumer": "web", "instance": "literature",
              "generation": observed["generation"]}
-        action({**release_identity, "operation": "uninstall"}, expected=409)
+        action({**release_identity, "operation": "uninstall"}, expected=503)
         action({**b, "operation": "disable"})
         assert not snapshot()["consumers"][0]["bindings"][0]["enabled"]
         action({**b, "operation": "enable"}, expected=409)
@@ -310,49 +333,74 @@ def test_real_pinned_literature_lifecycle(tmp_path, settings):
     assert original.read_bytes() == b"untouched research fixture"
 
 
-def test_prepared_upgrade_configure_and_missing_deployment(configured):
+def test_no_browser_long_operation_or_configuration_replay(configured):
     settings, shared, _ = configured
-    cfg_path = settings.local_manager_file
-    data = json.loads(cfg_path.read_text())
-    base = cfg_path.parent
-    manifest = private_json(base / "manifest.json", {})
-    artifact = base / "fixture.whl"
-    artifact.write_bytes(b"fixture")
-    artifact.chmod(0o600)
-    lock = base / "requirements.lock"
-    lock.write_text("")
-    lock.chmod(0o600)
-    repo = private_directory(base / "source")
-    interpreter = base / "fixture-python"
-    interpreter.write_text("#!/bin/sh\nexit 0\n")
-    interpreter.chmod(0o700)
-    env_json = private_json(base / "env.json", {"API_KEY_FILE": "FIXTURE_PRIVATE_VALUE"})
-    data["targets"][0]["recipes"] = [
-        {"id": "upgrade-one", "title": "Upgrade", "operation": "upgrade",
-         "old_installation": "rel", "new_installation": "new-rel",
-         "manifest": str(manifest), "source_repo": str(repo), "wheel": str(artifact),
-         "wheel_sha256": "a" * 64, "lock": str(lock), "lock_sha256": "b" * 64,
-         "python": str(interpreter)},
-        {"id": "configure-one", "title": "Configure", "operation": "configure",
-         "consumer": "web", "installation": "rel", "instance": "fixture",
-         "env_json": str(env_json)},
-    ]
-    private_json(cfg_path, data)
-    path = "/api/local-modules/shared"
-    with TestClient(create_app(settings)) as c:
-        h = auth(settings)
-        s = c.get(path, headers=h)
-        assert s.status_code == 200
-        assert str(base) not in s.text and "FIXTURE_PRIVATE_VALUE" not in s.text
-        assert [r["id"] for r in s.json()["recipes"]] == ["upgrade-one", "configure-one"]
-        for recipe in ("upgrade-one", "configure-one"):
-            assert c.post(path + "/action", headers=h,
-                          json={"operation": "recipe", "recipe": recipe, "confirmed": True}).status_code == 200
-        assert c.post(path + "/action", headers=h,
-                      json={"operation": "recipe", "recipe": "arbitrary", "confirmed": True}).status_code == 404
-        # A disappeared private deployment is unknown, not an empty config or raw path error.
-        (shared / "deployment.json").rename(shared / "deployment-unavailable.json")
-        resp = c.get(path + "/config/web/rel/fixture", headers=h)
-        assert resp.status_code == 503 and str(base) not in resp.text
-    ops = [json.loads(line)[0] for line in (shared / "calls.jsonl").read_text().splitlines()]
-    assert ops.count("upgrade") == ops.count("configure") == 1
+    h = auth(settings)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as c:
+        base = "/api/local-modules/shared"
+        for operation in ("recipe", "install-stack", "upgrade", "configure"):
+            response = c.post(base + "/action", json={"operation": operation,
+                "recipe": "install", "confirmed": True}, headers=h)
+            assert response.status_code == 422
+            assert "recipe" not in c.get(base, headers=h).text
+        assert not (shared / "disabled").exists()
+
+
+def test_bad_optional_config_does_not_block_web(configured, tmp_path):
+    settings, _, _ = configured
+    base = private_directory(tmp_path / "bad")
+    invalid = private_json(base / "bad.json", {"targets": [{"root": "/nonexistent"}]})
+    for changed in (
+        replace(settings, local_manager_file=invalid),
+        replace(settings, local_manager_operator_token_file=base / "no-token"),
+        replace(settings, local_manager_operator_token_file=None),
+        replace(settings, host="0.0.0.0"),
+    ):
+        with TestClient(create_app(changed), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as c:
+            assert c.get("/api/health").json()["status"] == "ok"
+            resp = c.get("/api/local-modules", headers=auth(settings))
+            assert resp.status_code == 503
+            assert str(base) not in resp.text
+
+
+def test_operator_file_permissions_and_distinct_identity(configured):
+    settings, _, _ = configured
+    token = settings.local_manager_operator_token_file
+    token.chmod(0o644)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as c:
+        assert c.get("/api/health").status_code == 200
+        assert c.get("/api/local-modules", headers=auth(settings)).status_code == 503
+    token.chmod(0o600)
+    token.write_text(settings.access_token)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as c:
+        assert c.get("/api/local-modules", headers=auth(settings)).status_code == 503
+
+
+
+def test_nonzero_mutation_is_unknown_not_rejected(configured):
+    settings, shared, _ = configured
+    with TestClient(create_app(settings), base_url="http://127.0.0.1",
+                    client=("127.0.0.1", 50000)) as c:
+        headers = auth(settings)
+        response = c.post("/api/local-modules/shared/action", headers=headers, json={
+            "operation": "uninstall", "installation": "rel",
+            "revision": REV, "confirmed": True,
+        })
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "MANAGER_OUTCOME_UNKNOWN"
+        assert "NEVER_RETURN_SECRET" not in response.text
+        assert not (shared / "retired").exists()
+
+
+
+def test_malformed_manager_status_does_not_escape_as_500(configured):
+    settings, shared, _ = configured
+    (shared / "bad_contract").touch()
+    with TestClient(create_app(settings), base_url="http://127.0.0.1",
+                    client=("127.0.0.1", 50000)) as c:
+        response = c.post("/api/local-modules/shared/action", headers=auth(settings),
+            json={"operation":"uninstall","installation":"rel",
+                  "revision":REV,"confirmed":True})
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "MANAGER_UNAVAILABLE"
+        assert c.get("/api/health").status_code == 200

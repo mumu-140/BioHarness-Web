@@ -2138,7 +2138,6 @@ export interface LocalManagerSnapshot {
   installations: LocalRelease[];
   module_conflicts: Record<string, string[]>;
   consumers: LocalConsumer[];
-  recipes: { id: string; operation: 'install-stack' | 'upgrade' | 'configure'; title: string }[];
 }
 export interface LocalModuleConfig {
   module: string;
@@ -2149,29 +2148,35 @@ export interface LocalModuleConfig {
   fields: { name: string; kind: string; required: boolean; configured: boolean; redacted: boolean }[];
 }
 export interface LocalManagerAction {
-  operation: 'enable' | 'disable' | 'unbind' | 'uninstall' | 'recipe';
+  operation: 'enable' | 'disable' | 'unbind' | 'uninstall';
   installation?: string;
   revision?: string;
   instance?: string;
   consumer?: string;
   generation?: number;
-  recipe?: string;
   confirmed: true;
 }
 const localManagerPath = (id: string) => `/api/local-modules/${encodeURIComponent(id)}`;
-export async function fetchLocalManagerDirectory() {
-  return parseJsonOrError<LocalManagerDirectory>(await hostFetch('/api/local-modules'));
+const localOperatorHeader = (token: string) => ({ 'X-BioHarness-Local-Operator': token });
+export async function fetchLocalManagerDirectory(operatorToken = '') {
+  return parseJsonOrError<LocalManagerDirectory>(await hostFetch('/api/local-modules', {
+    headers: localOperatorHeader(operatorToken),
+  }));
 }
-export async function fetchLocalManager(id: string) {
-  return parseJsonOrError<LocalManagerSnapshot>(await hostFetch(localManagerPath(id)));
+export async function fetchLocalManager(id: string, operatorToken = '') {
+  return parseJsonOrError<LocalManagerSnapshot>(await hostFetch(localManagerPath(id), {
+    headers: localOperatorHeader(operatorToken),
+  }));
 }
-export async function fetchLocalModuleConfig(id: string, consumer: string, installation: string, instance: string) {
+export async function fetchLocalModuleConfig(id: string, consumer: string, installation: string, instance: string, operatorToken = '') {
   const path = [consumer, installation, instance].map(encodeURIComponent).join('/');
-  return parseJsonOrError<LocalModuleConfig>(await hostFetch(`${localManagerPath(id)}/config/${path}`));
+  return parseJsonOrError<LocalModuleConfig>(await hostFetch(`${localManagerPath(id)}/config/${path}`, {
+    headers: localOperatorHeader(operatorToken),
+  }));
 }
-export async function performLocalManagerAction(id: string, action: LocalManagerAction) {
+export async function performLocalManagerAction(id: string, action: LocalManagerAction, operatorToken = '') {
   const res = await hostFetch(`${localManagerPath(id)}/action`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action),
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...localOperatorHeader(operatorToken) }, body: JSON.stringify(action),
   });
   return parseJsonOrError<{ status: 'manager-completed'; refresh_required: boolean; operation: string }>(res);
 }

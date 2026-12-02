@@ -1,12 +1,12 @@
 /** T6: same Manager/CLI as terminal clients, with no new module registry or runtime. */
-import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Blocks, CheckCircle2, ChevronRight, RefreshCw, Search, Shield, Unplug } from 'lucide-react';
 import { Button, Spinner } from '@librechat/client';
 import { BioHarnessModuleManagerSettings } from './BioHarnessModuleManagerSettings';
 import BioHarnessSelect from './BioHarnessSelect';
 import {
-  fetchLocalManagerDirectory, fetchLocalManager, fetchLocalModuleConfig, performLocalManagerAction,
+  BioHarnessApiError, fetchLocalManagerDirectory, fetchLocalManager, fetchLocalModuleConfig, performLocalManagerAction,
   type LocalManagerAction, type LocalManagerDirectory, type LocalRelease, type LocalConsumer,
   type LocalBinding,
 } from './bioharness';
@@ -22,23 +22,94 @@ const safe = (c: LocalConsumer) => c.status === 'verified' && c.bindings !== nul
 export function BioHarnessLocalManagerSettings() {
   const { tr } = useBhText();
   const { service } = useBioHarnessWorkspace();
+  const queryClient = useQueryClient();
+  const [draftToken, setDraftToken] = useState('');
+  // Independent operator credential is held in React state only: no cookies,
+  // localStorage, URL, React Query cache keys, logs, or model/tool context.
+  const [operatorToken, setOperatorToken] = useState('');
+  const [authAttempt, setAuthAttempt] = useState(0);
+  const [authRejected, setAuthRejected] = useState(false);
+  const svc = service ?? 'svc';
   const directory = useQuery({
-    queryKey: ['bh', service ?? 'svc', 'local-manager-directory'],
-    queryFn: fetchLocalManagerDirectory, retry: false, refetchOnWindowFocus: false,
+    queryKey: ['bh', svc, 'local-manager-directory', authAttempt],
+    queryFn: () => fetchLocalManagerDirectory(operatorToken),
+    retry: false, refetchOnWindowFocus: false,
   });
-  // Existing remote/managed workspaces keep exactly the established read-only view.
+  const lock = () => {
+    // A private directory, config and settled mutation are all local operator
+    // metadata. Remove every matching cache entry, not only the visible list.
+    queryClient.removeQueries({ queryKey: ['bh', svc, 'local-manager'] });
+    queryClient.removeQueries({ queryKey: ['bh', svc, 'local-manager-config'] });
+    queryClient.removeQueries({ queryKey: ['bh', svc, 'local-manager-directory'] });
+    const cache = queryClient.getMutationCache();
+    for (const m of cache.getAll()) {
+      const key = m.options.mutationKey;
+      if (Array.isArray(key) && key[0] === 'bh' && key[1] === svc &&
+          key[2] === 'local-manager-action') cache.remove(m);
+    }
+    setOperatorToken(''); setDraftToken(''); setAuthRejected(false); setAuthAttempt((a) => a + 1);
+  };
+  const requiresOperator = directory.error instanceof BioHarnessApiError &&
+    directory.error.code === 'LOCAL_OPERATOR_REQUIRED';
+  useEffect(() => {
+    if (requiresOperator && operatorToken) {
+      setOperatorToken('');
+      setAuthRejected(true);
+      // Invalid credentials never remain cached as a query key or active form state.
+    }
+  }, [requiresOperator, operatorToken]);
+  if (requiresOperator) {
+    return <form className="border-border-light space-y-3 rounded-lg border p-3"
+      onSubmit={(e) => { e.preventDefault(); if (draftToken.trim()) {
+        setOperatorToken(draftToken); setDraftToken(''); setAuthRejected(false); setAuthAttempt((a) => a + 1);
+      } }}>
+      <div className="text-text-primary text-sm font-semibold">
+        {tr('解锁本地管理端', 'Unlock local Manager')}
+      </div>
+      <p className="text-text-secondary text-xs">
+        {tr('请输入独立 operator 凭据。普通 Web 登录不授予模块管理权限；凭据仅在当前页面内存中使用。',
+          'Use the independent operator credential. Ordinary Web login has no Module management authority; no browser persistence.')}
+      </p>
+      <input type="password" aria-label={tr('operator 凭据', 'Operator credential')} autoComplete="off"
+        value={draftToken} onChange={(e) => setDraftToken(e.target.value)}
+        className="border-border-light bg-surface-primary text-text-primary w-full rounded-md border px-3 py-2 text-sm" />
+      <Button type="submit" size="sm" disabled={!draftToken.trim()}>
+        {tr('解锁', 'Unlock')}
+      </Button>
+      {authRejected && <p role="alert" className="text-text-destructive text-xs">
+        {tr('凭据无效或已失效。请检查并重新输入。', 'Credential rejected. Re-enter the operator credential.')}
+      </p>}
+    </form>;
+  }
+  if (directory.isLoading && !directory.data) {
+    return <div className="text-text-secondary flex items-center gap-2 p-3 text-xs">
+      <Spinner className="h-4 w-4" /> {tr('核实本地 Manager…', 'Checking local Manager…')}
+    </div>;
+  }
+  // Remote/shared Web still renders its existing read-only module directory.
   if (!directory.data?.enabled) {
     return <>
-      {directory.isError && <p className="text-text-secondary text-xs" role="status">
-        {tr('本地管理入口未核实；以下仍为原有只读工作区目录。', 'Local management unavailable; showing the existing read-only workspace view.')}
+      {directory.isError && <p className="text-text-secondary text-xs" role="alert">
+        {tr('本地 Manager 不可用，科研功能不受影响。下面是原有只读工作区目录。',
+          'Local Manager is unavailable; scientific features remain available. Showing the existing read-only directory.')}
       </p>}
       <BioHarnessModuleManagerSettings />
     </>;
   }
-  return <LocalPanel key={service ?? 'svc'} service={service ?? 'svc'} directory={directory.data} />;
+  return <>
+    <div className="flex justify-end">
+      <Button size="sm" type="button" variant="outline" onClick={lock}>
+        {tr('锁定管理端', 'Lock management')}
+      </Button>
+    </div>
+    <LocalPanel key={`${svc}-${authAttempt}`} service={svc} authAttempt={authAttempt}
+      operatorToken={operatorToken} directory={directory.data} />
+  </>;
 }
 
-function LocalPanel({ service, directory }: { service: string; directory: LocalManagerDirectory }) {
+function LocalPanel({ service, directory, operatorToken, authAttempt }: {
+  service: string; directory: LocalManagerDirectory; operatorToken: string; authAttempt: number;
+}) {
   const { tr } = useBhText();
   const { openCapabilitiesView } = useBioHarnessWorkspace();
   const [view, setView] = useState<View>('public');
@@ -54,8 +125,8 @@ function LocalPanel({ service, directory }: { service: string; directory: LocalM
   const targets = directory.targets.filter((t) => view === 'consumer' || t.scope === view);
   const target = targets.find((t) => t.id === targetId) ?? targets[0];
   const query = useQuery({
-    queryKey: ['bh', service, 'local-manager', target?.id ?? ''],
-    queryFn: () => fetchLocalManager(target!.id), enabled: Boolean(target),
+    queryKey: ['bh', service, 'local-manager', authAttempt, target?.id ?? ''],
+    queryFn: () => fetchLocalManager(target!.id, operatorToken), enabled: Boolean(target),
     retry: false, refetchOnWindowFocus: false,
   });
   const data = query.data;
@@ -67,14 +138,15 @@ function LocalPanel({ service, directory }: { service: string; directory: LocalM
   const bindings = consumer?.bindings ?? [];
   const binding = bindings.find((b) => `${b.installation_id}:${b.instance_id}` === bindingId) ?? bindings[0];
   const config = useQuery({
-    queryKey: ['bh', service, 'local-module-config', target?.id, consumer?.id,
+    queryKey: ['bh', service, 'local-manager-config', authAttempt, target?.id, consumer?.id,
       binding?.installation_id, binding?.instance_id, consumer?.generation],
-    queryFn: () => fetchLocalModuleConfig(target!.id, consumer!.id, binding!.installation_id, binding!.instance_id),
+    queryFn: () => fetchLocalModuleConfig(target!.id, consumer!.id, binding!.installation_id, binding!.instance_id, operatorToken),
     enabled: Boolean(showConfig && target && consumer && binding?.configuration_read),
     retry: false, refetchOnWindowFocus: false,
   });
   const mutation = useMutation({
-    mutationFn: (p: Pending) => performLocalManagerAction(p.target, p.action),
+    mutationKey: ['bh', service, 'local-manager-action', authAttempt],
+    mutationFn: (p: Pending) => performLocalManagerAction(p.target, p.action, operatorToken),
     retry: false,
     onSettled: async () => {
       setPending(null); setDrained(false); setShowConfig(false);
@@ -83,6 +155,7 @@ function LocalPanel({ service, directory }: { service: string; directory: LocalM
   });
   const busy = mutation.isLoading || query.isFetching;
   const writable = Boolean(data?.writable && !query.isError && !busy);
+  const confirmedAt = query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toLocaleString() : null;
   const selectTarget = (id: string) => {
     setTargetId(id); setReleaseId(''); setConsumerId(''); setBindingId('');
     setShowConfig(false); setPending(null); setDrained(false); mutation.reset();
@@ -138,8 +211,13 @@ function LocalPanel({ service, directory }: { service: string; directory: LocalM
         </span>
       </div>
       {query.isError && <p role="alert" className="text-text-destructive text-xs">{tr('Manager 状态不可核实；保留上次记录，不允许继续变更。',
-        'Manager unavailable; last record is not proof of current state. Changes are disabled.')}</p>}
+        'Manager unavailable; last record is not proof of current state. Changes are disabled.')}
+        {confirmedAt && <span> · {tr('上次成功读取', 'Last successful read')}: {confirmedAt}</span>}
+      </p>}
       {query.isLoading && <Spinner className="h-4 w-4" />}
+      {confirmedAt && !query.isError && <p className="text-text-tertiary text-xs">
+        {tr('上次成功读取', 'Last successful read')}: {confirmedAt} · {tr('非自动实时监测', 'No live polling')}
+      </p>}
       {data && <>
         {Object.keys(data.module_conflicts).length > 0 && <p className="text-text-destructive text-xs" role="alert">
           {tr('存在重复活动模块；由 Manager 拒绝冲突操作：', 'Conflicting active releases; Manager enforces uniqueness: ')}
@@ -246,18 +324,10 @@ function LocalPanel({ service, directory }: { service: string; directory: LocalM
           <p className="text-text-tertiary text-xs">{tr('新增绑定与凭据由 operator 使用已有 bh-mod apply / secret-stdin 准备；不从浏览器改写绑定文件。',
             'New bindings and credentials use the existing owner bh-mod apply / secret-stdin commands; no browser-side binding file edits.')}</p>
         </section>}
-        {data.recipes.length > 0 && <div className="border-border-light space-y-2 rounded-lg border p-3">
-          <p className="text-text-primary font-medium">{tr('预备操作', 'Prepared actions')}</p>
-          <p className="text-text-tertiary text-xs">{tr('使用 operator 已准备的发行制品或完整配置；不自动下载或换绑。',
-            'Use operator-prepared releases or complete configuration; no automatic download or rebinding.')}</p>
-          {data.recipes.map((r) => <div className="flex flex-wrap items-center justify-between gap-2" key={r.id}>
-            <span className="text-text-secondary break-all text-xs">{r.title} · {r.operation}</span>
-            <Button type="button" size="sm" variant="outline" disabled={!writable}
-              onClick={() => propose({ operation: 'recipe', recipe: r.id, confirmed: true }, r.title)}>
-              {tr('选择', 'Select')}
-            </Button>
-          </div>)}
-        </div>}
+        <p className="text-text-tertiary text-xs">
+          {tr('安装、升级与批量配置请使用现有 owner CLI（bh-mod）。这些较长操作尚无持久操作回执，Web 不触发它们。',
+            'Use the existing owner bh-mod CLI for installations, upgrades and configuration. Web does not launch long operations without a durable operation receipt.')}
+        </p>
         {pending && <section className="border-border-light bg-surface-secondary space-y-3 rounded-lg border p-3" role="group"
           aria-label={tr('确认管理操作', 'Confirm management operation')}>
           <p className="text-text-primary break-all font-medium">{pending.label}</p>

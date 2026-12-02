@@ -7,8 +7,11 @@ interpret a local status read as live MCP availability. No shell or Hub control.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import ipaddress
 import json
 import os
+import secrets
 import stat
 from pathlib import Path
 from typing import Annotated, Literal
@@ -34,28 +37,6 @@ class Consumer(Strict):
     deployment: str | None = None
 
 
-class Recipe(Strict):
-    # The operator prepares pinned artifacts (or complete config) outside
-    # research directories. Browser selects only this declared recipe ID.
-    id: Name
-    operation: Literal["install-stack", "upgrade", "configure"]
-    title: Name
-    plan: str | None = None
-    old_installation: Name | None = None
-    new_installation: Name | None = None
-    manifest: str | None = None
-    source_repo: str | None = None
-    wheel: str | None = None
-    lock: str | None = None
-    python: str | None = None
-    wheel_sha256: str | None = None
-    lock_sha256: str | None = None
-    consumer: Name | None = None
-    installation: Name | None = None
-    instance: Name | None = None
-    env_json: str | None = None
-
-
 class Target(Strict):
     id: Name
     scope: Literal["public", "personal"]
@@ -64,7 +45,6 @@ class Target(Strict):
     cli: str
     writable: bool = False
     consumers: list[Consumer] = Field(default_factory=list)
-    recipes: list[Recipe] = Field(default_factory=list)
 
 
 class Deployment(Strict):
@@ -72,13 +52,12 @@ class Deployment(Strict):
 
 
 class Action(Strict):
-    operation: Literal["enable", "disable", "unbind", "uninstall", "recipe"]
+    operation: Literal["enable", "disable", "unbind", "uninstall"]
     installation: Name | None = None
     instance: Name | None = None
     revision: Revision | None = None
     consumer: Name | None = None
     generation: int | None = Field(default=None, ge=0)
-    recipe: Name | None = None
     confirmed: Literal[True]
 
 
@@ -104,6 +83,7 @@ class LocalManager:
         self.settings = settings
         self.targets: dict[str, Target] = {}
         self.locks: dict[str, asyncio.Lock] = {}
+        self._operator_digest: bytes | None = None
         if settings.local_manager_file is None:
             return
         if settings.host not in ("127.0.0.1", "localhost", "::1"):
@@ -114,8 +94,14 @@ class LocalManager:
         if settings.scratch_root is not None:
             self.protected.append(settings.scratch_root.resolve())
         try:
-            cfg = self._private(settings.local_manager_file)
-            data = Deployment.model_validate_json(cfg.read_bytes())
+            if settings.local_manager_operator_token_file is None:
+                raise ValueError("separate local operator credential is required")
+            credential = self._read_private(settings.local_manager_operator_token_file).strip()
+            if not 32 <= len(credential) <= 4096 or credential == settings.access_token.encode():
+                raise ValueError("operator credential must be independent and at least 32 bytes")
+            self._operator_digest = hashlib.sha256(credential).digest()
+            data = Deployment.model_validate_json(
+                self._read_private(settings.local_manager_file))
             for t in data.targets:
                 if t.id in self.targets or any(
                         Path(x.root).is_relative_to(t.root) or Path(t.root).is_relative_to(x.root)
@@ -132,14 +118,10 @@ class LocalManager:
                 self._cli(t)
                 if len({c.id for c in t.consumers}) != len(t.consumers):
                     raise ValueError("duplicate consumer")
-                if len({r.id for r in t.recipes}) != len(t.recipes):
-                    raise ValueError("duplicate recipe")
                 for c in t.consumers:
                     self._profile(t, c)
                     if c.deployment is not None:
                         self._private(c.deployment)
-                for r in t.recipes:
-                    self._recipe_args(t, r)
                 self.targets[t.id] = t
                 self.locks[t.id] = asyncio.Lock()
         except (ValueError, OSError, RuntimeError, TypeError, HTTPException):
@@ -152,6 +134,17 @@ class LocalManager:
         if not directory:
             _canonical(p.parent, directory=True, private=True)
         return p
+
+    def _read_private(self, path: str | Path) -> bytes:
+        """Read an owner-private regular file without following an exchanged symlink."""
+        p = self._private(path)
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as reader:
+            st = os.fstat(reader.fileno())
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid()
+                    or st.st_mode & 0o077):
+                raise ValueError("local Manager file is not owner-private")
+            return reader.read()
 
     def _cli(self, t):
         # Resolve the actual operator-pinned executable, not PATH or a browser value.
@@ -201,17 +194,23 @@ class LocalManager:
                 cwd=t.root, env=env, stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             # Do not abandon a mutating subprocess on request cancellation.
-            # Hold the local operation lock until its actual exit; never replay.
+            # Even repeated cancellations cannot kill an in-flight Manager
+            # operation or release this process-local lock prematurely.
             communication = asyncio.create_task(proc.communicate())
-            try:
-                stdout, _ = await asyncio.shield(communication)
-            except asyncio.CancelledError:
-                await communication
-                raise
+            cancelled = False
+            while True:
+                try:
+                    stdout, _ = await asyncio.shield(communication)
+                    break
+                except asyncio.CancelledError:
+                    cancelled = True
+                    # Wait until Manager exits; never retry or claim a verdict.
+                    continue
+            if cancelled:
+                raise asyncio.CancelledError()
             if proc.returncode != 0:
-                raise _error(409 if mutation else 503,
-                             "MANAGER_REJECTED" if mutation else "MANAGER_UNAVAILABLE",
-                             "Manager rejected the operation; inspect status and use the owner CLI for diagnostics." if mutation else
+                raise _error(503, "MANAGER_OUTCOME_UNKNOWN" if mutation else "MANAGER_UNAVAILABLE",
+                             "Manager outcome is unknown; refresh the authoritative state before any retry." if mutation else
                              "Manager status could not be verified.")
             value = json.loads(stdout)
             if not isinstance(value, dict):
@@ -270,9 +269,7 @@ class LocalManager:
                                       "bindings": None, "generation": None})
             return {"status": "verified", "id": tid, "scope": t.scope, "writable": t.writable,
                     "installations": self._project(raw), "module_conflicts": raw["module_conflicts"],
-                    "consumers": consumers,
-                    "recipes": [{"id": r.id, "operation": r.operation, "title": r.title}
-                                for r in t.recipes] if t.writable else []}
+                    "consumers": consumers}
         except (KeyError, TypeError, ValueError, OSError):
             raise _error(503, "MANAGER_UNAVAILABLE", "Manager response is not the current T4/T5 contract") from None
 
@@ -299,28 +296,6 @@ class LocalManager:
         except (ValueError, KeyError, TypeError):
             raise _error(503, "CONFIG_UNAVAILABLE", "Configuration identity could not be verified") from None
 
-    def _recipe_args(self, t, r):
-        if r.operation == "install-stack":
-            return ["install-stack", self._private(r.plan)]
-        if r.operation == "upgrade":
-            # Paths and checksums are trusted deployment choices, not user input.
-            import re
-            if not all(re.fullmatch(r"[0-9a-f]{64}", h or "") for h in
-                       (r.wheel_sha256, r.lock_sha256)):
-                raise ValueError("invalid artifact digests")
-            if r.old_installation is None or r.new_installation is None:
-                raise ValueError("missing release identity")
-            return ["upgrade", r.old_installation, _canonical(r.manifest), r.new_installation,
-                    "--source-repo", _canonical(r.source_repo, directory=True),
-                    "--wheel", _canonical(r.wheel), "--wheel-sha256", r.wheel_sha256,
-                    "--lock", _canonical(r.lock), "--lock-sha256", r.lock_sha256,
-                    "--python", _canonical(r.python, system=True)]
-        c = self._consumer(t, r.consumer)
-        if c.deployment is None or r.installation is None or r.instance is None:
-            raise ValueError("missing local configuration identity")
-        return ["configure", self._profile(t, c), self._private(c.deployment),
-                r.installation, r.instance, self._private(r.env_json)]
-
     async def action(self, tid, a: Action):
         t = self._target(tid)
         if not t.writable:
@@ -330,20 +305,7 @@ class LocalManager:
         if self.locks[tid].locked():
             raise _error(409, "MANAGER_BUSY", "Another local operation is in progress")
         async with self.locks[tid]:
-            if a.operation == "recipe":
-                r = next((r for r in t.recipes if r.id == a.recipe), None)
-                if r is None:
-                    raise _error(404, "RECIPE_UNKNOWN", "Operation is not operator prepared")
-                try:
-                    args = self._recipe_args(t, r)
-                except (ValueError, OSError, TypeError):
-                    raise _error(409, "RECIPE_UNAVAILABLE", "Prepared operation is unavailable; inspect with the owner CLI") from None
-                if r.operation == "upgrade":
-                    raw = await self._status(t)
-                    old = next((item for item in raw["installations"] if item["id"] == r.old_installation), None)
-                    if old is None or not old["managed_locally"] or old["retired"]:
-                        raise _error(409, "RELEASE_CHANGED", "Local upgrade release is unavailable; refresh")
-            else:
+            try:
                 c = self._consumer(t, a.consumer) if a.operation != "uninstall" else None
                 raw = await self._status(t, c)
                 release = next((r for r in raw["installations"] if r["id"] == a.installation), None)
@@ -363,6 +325,9 @@ class LocalManager:
                     if a.operation != "unbind":
                         args += ["true" if a.operation == "enable" else "false"]
                     args += ["--expected-generation", str(a.generation)]
+            except (KeyError, TypeError, ValueError, OSError):
+                raise _error(503, "MANAGER_UNAVAILABLE",
+                             "Manager contract or Consumer identity unavailable; inspect authoritative status") from None
             result = await self._call(t, *args, mutation=True)
             # CLI success is a recorded Manager operation, not a live refresh.
             return {"status": "manager-completed",
@@ -383,33 +348,64 @@ class _PrivateValidationRoute(APIRoute):
 
 
 def create_local_manager_router(settings: Settings):
-    manager = LocalManager(settings)
+    # Invalid optional Manager config must never take down ordinary Web/Core chat.
+    unavailable = False
+    manager = None
+    if settings.local_manager_file is not None:
+        try:
+            manager = LocalManager(settings)
+        except (OSError, ValueError, RuntimeError, HTTPException):
+            unavailable = True
     router = APIRouter(prefix="/api/local-modules", route_class=_PrivateValidationRoute)
 
+    def operator(request: Request) -> LocalManager:
+        if manager is None:
+            raise _error(503 if unavailable else 404, "LOCAL_MANAGER_UNAVAILABLE",
+                         "Optional local Manager is unavailable; other Web features remain usable")
+        # The ordinary browser session is not management authority. Reject
+        # reverse-proxied or non-loopback clients even if credentials are valid.
+        try:
+            peer = request.client.host if request.client is not None else ""
+            if not ipaddress.ip_address(peer).is_loopback or any(
+                request.headers.get(h) for h in
+                ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
+            ):
+                raise ValueError()
+        except ValueError:
+            raise _error(403, "LOCAL_OPERATOR_ONLY", "Local operator endpoint is unavailable") from None
+        token = request.headers.get("x-bioharness-local-operator", "")
+        if len(token) > 4096 or not secrets.compare_digest(
+                hashlib.sha256(token.encode()).digest(), manager._operator_digest):
+            raise _error(403, "LOCAL_OPERATOR_REQUIRED",
+                         "Independent local operator credential required")
+        return manager
+
     @router.get("")
-    async def directory(response: Response):
+    async def directory(request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return manager.directory()
+        if settings.local_manager_file is None:
+            return {"enabled": False, "targets": []}
+        return operator(request).directory()
 
     @router.get("/{target}")
-    async def snapshot(target: Name, response: Response):
+    async def snapshot(target: Name, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return await manager.snapshot(target)
+        return await operator(request).snapshot(target)
 
     @router.get("/{target}/config/{consumer}/{installation}/{instance}")
     async def configuration(target: Name, consumer: Name, installation: Name, instance: Name,
-                            response: Response):
+                            request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return await manager.configuration(target, consumer, installation, instance)
+        return await operator(request).configuration(target, consumer, installation, instance)
 
     @router.post("/{target}/action")
     async def action(target: Name, body: Action, request: Request, response: Response):
-        # Local single-operator route only. Do not trust forwarded host/identity.
-        # Cookie sessions are same-site strict; require a same-origin browser POST.
-        origin = request.headers.get("origin")
-        if origin is not None and origin != str(request.base_url).rstrip("/"):
+        owner = operator(request)
+        # A browser POST must have its exact local same-origin anchor. Test
+        # harnesses must provide it explicitly; no origin-free Bearer bypass.
+        if request.headers.get("origin") != str(request.base_url).rstrip("/"):
             raise _error(403, "ORIGIN_REFUSED", "Cross-origin management is not permitted")
         response.headers["Cache-Control"] = "no-store"
-        return await manager.action(target, body)
+        return await owner.action(target, body)
 
     return router
