@@ -59,6 +59,7 @@ function setup() {
 }
 
 describe('Manager-backed modules settings', () => {
+  beforeEach(() => jest.spyOn(api, 'fetchLocalManagerDirectory').mockResolvedValue({ enabled: false, targets: [] }));
   afterEach(() => jest.restoreAllMocks());
 
   it('renders actual installations and separates CLI failure from installation', async () => {

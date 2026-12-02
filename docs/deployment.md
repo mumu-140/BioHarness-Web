@@ -115,6 +115,7 @@ The native runtime is off unless all of the following are set; the read side is 
 | `BIOHARNESS_WEB_MODEL_WINDOWS` | Optional reviewed JSON mapping of exact endpoint (without trailing slash) + `\|` + model to physical capacity metadata. Example **fixture only**: `{"https://gateway.example/v1\|alias":{"shared_context_tokens":128000,"output_tokens":32000,"source":"reviewed route documentation"}}`. Use `input_tokens` for a verified independent input limit, `shared_context_tokens` only where input/output share a window, and `output_tokens` for the verified physical output maximum. Omit unknown values. Default empty means unknown; this affects automatic compaction timing, not total task tokens or output configuration. |
 | `BIOHARNESS_WEB_LEDGER` | Absolute path of the technical SQLite ledger, in a directory only the service user can read. It holds conversation text and observed tool traffic; keep it out of the repository and out of the workspace. |
 | `BIOHARNESS_WEB_MCP_SERVERS` | Independent stdio MCP routes; remain available alongside a Hub unless explicitly superseded. JSON object `{"name": ["command", "arg", ...]}` of stdio MCP servers whose tools the model may call; `{workspace}` in an argument is replaced by the workspace directory. |
+| `BIOHARNESS_WEB_LOCAL_MANAGER_FILE` | Optional owner-private JSON allowlist for a separate loopback single-operator Web service. Disabled by default. See T6 below. |
 | `BIOHARNESS_WEB_MODULE_HUBS` | Optional operator-owned workspace id to fixed loopback HTTP Hub and owner-private external token-file map. Existing explicit workspace override; independent external MCP routes remain available. |
 | `BIOHARNESS_WEB_SCRATCH_ROOT` | Existing independent ordinary directory; enables ordinary chat as the default UI route. Core rules and authorized tools are available before allocation. A folder is allocated on first file use or scientific intake through the existing Core mainline. Keep Web and SSH access under the same authorized user/group; normal parent ACL and umask apply. |
 | `BIOHARNESS_WEB_DEFAULT_MODULE_HUB` | Optional JSON object with `url`, `token_file`, `manager_workspace_id`, `management_token_file`, `node_id`. One existing shared profile for authorized execution directories, not a project registration operation. Requires the matching Modules Hub execution-context implementation and its operator-configured roots. |
@@ -217,3 +218,34 @@ Deployment smoke checks use public reads and do not create synthetic questions i
 Historical private deployment and restart smoke checks are preserved in the prior roadmap and private receipts. The adopted frontend has passed source/isolated acceptance, not a replacement-deployment smoke check.
 
 The retained current Core/Governance/runtime contract, scripted provider, fixture MCP and browser regression tests are not obsolete scripts. One-off CI drivers and source snapshots may be archived after retaining source identities, logs, screenshots, result JSON, ledgers and evidence. Rebuildable test environments/caches may then be removed after ownership and active-process/mount checks. Never use global Docker prune or remove shared images merely to tidy this deployment.
+
+
+### T6 local Manager UI (isolated candidate, not the production Docker service)
+
+The standard remote/shared Web deployment remains a consumer, not a privileged Manager. Only an explicitly trusted local single operator may opt in using an existing owner-private JSON file outside source and research roots. The Web process must run as the Manager owner and bind loopback; do not expose this service through a shared/public reverse proxy. Same-UID roots do not provide isolation from each other. No extra Manager service, registry, credentials database or scientific tool is installed. For example, in a **separate authorized test owner** (placeholder paths):
+
+```json
+{
+  "targets": [
+    {
+      "id": "shared", "scope": "public", "writable": false,
+      "root": "/owner-private/shared-manager",
+      "node": "local-owner",
+      "cli": "/owner-private/manager-venv/bin/bh-mod",
+      "consumers": [{"id": "web", "role": "consumer"}]
+    },
+    {
+      "id": "personal", "scope": "personal", "writable": true,
+      "root": "/owner-private/personal-manager",
+      "node": "local-owner",
+      "cli": "/owner-private/manager-venv/bin/bh-mod",
+      "consumers": [{"id": "codex", "role": "consumer", "deployment": "/owner-private/config/codex-hub.json"}],
+      "recipes": [
+        {"id": "install-literature", "operation": "install-stack", "title": "Install-Literature", "plan": "/owner-private/recipes/literature-stack.json"}
+      ]
+    }
+  ]
+}
+```
+
+Use the actual installed Manager executable (not a PATH lookup or symlink), existing root and existing technical profiles. Root/profile directories must be owner-private, configuration/plan files owner-private, and executable/source artifacts owner-controlled. The optional `recipes` entries select only operator-prepared `install-stack` plans, `upgrade` (old_installation, new_installation, manifest, source_repo, wheel, lock, python, wheel_sha256, lock_sha256), or `configure` (consumer, installation, instance, env_json). These are deployment-time fixed references, not a package catalog. Manifests and pinned artifact plans keep their existing Modules contract. Config values, file paths and credentials never appear in the browser; configuration inspection only reports declared fields and whether they are stored. The operator must first use the existing owner CLI to create profiles, apply prepared bindings and create/rotate secret files. New bindings and secrets are deliberately not browser mutations. Explicitly drain/stop relevant consumers with existing operator procedures before changing bindings/configuration. Manager's own locks, checks and logical retirement remain authoritative. No automatic Hub process control, upgrade rebinding, external Provider management or retry. A successful Manager operation still requires independent live Hub discovery to confirm callable tools.

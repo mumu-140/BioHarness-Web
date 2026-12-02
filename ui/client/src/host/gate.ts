@@ -60,6 +60,11 @@ const APPROVED_API: Array<{ method: string; path: RegExp }> = [
   { method: 'POST', path: /^\/api\/workspaces\/[^/]+\/modules\/protein\/run$/ },
   /* P5: read-only Manager installation/binding projection for Settings (no mutation route) */
   { method: 'GET', path: /^\/api\/workspaces\/[^/]+\/modules\/manager$/ },
+  /* T6 local operator routes; no general Manager command or scientific tool. */
+  { method: 'GET', path: /^\/api\/local-modules$/ },
+  { method: 'GET', path: /^\/api\/local-modules\/[^/]+$/ },
+  { method: 'GET', path: /^\/api\/local-modules\/[^/]+\/config\/[^/]+\/[^/]+\/[^/]+$/ },
+  { method: 'POST', path: /^\/api\/local-modules\/[^/]+\/action$/ },
 ];
 
 export const NOT_PROVIDED = 'NOT_PROVIDED_BY_HOST';

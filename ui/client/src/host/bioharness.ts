@@ -2094,6 +2094,88 @@ export async function fetchManagedModuleCatalog(workspace: string): Promise<Mana
   return parseJsonOrError<ManagedModuleCatalogResponse>(res);
 }
 
+// T6: actual owner-local bh-mod public CLI projections, independent of research paths.
+export interface LocalManagerDirectory {
+  enabled: boolean;
+  targets: { id: string; scope: 'public' | 'personal'; writable: boolean;
+    consumers: { id: string; role: 'consumer' | 'authority' }[] }[];
+}
+export interface LocalRelease {
+  id: string;
+  module: string;
+  version: string;
+  revision: string;
+  installation_status: string;
+  installed: boolean | 'unknown';
+  retired: boolean;
+  managed_locally: boolean;
+  configuration: { name: string; kind: string; required: boolean }[];
+}
+export interface LocalBinding {
+  installation_id: string;
+  module: string;
+  instance_id: string;
+  transport: string;
+  enabled: boolean;
+  tools: string[];
+  contributions: string[];
+  configuration_read: boolean;
+}
+export interface LocalConsumer {
+  id: string;
+  role: 'consumer' | 'authority';
+  status: 'verified' | 'unavailable';
+  generation: number | null;
+  state?: { pending_recovery: boolean; binding_drift: boolean; config_drift: boolean;
+    user_changes_pending: boolean };
+  bindings: LocalBinding[] | null;
+}
+export interface LocalManagerSnapshot {
+  status: 'verified';
+  id: string;
+  scope: 'public' | 'personal';
+  writable: boolean;
+  installations: LocalRelease[];
+  module_conflicts: Record<string, string[]>;
+  consumers: LocalConsumer[];
+  recipes: { id: string; operation: 'install-stack' | 'upgrade' | 'configure'; title: string }[];
+}
+export interface LocalModuleConfig {
+  module: string;
+  installation_id: string;
+  instance_id: string;
+  configuration_target: 'local-mcp';
+  state: 'stored' | 'missing' | 'stale-release';
+  fields: { name: string; kind: string; required: boolean; configured: boolean; redacted: boolean }[];
+}
+export interface LocalManagerAction {
+  operation: 'enable' | 'disable' | 'unbind' | 'uninstall' | 'recipe';
+  installation?: string;
+  revision?: string;
+  instance?: string;
+  consumer?: string;
+  generation?: number;
+  recipe?: string;
+  confirmed: true;
+}
+const localManagerPath = (id: string) => `/api/local-modules/${encodeURIComponent(id)}`;
+export async function fetchLocalManagerDirectory() {
+  return parseJsonOrError<LocalManagerDirectory>(await hostFetch('/api/local-modules'));
+}
+export async function fetchLocalManager(id: string) {
+  return parseJsonOrError<LocalManagerSnapshot>(await hostFetch(localManagerPath(id)));
+}
+export async function fetchLocalModuleConfig(id: string, consumer: string, installation: string, instance: string) {
+  const path = [consumer, installation, instance].map(encodeURIComponent).join('/');
+  return parseJsonOrError<LocalModuleConfig>(await hostFetch(`${localManagerPath(id)}/config/${path}`));
+}
+export async function performLocalManagerAction(id: string, action: LocalManagerAction) {
+  const res = await hostFetch(`${localManagerPath(id)}/action`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action),
+  });
+  return parseJsonOrError<{ status: 'manager-completed'; refresh_required: boolean; operation: string }>(res);
+}
+
 export async function fetchDiagnostics(workspace: string): Promise<DiagnosticsResponse> {
   const res = await hostFetch(`/api/workspaces/${encodeURIComponent(workspace)}/diagnostics`);
   return parseJsonOrError<DiagnosticsResponse>(res);

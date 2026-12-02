@@ -29,7 +29,7 @@ import {
 } from './bioharness';
 import { formatCompactTime, useBhText } from './i18n';
 import { useBioHarnessWorkspace } from './workspace';
-import { BioHarnessModuleManagerSettings } from './BioHarnessModuleManagerSettings';
+import { BioHarnessLocalManagerSettings } from './BioHarnessLocalManagerSettings';
 
 export function BioHarnessSkillsSettings() {
   const { tr } = useBhText();
@@ -172,7 +172,7 @@ export function BioHarnessMemorySettings() {
 }
 
 export function BioHarnessModulesSettings() {
-  return <BioHarnessModuleManagerSettings />;
+  return <BioHarnessLocalManagerSettings />;
 }
 
 export function BioHarnessDiagnosticsSettings() {
