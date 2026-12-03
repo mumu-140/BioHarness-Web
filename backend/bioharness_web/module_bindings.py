@@ -30,6 +30,14 @@ class Wire(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
 
+class Additive(BaseModel):
+    # Manager/Hub management objects (schema_version=1) may gain optional,
+    # non-authoritative fields. Every field Web uses is declared and strictly
+    # validated here; unknown additions are ignored instead of failing the whole
+    # view (Modules integration README, "Hub Consumer Profile 身份合同").
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
+
+
 class InvocationBinding(Wire):
     # Stable seven-field key used by the existing Web ledger. Do not add
     # transport-only Hub metadata here: binding_use_count requires this exact shape.
@@ -42,7 +50,7 @@ class InvocationBinding(Wire):
     authority_node: Name
 
 
-class ConsumerProfile(Wire):
+class ConsumerProfile(Additive):
     consumer_id: Name
     profile_role: Literal["consumer", "authority"]
 
@@ -88,7 +96,7 @@ class HubInvocationIdentity(HubSessionIdentity):
         }
 
 
-class WorkspaceState(Wire):
+class WorkspaceState(Additive):
     generation: Annotated[int, Field(ge=0)]
     rollback_available: bool
     pending_recovery: bool
@@ -97,7 +105,7 @@ class WorkspaceState(Wire):
     user_changes_pending: bool
 
 
-class Installation(Wire):
+class Installation(Additive):
     id: Name
     module: Name
     version: Annotated[str, Field(min_length=1, max_length=128)]
@@ -110,7 +118,7 @@ class Installation(Wire):
     retired: bool
 
 
-class Binding(Wire):
+class Binding(Additive):
     installation_id: Name
     module: Name
     instance_id: Name
@@ -119,6 +127,14 @@ class Binding(Wire):
     enabled: bool
     tools: list[Name]
     contributions: list[Literal["mcp", "cli", "advisor", "resources", "documents"]]
+
+
+class UnavailableModule(Additive):
+    module: Name
+    installation_id: Name
+    instance_id: Name
+    code: Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]{0,63}$")]
+    reason: Annotated[str, Field(max_length=500)]
 
 
 class ManagerView(Wire):
@@ -136,6 +152,9 @@ class ManagerView(Wire):
     observed_tools: list[Name] | None
     bindings: list[Binding] | None
     installations: list[Installation]
+    # Binding-local availability published by the Hub (T8). Absent on older Hubs.
+    unavailable_modules: list[UnavailableModule] = Field(default_factory=list)
+    requires_execution_context: list[Name] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def consistent(self):
@@ -163,7 +182,7 @@ class ManagerView(Wire):
         return self
 
 
-async def _read_private(endpoint: HubEndpoint, path: str, timeout: float) -> bytes:
+async def _read_private(endpoint: HubEndpoint, path: str, timeout: float | None) -> bytes:
     if endpoint.management_token is None:
         raise ToolError("MANAGER_UNCONFIGURED", "Manager status is not configured")
     try:
@@ -286,6 +305,52 @@ async def read_cli_plan(endpoint: HubEndpoint, timeout: float = 30.0) -> CliPlan
 
 
 
+class CoreConfigReference(Additive):
+    """GET /management/v1/core-config: the Manager-rendered Core config of this Consumer.
+
+    Manager is its only writer ([advisor] and [[resources]] of the bound modules,
+    including an in-process Scientific Review). Web only passes the path to Core.
+    """
+    schema_version: Literal[1]
+    workspace_id: Name
+    generation: Annotated[int, Field(ge=0)]
+    path: Annotated[str, Field(min_length=1, max_length=4096)]
+    present: bool
+    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+def _verified_core_config(ref: CoreConfigReference) -> str | None:
+    """The config path when the file is the exact Manager-reported one, else None."""
+    if not ref.present:
+        return None
+    path = Path(ref.path)
+    try:
+        if not path.is_absolute() or path.resolve(strict=True) != path:
+            raise ValueError()
+        st = path.stat()
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid()
+                or stat.S_IMODE(st.st_mode) & 0o077):
+            raise ValueError()
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != ref.sha256:
+                raise ValueError()
+    except (OSError, ValueError):
+        raise ToolError("MANAGER_UNAVAILABLE", "The Manager Core config could not be verified") from None
+    return str(path)
+
+
+async def read_core_config(endpoint: HubEndpoint, timeout: float | None = None) -> str | None:
+    """Verified absolute path of the Consumer's Core config, None when Manager has none."""
+    body = await _read_private(endpoint, "/management/v1/core-config", timeout)
+    try:
+        ref = CoreConfigReference.model_validate_json(body)
+        if ref.workspace_id != endpoint.manager_workspace_id:
+            raise ValueError("wrong workspace")
+    except ValueError:
+        raise ToolError("MANAGER_UNAVAILABLE", "The Manager Core config could not be verified") from None
+    return await asyncio.to_thread(_verified_core_config, ref)
+
+
 def catalog_snapshot(
     view: ManagerView, cli_plan: CliPlan | None,
     ledger: Ledger | None, workspace_id: str,
@@ -313,8 +378,12 @@ def catalog_snapshot(
                   and profile_matches)
     entries = cli_plan.entries if valid_plan and cli_plan else []
     rows: list[dict] = []
+    unavailable_by_binding = {(u.installation_id, u.instance_id): {"code": u.code, "reason": u.reason}
+                              for u in view.unavailable_modules}
     for item in projected["rows"]:
         contributions = item["contributions"]
+        unavailable = (unavailable_by_binding.get((item["installation_id"], item["instance_id"]))
+                       if item["enabled"] else None)
         cli = {"status": "not_declared", "actions": []}
         if "cli" in contributions:
             if item["enabled"] is None:
@@ -361,9 +430,15 @@ def catalog_snapshot(
             "mcp_status": (
                 "not_declared" if "mcp" not in contributions else
                 "disabled" if item["enabled"] is False else
+                "unavailable" if unavailable is not None else
                 "unknown" if item["enabled"] is None or view.observed_tools is None else
-                "available" if item["callable"] is True else "partial_or_unavailable"
+                "available" if item["callable"] is True else
+                # The Hub says these tools appear only with an execution
+                # directory; a contextless probe cannot list them.
+                "requires_execution_context" if item["module"] in view.requires_execution_context
+                else "partial_or_unavailable"
             ),
+            "mcp_unavailable": unavailable,
             "cli": cli,
             "actually_used": item["actually_used"],
             "use_count": item["use_count"],

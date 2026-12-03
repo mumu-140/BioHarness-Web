@@ -105,6 +105,47 @@ describe('R3.4 Professional Scientific Module Domain Renderers', () => {
     expect(card).toHaveTextContent('Initial draft pooled technical replicates');
   });
 
+  it('shows an UNREVIEWED Core review with its classified reason, never as a verdict', () => {
+    render(
+      <ScientificReviewCard
+        title="Step review"
+        advice={{
+          state: 'UNREVIEWED',
+          reason: 'advisor failed: ReviewServiceUnavailable',
+          note: '未评审: no scientific review was obtained. Continue; this is disclosed in the delivery.',
+        }}
+      />,
+    );
+    expect(screen.getByTestId('bh-review-state')).toHaveAttribute('data-review-state', 'UNREVIEWED');
+    expect(screen.getByTestId('bh-review-unreviewed-reason')).toHaveTextContent(
+      'advisor failed: ReviewServiceUnavailable',
+    );
+    expect(screen.queryByTestId('bh-review-verdict')).toBeNull();
+  });
+
+  it('derives the review state from a Core progress label without inventing a reason', () => {
+    render(<ScientificReviewCard title="Recorded step review" reviewLabel="UNREVIEWED" />);
+    expect(screen.getByTestId('bh-review-state')).toHaveAttribute('data-review-state', 'UNREVIEWED');
+    expect(screen.getByTestId('bh-review-unreviewed-reason')).not.toHaveTextContent('advisor failed');
+  });
+
+  it('renders the reviews recorded in an observed Core call output', () => {
+    render(
+      <ObservedDomainOutputBanner
+        name="science_submit"
+        output={{
+          ok: true,
+          review: { state: 'REVIEWED', verdict: 'SUPPORTED', summary: 'fine' },
+          delivery_review: { state: 'UNREVIEWED', reason: 'advisor failed: ReviewRateLimited' },
+        }}
+      />,
+    );
+    const block = screen.getByTestId('bh-observed-core-reviews');
+    expect(block).toHaveTextContent('SUPPORTED');
+    expect(block).toHaveTextContent('advisor failed: ReviewRateLimited');
+    expect(screen.getAllByTestId('bh-review-state')).toHaveLength(2);
+  });
+
   it('renders Protein Methods structure-inventory output and auto-detects inside execution inspector', () => {
     const pmPayload = {
       operation: 'structure-inventory',

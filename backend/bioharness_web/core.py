@@ -7,13 +7,16 @@ neither interprets Core's answers nor decides what happens next.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import defaultdict
 from typing import Any
 
-from . import mcp_tools
+from . import mcp_tools, module_bindings
 from .cli import CliRunner, ToolError
 from .provider import ToolSpec
-from .settings import Settings, Workspace
+from .settings import Settings, Workspace, current_resource_limits
+
+log = logging.getLogger(__name__)
 
 MUTATING = ("science_begin", "science_plan", "science_submit", "science_deliver")
 # What a model may call. science_begin is the host's call: it carries the user's own words.
@@ -33,6 +36,31 @@ BEGIN_TOOL = ToolSpec(
 )
 
 
+async def core_config_args(settings: Settings, workspace: Workspace) -> list[str]:
+    """`--config=<path>` for the Manager-rendered Core config of the workspace's Consumer.
+
+    A research directory's own `.bioharness/config.toml` stays authoritative (the owner's
+    manual mode, and an adopted workspace's Manager file is that same file). Otherwise a
+    verified Manager Consumer supplies its config, which carries the bound modules'
+    [[resources]] and Scientific Review [advisor]. Without one Core uses its defaults,
+    exactly as for any missing config; research is never stopped for it.
+    """
+    endpoint = settings.module_hub(workspace)
+    if (endpoint is None or endpoint.management_token is None
+            or endpoint.manager_workspace_id is None):
+        return []
+    own = workspace.path / ".bioharness" / "config.toml"
+    if own.exists() or own.is_symlink():
+        return []
+    try:
+        path = await module_bindings.read_core_config(
+            endpoint, timeout=current_resource_limits(settings).tool_timeout_seconds)
+    except ToolError as exc:
+        log.warning("Manager Core config unavailable (%s); Core runs with its defaults", exc.code)
+        return []
+    return [f"--config={path}"] if path else []
+
+
 class CoreHost:
     def __init__(self, settings: Settings, runner: CliRunner):
         self.settings = settings
@@ -45,7 +73,8 @@ class CoreHost:
         """Core's answer to one call. Raises ToolError when there is no answer: for a
         mutating call that means the outcome is unknown, not that nothing happened."""
         workspace.require_available()
-        argv = [self.settings.core_cli, "call", f"--workspace={workspace.path}", tool, "-"]
+        argv = [self.settings.core_cli, "call", f"--workspace={workspace.path}",
+                *await core_config_args(self.settings, workspace), tool, "-"]
         if tool not in MUTATING:
             answer = await self.runner.run_json(
                 argv, arguments)
@@ -66,7 +95,8 @@ class CoreHost:
         Code, Codex or CodeArts and does not pose as one. A hook never reports failure, so
         its effect is always read back from science_now."""
         workspace.require_available()
-        argv = [self.settings.core_cli, "hook", event, f"--workspace={workspace.path}"]
+        argv = [self.settings.core_cli, "hook", event, f"--workspace={workspace.path}",
+                *await core_config_args(self.settings, workspace)]
         # Core keeps one unlocked record per session: its hooks must not overlap.
         async with self._locks[(str(workspace.path), "session:" + str(payload.get("session_id")))]:
             return await self.runner.run_json(
@@ -83,7 +113,8 @@ class CoreHost:
         """Core's own definitions of the calls a model may make, as served by its MCP interface."""
         workspace.require_available()
         if workspace.id not in self._specs:
-            argv = [self.settings.core_cli, "mcp", f"--workspace={workspace.path}"]
+            argv = [self.settings.core_cli, "mcp", f"--workspace={workspace.path}",
+                    *await core_config_args(self.settings, workspace)]
             listed = await mcp_tools.list_tools(argv, env_passthrough=self.runner.env_passthrough)
             by_name = {spec.name: spec for spec in listed}
             missing = [name for name in MODEL_TOOLS if name not in by_name]

@@ -603,3 +603,106 @@ def test_manager_catalog_http_auth_and_partial_upstream_failure(settings, fake_r
         assert "release_root" not in response.text
         assert MANAGEMENT not in response.text
         assert client.post(path, headers={"Authorization": f"Bearer {settings.access_token}"}).status_code == 405
+
+
+def test_manager_view_tolerates_additive_fields_and_maps_hub_availability():
+    """Hub T8 status adds binding-local availability; nested objects may gain optional fields."""
+    data = view_data()
+    data["workspace"]["optional_state_extension"] = True
+    data["installations"][0]["managed_locally"] = False
+    data["bindings"][0]["optional_binding_extension"] = {"configured": "stored"}
+    data["bindings"].append({"installation_id": "gov", "module": "project-governance",
+                             "instance_id": "project-governance", "authority_node": "fixture-node-a",
+                             "enabled": True, "transport": "local", "tools": ["governance_tree"],
+                             "contributions": ["mcp", "cli"]})
+    data["installations"].append({"id": "gov", "module": "project-governance", "version": "0.1.3",
+                                  "revision": REV, "tree": "c" * 40, "node": "fixture-node-a",
+                                  "declared": True, "installed": True,
+                                  "installation_status": "observed", "retired": False})
+    data["unavailable_modules"] = [{"module": "memory", "installation_id": "mem",
+                                    "instance_id": "memory", "code": "MODULE_CONFIGURATION_INVALID",
+                                    "reason": "the module deployment configuration is invalid",
+                                    "optional_detail_extension": 1}]
+    data["requires_execution_context"] = ["project-governance"]
+    view = module_bindings.ManagerView.model_validate(data)
+    rows = {r["installation_id"]: r
+            for r in module_bindings.catalog_snapshot(view, None, None, "pilot")["modules"]}
+    assert rows["mem"]["mcp_status"] == "unavailable"
+    assert rows["mem"]["mcp_unavailable"]["code"] == "MODULE_CONFIGURATION_INVALID"
+    assert rows["gov"]["mcp_status"] == "requires_execution_context"
+    assert rows["gov"]["mcp_unavailable"] is None
+    # Authority-bearing fields stay strict: an unknown contribution kind or transport fails.
+    bad = view_data()
+    bad["bindings"][0]["transport"] = "in-process"
+    with pytest.raises(ValueError):
+        module_bindings.ManagerView.model_validate(bad)
+    # Older Hubs without the new keys keep the previous projection.
+    old = module_bindings.catalog_snapshot(module_bindings.ManagerView.model_validate(view_data()),
+                                           None, None, "pilot")["modules"][0]
+    assert old["mcp_status"] == "partial_or_unavailable" and old["mcp_unavailable"] is None
+
+
+def _core_config(tmp_path, text='[advisor]\nfactory = "bioharness_modules.scientific_review:build_advisor"\n'):
+    import hashlib
+    profile = tmp_path / "profile" / ".bioharness"
+    profile.mkdir(parents=True, mode=0o700)
+    config = profile / "config.toml"
+    config.write_text(text)
+    config.chmod(0o600)
+    return config, {"schema_version": 1, "workspace_id": KEY, "generation": 3, "path": str(config),
+                    "present": True, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+
+
+async def test_manager_core_config_reaches_every_core_call_unless_workspace_owns_one(tmp_path, monkeypatch):
+    """P1-3: the Consumer's Manager-rendered config (in-process advisor, resources) reaches Core."""
+    import sys
+    from bioharness_web import core as core_module
+    from bioharness_web.cli import CliRunner
+    from bioharness_web.settings import Workspace
+    config, ref = _core_config(tmp_path)
+    research = tmp_path / "research"
+    research.mkdir()
+    ws = Workspace("pilot", research, (research,))
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
+    settings = Settings(service_id="fixture", access_token=TOKEN, workspaces={"pilot": ws},
+                        module_hubs={"pilot": endpoint}, core_cli=sys.executable)
+    served = {"body": json.dumps(ref).encode()}
+    async def private(endpoint_, path, timeout):
+        assert path == "/management/v1/core-config"
+        return served["body"]
+    monkeypatch.setattr(module_bindings, "_read_private", private)
+    assert await core_module.core_config_args(settings, ws) == [f"--config={config}"]
+
+    seen = []
+    class Recorder(CliRunner):
+        async def run_json(self, argv, stdin=None, **kw):
+            seen.append(list(argv))
+            return {"ok": True}
+    host = core_module.CoreHost(settings, Recorder())
+    await host.call(ws, "science_now", {})
+    await host.hook(ws, "prompt", {"session_id": "s"})
+    assert all(f"--config={config}" in argv for argv in seen) and len(seen) == 2
+
+    # A drifted file, another Manager workspace or an absent config: Core keeps its defaults.
+    config.write_text("changed")
+    assert await core_module.core_config_args(settings, ws) == []
+    config.write_text('[advisor]\nfactory = "bioharness_modules.scientific_review:build_advisor"\n')
+    served["body"] = json.dumps({**ref, "workspace_id": "ws-other"}).encode()
+    assert await core_module.core_config_args(settings, ws) == []
+    served["body"] = json.dumps({**ref, "present": False}).encode()
+    assert await core_module.core_config_args(settings, ws) == []
+    async def down(*a, **k):
+        raise ToolError("MANAGER_UNAVAILABLE", "down")
+    monkeypatch.setattr(module_bindings, "_read_private", down)
+    assert await core_module.core_config_args(settings, ws) == []
+
+    # The research directory's own Core config stays authoritative (owner manual mode).
+    monkeypatch.setattr(module_bindings, "_read_private", private)
+    served["body"] = json.dumps(ref).encode()
+    (research / ".bioharness").mkdir()
+    (research / ".bioharness" / "config.toml").write_text("evidence_roots = []\n")
+    assert await core_module.core_config_args(settings, ws) == []
+    # No Manager credential (legacy transport-only Hub) or no Hub: nothing is passed.
+    legacy = Settings(service_id="fixture", access_token=TOKEN, workspaces={"pilot": ws},
+                      module_hubs={"pilot": HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN)})
+    assert await core_module.core_config_args(legacy, Workspace("x", tmp_path, (tmp_path,))) == []

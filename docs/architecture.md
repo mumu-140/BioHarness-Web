@@ -62,7 +62,7 @@ Eval remains independent. It is not a production runtime dependency.
 
 The model may propose scientific reasoning and tool use. Core controls the persisted scientific plan and progression. Mainline changes retain Core's existing trusted native-user-message confirmation path; the Web host preserves the actual user message through the verified generic host hooks. A model or tool cannot confirm a change on the user's behalf. No sixth model-callable Core tool is assumed. The channel is Core's generic Agent-host hook CLI, driven by the Web backend as itself with a server-generated session per conversation and no impersonated Agent host (decision and limits in the plan, W2; mechanics in section 10.4).
 
-Core advisor feedback is advice, not a blocking gate. A missing or failed advisor is shown as unreviewed, not converted into a new approval state. Direct model API adaptation of the optional Scientific Review belongs to its existing owner module and remains separately scoped. No second review controller is built in Web.
+Core advisor feedback is advice, not a blocking gate. A missing or failed advisor is shown as unreviewed (未评审) together with the reason Core recorded (for example `advisor failed: ReviewServiceUnavailable`), not converted into a new approval state. Since Scientific Review 0.9.0 the reviewer runs inside the Core process on the Modules model-API base (`bioharness-model-api`, Pydantic AI 2.75.0, the same pin as Web); Manager binds it `in-process` and owns its model route, retries and any limits in the owner `model-routes.toml`. Web neither configures nor executes review and sets no review timeout, retry or output limit. No second review controller is built in Web.
 
 ## 4. Core and Module integration
 
@@ -83,7 +83,7 @@ First integration candidates:
 - Project Governance: project tree, context, routes and evidence.
 - Memory: FAST/STANDARD retrieval, T1/T2/T3 expansion and explicit use feedback (DEEP and TaskMemoryGraph once the module exposes them publicly).
 - Literature: paper search and fetch with source-backed records.
-- Scientific Review: existing Core advisor bridge and review records.
+- Scientific Review: Core [advisor] contract (0.9.0 in-process, Manager-bound) and the review records Core returns.
 - Statistics: biological/statistical method guidance, grouping and denominator semantics.
 - Domain workflows: selected real capabilities such as DAP-seq, Genome-web TF or RNA-seq after their current public contracts are verified.
 

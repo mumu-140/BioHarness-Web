@@ -30,6 +30,7 @@ function needsAttention(module: ManagedModuleCatalogItem): boolean {
   if (module.retired || module.installed === false || module.installed === null) return true;
   if (module.enabled !== true) return false;
   return module.mcp_status === 'partial_or_unavailable' ||
+    module.mcp_status === 'unavailable' ||
     module.mcp_status === 'unknown' ||
     ['unavailable', 'not_bound', 'invalid_release', 'unknown'].includes(module.cli.status);
 }
@@ -189,6 +190,16 @@ export function BioHarnessModuleManagerSettings() {
                     <div className="text-text-primary font-medium">
                       MCP · {selected.mcp_status}
                     </div>
+                    {selected.mcp_unavailable && (
+                      <p className="text-text-secondary break-words" data-testid="bh-module-mcp-unavailable">
+                        {selected.mcp_unavailable.code}: {selected.mcp_unavailable.reason}
+                      </p>
+                    )}
+                    {selected.mcp_status === 'requires_execution_context' && (
+                      <p className="text-text-tertiary">
+                        {tr('工具仅在指定研究目录的会话中列出', 'Tools are listed only with a research directory context')}
+                      </p>
+                    )}
                     <p className="text-text-tertiary">
                       {tr('已发现', 'Observed')} {selected.mcp_observed_tools.length}/{selected.mcp_tools.length}
                       {' · '}{tr('工具名称由 Hub 提供', 'Tools reported by Hub')}

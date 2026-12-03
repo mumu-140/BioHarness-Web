@@ -170,22 +170,22 @@ def _read_installed_release_meta(slug: str, cli_cmd: str | None = None) -> dict[
 
 
 def _inspect_workspace_advisor_config(workspace: Workspace) -> dict[str, Any]:
-    """Read-only check whether Core workspace config.toml declares an [advisor] block."""
+    """Read-only check whether Core workspace config.toml declares an [advisor] block.
+
+    Unmanaged workspaces only. Core no longer reads advisor.timeout_seconds (it waits
+    for the advisor's terminal status), so no timeout is reported.
+    """
     cfg = workspace.path / ".bioharness" / "config.toml"
     if cfg.is_symlink() or not cfg.is_file():
-        return {"configured": False, "factory": None, "timeout_seconds": None}
+        return {"configured": False, "factory": None}
     try:
         parsed = tomllib.loads(cfg.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
-        return {"configured": False, "factory": None, "timeout_seconds": None, "parse_error": True}
+        return {"configured": False, "factory": None, "parse_error": True}
     adv = parsed.get("advisor")
     if not isinstance(adv, dict) or not adv.get("factory"):
-        return {"configured": False, "factory": None, "timeout_seconds": None}
-    return {
-        "configured": True,
-        "factory": str(adv.get("factory")),
-        "timeout_seconds": adv.get("timeout_seconds"),
-    }
+        return {"configured": False, "factory": None}
+    return {"configured": True, "factory": str(adv.get("factory"))}
 
 
 def resolve_workspace_file(workspace: Workspace, rel_path: str) -> Path:
@@ -340,10 +340,14 @@ def build_domain_modules_snapshot(
     stat_used = _usage_count("statistics")
 
     rev_meta = meta("scientific-review")
-    advisor_cfg = _inspect_workspace_advisor_config(workspace)
-    if managed and not (manager_view and manager_view.hub_current and selected("scientific-review")):
-        advisor_cfg = {"configured": False, "factory": None, "timeout_seconds": None,
-                       "binding_unverified": True}
+    if not managed:
+        advisor_cfg = _inspect_workspace_advisor_config(workspace)
+    elif manager_view and manager_view.hub_current and selected("scientific-review"):
+        # Manager renders [advisor] from this enabled binding into the Consumer's Core
+        # config; Web neither parses nor edits it (Core doctor reports whether it loads).
+        advisor_cfg = {"configured": True, "factory": None, "source": "manager-binding"}
+    else:
+        advisor_cfg = {"configured": False, "factory": None, "binding_unverified": True}
     rev_used = _usage_count("scientific-review")
 
     pm_meta = meta("protein-methods", settings.protein_cli)
@@ -371,9 +375,10 @@ def build_domain_modules_snapshot(
     rev_ver_desc = "；".join(rev_ver_summary_parts) if rev_ver_summary_parts else "本地未检测到已安装版本元数据"
 
     rev_gap_note = (
-        f"当前探测到的 scientific-review（{rev_ver_desc}）仅通过 Core [advisor] 公共契约接入；"
-        "Web 不做源码关键字推断，也不提供直连模型 API 审查执行入口。"
-        "任何审查器适配器扩展均归属 BioHarness-Modules，Web 仅非阻断展示 Core 记录的审查结论、依据、分歧与修订记录。"
+        f"当前探测到的 scientific-review（{rev_ver_desc}）仅通过 Core [advisor] 公共契约接入。"
+        "0.9.0 起审查在 Core 进程内经 owner 模型路由（bh-mod model-route）调用模型 API；"
+        "安装、绑定与路由（含重试次数）均由 BioHarness-Modules 的 Manager 管理，Web 不配置、不执行审查。"
+        "Web 仅非阻断展示 Core 记录的审查结论、未评审原因、分歧与修订记录。"
     )
 
     lit_callable = lit_probe["callable"] and (ps_probe["callable"] or download_probe["callable"])

@@ -477,6 +477,22 @@ const VERDICT_STYLE: Record<string, string> = {
   UNCLASSIFIED: 'bg-surface-hover text-text-secondary',
 };
 
+const REVIEW_STATE_STYLE: Record<string, string> = {
+  REVIEWED: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
+  UNREVIEWED: 'bg-amber-500/15 text-amber-800 dark:text-amber-200',
+  NOT_REQUIRED: 'bg-surface-hover text-text-secondary',
+};
+
+/** Core review state: the advice's own `state`, else the progress label ("REVIEWED:<verdict>"). */
+export function reviewStateOf(
+  advice?: Record<string, unknown> | null,
+  reviewLabel?: string | null,
+): string | null {
+  if (typeof advice?.state === 'string' && advice.state) return advice.state;
+  if (typeof reviewLabel === 'string' && reviewLabel) return reviewLabel.split(':', 1)[0];
+  return null;
+}
+
 export function ScientificReviewCard({
   title,
   advice,
@@ -500,6 +516,17 @@ export function ScientificReviewCard({
   const concerns = Array.isArray(advice?.concerns) ? advice.concerns.map(String) : [];
   const suggestions = Array.isArray(advice?.suggestions) ? advice.suggestions.map(String) : [];
   const advisorId = typeof advice?.advisor_id === 'string' ? advice.advisor_id : null;
+  const state = reviewStateOf(advice, reviewLabel);
+  // Core records why no review was obtained (e.g. "advisor failed: ReviewServiceUnavailable").
+  const reason = state === 'UNREVIEWED' && typeof advice?.reason === 'string' ? advice.reason : null;
+  const stateText =
+    state === 'UNREVIEWED'
+      ? tr('未评审', 'Unreviewed')
+      : state === 'REVIEWED'
+        ? tr('已评审', 'Reviewed')
+        : state === 'NOT_REQUIRED'
+          ? tr('无需评审', 'Not required')
+          : state;
 
   return (
     <section
@@ -510,6 +537,17 @@ export function ScientificReviewCard({
         <div className="flex flex-wrap items-center gap-1.5">
           <Scale className="h-4 w-4 text-teal-600 dark:text-teal-400" aria-hidden="true" />
           <span className="text-text-primary font-semibold">{title}</span>
+          {stateText && (
+            <span
+              data-testid="bh-review-state"
+              data-review-state={state ?? undefined}
+              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                REVIEW_STATE_STYLE[state ?? ''] ?? 'bg-surface-hover text-text-secondary'
+              }`}
+            >
+              {stateText}
+            </span>
+          )}
           {verdict && (
             <span
               data-testid="bh-review-verdict"
@@ -534,6 +572,18 @@ export function ScientificReviewCard({
 
       {reviewLabel && !summary && (
         <p className="text-text-primary whitespace-pre-wrap">{reviewLabel}</p>
+      )}
+      {state === 'UNREVIEWED' && (
+        <p data-testid="bh-review-unreviewed-reason" className="text-text-secondary whitespace-pre-wrap">
+          {reason
+            ? tr(`未评审原因：${reason}`, `Not reviewed: ${reason}`)
+            : tr(
+                'Core 未在此视图返回未评审原因；可在“执行记录”中查看对应 Core 调用的审查结果。',
+                'Core does not return the reason in this view; see the matching Core call in Executions.',
+              )}
+          {' '}
+          {tr('科研主线照常继续，并在交付中披露。', 'Research continues; this is disclosed in the delivery.')}
+        </p>
       )}
       {summary && <p className="text-text-primary whitespace-pre-wrap leading-relaxed">{summary}</p>}
 
@@ -784,6 +834,30 @@ export function ObservedDomainOutputBanner({
       <StatisticsDomainCard
         data={payload as Partial<StatisticsReportBindingResponse> & { records?: StatisticsRecord[] }}
       />
+    );
+  }
+  const coreReviews = (
+    [
+      ['initial_scientific_guidance', tr('立项审查', 'Intake review')],
+      ['plan_review', tr('计划审查', 'Plan review')],
+      ['review', tr('步骤审查', 'Step review')],
+      ['delivery_review', tr('交付审查', 'Delivery review')],
+    ] as const
+  ).filter(([key]) => {
+    const advice = payload[key];
+    return Boolean(advice) && typeof advice === 'object' && typeof (advice as Record<string, unknown>).state === 'string';
+  });
+  if (coreReviews.length > 0) {
+    return (
+      <div className="space-y-2" data-testid="bh-observed-core-reviews">
+        {coreReviews.map(([key, label]) => (
+          <ScientificReviewCard
+            key={key}
+            title={tr(`${label}（Core 记录，非阻断）`, `${label} (recorded by Core, advisory)`)}
+            advice={payload[key] as Record<string, unknown>}
+          />
+        ))}
+      </div>
     );
   }
   if (

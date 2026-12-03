@@ -17,6 +17,7 @@ from typing import Any
 
 from . import domain_modules, mcp_tools, module_bindings
 from .cli import CliRunner, ToolError
+from .core import core_config_args
 from .ledger import Ledger
 from .settings import HubEndpoint, Settings, Workspace
 from .sources import CORE_STATE_DIRECTORIES, Sources, path_redactor
@@ -410,7 +411,8 @@ async def build_capabilities_snapshot(
     if core_present:
         try:
             doctor_report = await runner.run_json(
-                [settings.core_cli, "doctor", f"--workspace={workspace.path}"],
+                [settings.core_cli, "doctor", f"--workspace={workspace.path}",
+                 *await core_config_args(settings, workspace)],
                 timeout=current_resource_limits(settings).tool_timeout_seconds,
             )
             for chk in (doctor_report or {}).get("checks") or []:
