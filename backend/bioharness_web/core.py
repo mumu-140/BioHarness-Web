@@ -14,7 +14,7 @@ from typing import Any
 from . import mcp_tools, module_bindings
 from .cli import CliRunner, ToolError
 from .provider import ToolSpec
-from .settings import Settings, Workspace, current_resource_limits
+from .settings import Settings, Workspace
 
 log = logging.getLogger(__name__)
 
@@ -53,8 +53,7 @@ async def core_config_args(settings: Settings, workspace: Workspace) -> list[str
     if own.exists() or own.is_symlink():
         return []
     try:
-        path = await module_bindings.read_core_config(
-            endpoint, timeout=current_resource_limits(settings).tool_timeout_seconds)
+        path = await module_bindings.read_core_config(endpoint)
     except ToolError as exc:
         log.warning("Manager Core config unavailable (%s); Core runs with its defaults", exc.code)
         return []

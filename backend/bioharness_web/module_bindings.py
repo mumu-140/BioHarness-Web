@@ -194,8 +194,6 @@ async def _read_private(endpoint: HubEndpoint, path: str, timeout: float | None)
                 body = bytearray()
                 async for chunk in response.aiter_bytes():
                     body.extend(chunk)
-                    if len(body) > 2_000_000:
-                        raise ValueError("status response too large")
         if any(secret.encode() in body for secret in (endpoint.token, endpoint.management_token)):
             raise ValueError("credential reflected in status response")
         return bytes(body)
@@ -203,7 +201,7 @@ async def _read_private(endpoint: HubEndpoint, path: str, timeout: float | None)
         raise ToolError("MANAGER_UNAVAILABLE", "The workspace Manager view could not be verified") from None
 
 
-async def read_view(endpoint: HubEndpoint, *, probe: bool, timeout: float = 30.0) -> ManagerView:
+async def read_view(endpoint: HubEndpoint, *, probe: bool, timeout: float | None = None) -> ManagerView:
     body = await _read_private(endpoint, "/management/v1/" + ("probe" if probe else "status"), timeout)
     try:
         view = ManagerView.model_validate_json(body)
@@ -293,7 +291,7 @@ class CliPlan(BaseModel):
         return self
 
 
-async def read_cli_plan(endpoint: HubEndpoint, timeout: float = 30.0) -> CliPlan:
+async def read_cli_plan(endpoint: HubEndpoint, timeout: float | None = None) -> CliPlan:
     body = await _read_private(endpoint, "/management/v1/cli-bindings", timeout)
     try:
         plan = CliPlan.model_validate_json(body)
@@ -334,7 +332,7 @@ def _verified_core_config(ref: CoreConfigReference) -> str | None:
         with path.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != ref.sha256:
                 raise ValueError()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         raise ToolError("MANAGER_UNAVAILABLE", "The Manager Core config could not be verified") from None
     return str(path)
 

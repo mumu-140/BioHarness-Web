@@ -706,3 +706,33 @@ async def test_manager_core_config_reaches_every_core_call_unless_workspace_owns
     legacy = Settings(service_id="fixture", access_token=TOKEN, workspaces={"pilot": ws},
                       module_hubs={"pilot": HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN)})
     assert await core_module.core_config_args(legacy, Workspace("x", tmp_path, (tmp_path,))) == []
+
+async def test_management_reads_preserve_large_valid_response_without_default_deadline(monkeypatch):
+    import httpx2
+    real_client = httpx2.AsyncClient
+    data = view_data()
+    data["optional_envelope_extension"] = {"payload": "x" * 2_100_000}
+    body = json.dumps(data).encode()
+    observed = []
+
+    async def respond(request):
+        assert request.headers["Authorization"] == "Bearer " + MANAGEMENT
+        return httpx2.Response(200, content=body)
+
+    def client(**kwargs):
+        observed.append(kwargs["timeout"])
+        return real_client(transport=httpx2.MockTransport(respond), **kwargs)
+
+    monkeypatch.setattr(module_bindings.httpx2, "AsyncClient", client)
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", TOKEN, KEY, MANAGEMENT)
+    view = await module_bindings.read_view(endpoint, probe=False)
+    assert view.workspace_id == KEY
+    assert observed == [None]
+
+
+def test_core_config_symlink_loop_is_an_unavailable_view(tmp_path):
+    config, ref = _core_config(tmp_path)
+    config.unlink()
+    config.symlink_to(config)
+    with pytest.raises(ToolError, match="could not be verified"):
+        module_bindings._verified_core_config(module_bindings.CoreConfigReference.model_validate(ref))
