@@ -2,7 +2,7 @@
 
 BioHarness 的第一方科研工作台。组织研究项目、推进科学问题、查看方法、执行记录、证据与结果。Web 后端直接调用模型 API，不依赖外部 Agent 产品。
 
-**当前生产部署（2026-12-03）：** Web [`e6ffbb1`](https://github.com/mumu-140/BioHarness-Web/commit/e6ffbb1c973a9b379e197a43cafb025ec4662ccf) 与 Modules [`b1a9470`](https://github.com/mumu-140/BioHarness-Modules/commit/b1a9470199b16dbb8a50ee8b240710cec1e58156) 已合并并部署至 fwq10。仍为原单套 Web Compose 容器（healthy）和原唯一 Modules Hub 27861；Web 首页、认证元数据 API 与三个 Manager/CLI Consumer 绑定已核验。Core、科研状态、模块数据与生产凭据未迁移。R3.3 `STATUS.md` 测试失败已定位为隔离 CI 缺少 Project Governance 公开 CLI，非 Web 文档读取缺陷；详见 [唯一 V2 路线 §18.1](docs/plans/2026-11-25-research-workspace-v2.md)。完整浏览器交互、真实模型科研表现和独立 Eval 不包含在本次工程验收内。
+**当前生产部署（2026-12-03）：** Web [`e6ffbb1`](https://github.com/mumu-140/BioHarness-Web/commit/e6ffbb1c973a9b379e197a43cafb025ec4662ccf) 与 Modules [`b1a9470`](https://github.com/mumu-140/BioHarness-Modules/commit/b1a9470199b16dbb8a50ee8b240710cec1e58156) 已合并并部署至私有生产主机。仍为原单套 Web Compose 容器（healthy）和原唯一 Modules Hub 27861；Web 首页、认证元数据 API 与三个 Manager/CLI Consumer 绑定已核验。Core、科研状态、模块数据与生产凭据未迁移。R3.3 `STATUS.md` 测试失败已定位为隔离 CI 缺少 Project Governance 公开 CLI，非 Web 文档读取缺陷；详见 [唯一 V2 路线 §18.1](docs/plans/2026-11-25-research-workspace-v2.md)。完整浏览器交互、真实模型科研表现和独立 Eval 不包含在本次工程验收内。
 
 ## 系统职责
 

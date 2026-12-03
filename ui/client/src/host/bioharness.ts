@@ -1953,7 +1953,10 @@ export interface ManagedModuleCatalogItem {
   transport: 'local' | 'ssh-stdio' | 'streamable-http' | null;
   mcp_tools: string[];
   mcp_observed_tools: string[];
-  mcp_status: 'not_declared' | 'disabled' | 'unknown' | 'available' | 'partial_or_unavailable';
+  mcp_status: 'not_declared' | 'disabled' | 'unknown' | 'available' | 'partial_or_unavailable' |
+    'requires_execution_context' | 'unavailable';
+  /** Hub-reported binding-local unavailability (static code and reason only). */
+  mcp_unavailable?: { code: string; reason: string } | null;
   cli: {
     status: 'not_declared' | 'unknown' | 'disabled' | 'unavailable' |
       'not_bound' | 'invalid_release' | 'verified';
@@ -2296,7 +2299,8 @@ export interface DomainModuleEntry {
   advisor_config?: {
     configured: boolean;
     factory: string | null;
-    timeout_seconds?: number | null;
+    source?: 'manager-binding';
+    binding_unverified?: boolean;
     parse_error?: boolean;
   };
   direct_model_api_gap_note?: string;

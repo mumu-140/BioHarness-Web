@@ -121,8 +121,9 @@ class CliRunner:
         payload = b"" if stdin is None else json.dumps(stdin, ensure_ascii=False).encode()
         tool = os.path.basename(argv[0])
         env = _child_env(self.env_passthrough)
-        # Use the existing P1/P4 external deployment reference, only for
-        # Core's trusted public executable. Its bridge validates the file.
+        # Legacy 0.6.7/0.7.x worker path only (process_advisor bridge to the
+        # Hub /advisor/v1): pass the external deployment reference to Core's
+        # trusted executable alone. The in-process 0.9.0 reviewer needs none.
         if self.core_cli is not None and argv[0] == self.core_cli:
             reference = os.environ.get("BIOHARNESS_ADVISOR_BINDINGS")
             if reference:

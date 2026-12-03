@@ -36,6 +36,10 @@ command -v bioharness-governance
 
 不得为使此测试通过而在 Web 中实现 Governance 文档读取副本、绕过公开接口、删除 `documents.loaded` 的真实断言或把缺少受测依赖悄悄当作 PASS。只有具备真实 Governance CLI 的完整后端回归才能被声明为本集成路径已通过；无 CLI 的回归需明确标为**环境缺依赖、未通过完整验收**。
 
+### Core 进程内科学审查（Scientific Review 0.9.0）的测试环境
+
+Web 不安装、不配置审查器。验证审查状态展示或端到端审查链路时，把 `bioharness-module-scientific-review` 0.9.0 与 `bioharness-model-api` 0.2.0（按 Modules `shared/model-api/uv.lock` 带哈希安装，`pydantic-ai-slim==2.75.0`）装进 **Core（`bioharness-host`）所在环境**，再由 Manager 用 `bh-mod model-route` 写 owner 路由、以 `transport = "in-process"` 绑定审查器。模型端只能用隔离的 fake/真实授权网关；路由的 `max_retries`/`output_retries` 等由路由文件决定，测试脚本不得另加超时、重试或输出上限。未评审（UNREVIEWED）及其原因是正常的非阻断结果，交付必须照常完成，不能据此判 FAIL。
+
 ## 3. 可复现入口与验收
 
 - 项目内 P5 真实模型入口：`tests/live/p5_provider_comparison.py`。`tests/live/fixtures/plantgrowth_question.txt` 是公开 PlantGrowth 的冻结 30 行输入，不是为了限制资源而抽样；文件 SHA-256 为 `bfbe0f55768ee942fcc42654d12332d89bdc71e9a0cb14ac49e8a9f1eeb02363`。同一隔离运行目录中原样放入 `question.txt`，分别选择 `off`、`on`、`auto`；每次运行创建自己的新目录和完整记录。

@@ -335,8 +335,8 @@ class Settings:
     # An ordinary directory on the authorized user filesystem; no project
     # registration, Core state, or extra permission policy.
     scratch_root: Path | None = None
-    # A mutating Core call waits for the workspace's advisor, which Core allows up to 3600 s.
-    # The bound must exceed that; when it passes, the outcome of the call is unknown.
+    # Observation only (never enforced). A mutating Core call waits for the advisor's
+    # terminal status without a Core deadline; any limit lives in the owner model route.
     core_call_timeout_seconds: float | None = None
     # science_now and the hooks re-hash recent evidence files, so the runtime gives them
     # more time than the 60 s of an interactive view.
@@ -345,7 +345,8 @@ class Settings:
     max_model_turns_per_run: int | None = None
     # Upper bound, in characters, of the tool traffic of one run kept in the model's context.
     model_context_chars: int | None = None
-    # Environment variables Core and module tools may need (e.g. a proxy for an advisor).
+    # Environment variables Core and module tools may need (e.g. a proxy the in-process
+    # Scientific Review route needs). Prefer api_key_file routes over api_key_env.
     tool_env_passthrough: tuple[str, ...] = ()
     subagents_enabled: bool = False
     subagent_tools: Mapping[str, str] = field(default_factory=dict)

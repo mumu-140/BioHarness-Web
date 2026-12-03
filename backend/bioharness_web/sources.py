@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .cli import CliRunner, ToolError
+from .core import core_config_args
 from . import mcp_tools
 from .settings import Settings, Workspace
 
@@ -260,7 +261,7 @@ class Sources:
             if not all((state / name).is_dir() for name in CORE_STATE_DIRECTORIES):
                 return None
             argv = [self.settings.core_cli, "call", f"--workspace={workspace.path}",
-                    "science_now", "-"]
+                    *await core_config_args(self.settings, workspace), "science_now", "-"]
             return await self.runner.run_json(argv, dict(selector))
         endpoint = self.settings.module_hub(workspace)
         if endpoint is not None:
