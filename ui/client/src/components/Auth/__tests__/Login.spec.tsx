@@ -127,10 +127,11 @@ jest.mock('react-router-dom', () => ({
   }),
 }));
 
-/* BioHarness: changed from LibreChat v0.8.9 for the service-access-token sign-in. */
+/* BioHarness: single Web username/password account. */
 test('renders login form', () => {
   const { getByLabelText, getByRole } = setup();
-  expect(getByLabelText(/service access token/i)).toBeInTheDocument();
+  expect(getByLabelText(/username/i)).toBeInTheDocument();
+  expect(getByLabelText(/^password$/i)).toBeInTheDocument();
   expect(getByTestId(document.body, 'login-button')).toBeInTheDocument();
   expect(getByRole('link', { name: /Sign up/i })).toBeInTheDocument();
   expect(getByRole('link', { name: /Sign up/i })).toHaveAttribute('href', '/register');
@@ -172,9 +173,10 @@ test('calls loginUser.mutate on login', async () => {
     },
   });
 
-  const passwordInput = getByLabelText(/service access token/i);
+  const passwordInput = getByLabelText(/^password$/i);
   const submitButton = getByTestId(document.body, 'login-button');
 
+  await userEvent.type(getByLabelText(/username/i), 'researcher');
   await userEvent.type(passwordInput, 'password');
   await userEvent.click(submitButton);
 
@@ -200,9 +202,10 @@ test('Navigates to / on successful login', async () => {
     },
   });
 
-  const passwordInput = getByLabelText(/service access token/i);
+  const passwordInput = getByLabelText(/^password$/i);
   const submitButton = getByTestId(document.body, 'login-button');
 
+  await userEvent.type(getByLabelText(/username/i), 'researcher');
   await userEvent.type(passwordInput, 'password');
   await userEvent.click(submitButton);
 

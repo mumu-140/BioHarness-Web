@@ -1,10 +1,12 @@
-/* BioHarness: changed from LibreChat v0.8.9. The service signs in with one access token, so the
- * account field is removed and the secret field carries the token. */
+/* BioHarness: local account/password sign-in through the existing donor form.
+ * The internal TLoginUser.email property holds the Web username (not an email address).
+ * No registration, password reset or scientific operator role is implied. */
 import React, { useState, useEffect, useContext } from 'react';
 import { useForm } from 'react-hook-form';
 import { Turnstile } from '@marsidev/react-turnstile';
 import {
   ThemeContext,
+  Input,
   SecretInput,
   Spinner,
   Button,
@@ -93,21 +95,43 @@ const LoginForm: React.FC<TLoginFormProps> = ({ onSubmit, startupConfig, error, 
         method="POST"
         onSubmit={handleSubmit((data) => onSubmit(data))}
       >
+        <div className="mb-4">
+          <div className="relative">
+            <Input
+              colorTransition
+              id="email"
+              type="text"
+              autoComplete="username"
+              aria-label={localize('com_bioharness_username')}
+              {...register('email', {
+                required: localize('com_bioharness_username_required'),
+                maxLength: { value: 64, message: localize('com_auth_email_max_length') },
+              })}
+              aria-invalid={!!errors.email}
+              variant="floating"
+              placeholder=" "
+            />
+            <label htmlFor="email" className={floatingLabel}>
+              {localize('com_bioharness_username')}
+            </label>
+          </div>
+          {renderError('email')}
+        </div>
         <div className="mb-2">
           <div className="relative">
             <SecretInput
               colorTransition
               id="password"
               autoComplete="current-password"
-              aria-label={localize('com_bioharness_access_token')}
+              aria-label={localize('com_auth_password')}
               {...register('password', {
-                required: localize('com_bioharness_access_token_required'),
+                required: localize('com_auth_password_required'),
                 maxLength: { value: 1000, message: localize('com_auth_password_max_length') },
               })}
               aria-invalid={!!errors.password}
               variant="floating"
               placeholder=" "
-              label={localize('com_bioharness_access_token')}
+              label={localize('com_auth_password')}
             />
           </div>
           {renderError('password')}

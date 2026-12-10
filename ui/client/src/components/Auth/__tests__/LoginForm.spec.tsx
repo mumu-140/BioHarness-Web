@@ -110,21 +110,8 @@ beforeEach(() => {
   setup();
 });
 
-/* BioHarness: changed from LibreChat v0.8.9 for the service-access-token sign-in. */
-test('renders the access token field without an account field', () => {
-  const { getByLabelText, queryByLabelText } = render(
-    <Login
-      onSubmit={mockLogin}
-      startupConfig={mockStartupConfig}
-      error={undefined}
-      setError={jest.fn()}
-    />,
-  );
-  expect(getByLabelText(/service access token/i)).toBeInTheDocument();
-  expect(queryByLabelText(/email/i)).not.toBeInTheDocument();
-});
-
-test('submits the access token as the only credential', async () => {
+/* BioHarness: username/password login, no email registration semantics. */
+test('renders username and password fields', () => {
   const { getByLabelText } = render(
     <Login
       onSubmit={mockLogin}
@@ -133,13 +120,27 @@ test('submits the access token as the only credential', async () => {
       setError={jest.fn()}
     />,
   );
-  await userEvent.type(getByLabelText(/service access token/i), 'tok');
-  await userEvent.click(getByTestId(document.body, 'login-button'));
-
-  expect(mockLogin).toHaveBeenCalledWith({ password: 'tok' });
+  expect(getByLabelText(/username/i)).toBeInTheDocument();
+  expect(getByLabelText(/^password$/i)).toBeInTheDocument();
 });
 
-test('requires the access token', async () => {
+test('submits the username and password, not a service API token', async () => {
+  const { getByLabelText } = render(
+    <Login
+      onSubmit={mockLogin}
+      startupConfig={mockStartupConfig}
+      error={undefined}
+      setError={jest.fn()}
+    />,
+  );
+  await userEvent.type(getByLabelText(/username/i), 'researcher');
+  await userEvent.type(getByLabelText(/^password$/i), 'test-password-2026!');
+  await userEvent.click(getByTestId(document.body, 'login-button'));
+
+  expect(mockLogin).toHaveBeenCalledWith({ email: 'researcher', password: 'test-password-2026!' });
+});
+
+test('requires both username and password', async () => {
   const { getByText } = render(
     <Login
       onSubmit={mockLogin}
@@ -150,7 +151,8 @@ test('requires the access token', async () => {
   );
   await userEvent.click(getByTestId(document.body, 'login-button'));
 
-  expect(getByText(/Enter the service access token/i)).toBeInTheDocument();
+  expect(getByText(/Enter your username/i)).toBeInTheDocument();
+  expect(getByText(/Password is required/i)).toBeInTheDocument();
   expect(mockLogin).not.toHaveBeenCalled();
 });
 

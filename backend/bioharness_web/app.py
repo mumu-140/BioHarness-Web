@@ -4,15 +4,20 @@ import base64
 import hashlib
 import hmac
 import os
+import threading
+import time
 from contextlib import asynccontextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import __version__
+from .auth_password import (
+    SESSION_LIFETIME_SECONDS, make_session_cookie, valid_session_cookie, verify_password,
+)
 from .api import create_router, create_runtime_router
 from .bff import create_bff_router
 from .cli import CliRunner
@@ -130,7 +135,11 @@ def _same(left: str, right: str) -> bool:
 
 
 class Login(BaseModel):
-    token: str = Field(max_length=1000)
+    model_config = ConfigDict(extra="forbid")
+    # Legacy token login is accepted only when a Web account is not configured.
+    token: str | None = Field(default=None, max_length=1000)
+    username: str | None = Field(default=None, max_length=120)
+    password: str | None = Field(default=None, max_length=1000)
 
 
 def _resolve_static_dir(value: str | Path | None) -> Path | None:
@@ -168,15 +177,24 @@ def create_app(
         runtime = Runtime(settings, ledger, CoreHost(settings, runner),
                           ModelClient(effective_model), sources)  # type: ignore[arg-type]
     session = _session_value(settings.access_token)
+    account_login_enabled = settings.login_username is not None
+    # Authentication throttling is separate from scientific-run resource policy.
+    failed_logins: dict[str, list[float]] = {}
+    login_lock = threading.Lock()
+
+    def session_cookie_valid(value: str) -> bool:
+        if account_login_enabled:
+            return valid_session_cookie(value, settings.access_token, settings.login_password_hash or "")
+        return _same(value, session)
 
     def require_session(request: Request) -> None:
         header = request.headers.get("authorization", "")
         if header.startswith("Bearer ") and _same(header[7:], settings.access_token):
             return
-        if _same(request.cookies.get(SESSION_COOKIE, ""), session):
+        if session_cookie_valid(request.cookies.get(SESSION_COOKIE, "")):
             return
         raise HTTPException(401, {"origin": "web", "code": "UNAUTHENTICATED",
-                                  "message": "sign in with the service access token"})
+                                  "message": "sign in to the research workspace"})
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -237,11 +255,41 @@ def create_app(
 
     @app.post("/api/session", status_code=204)
     def sign_in(login: Login, request: Request, response: Response):
-        if not _same(login.token, settings.access_token):
+        client_ip = request.client.host if request.client is not None else "unknown"
+        now = time.monotonic()
+        with login_lock:
+            prior = [timestamp for timestamp in failed_logins.get(client_ip, [])
+                     if now - timestamp < 90]
+            failed_logins[client_ip] = prior
+            if len(prior) >= 12:
+                raise HTTPException(429, {"origin": "web", "code": "LOGIN_RATE_LIMITED",
+                                          "message": "Too many login attempts"})
+        if account_login_enabled:
+            # Hash verification still runs if the username is wrong, preventing
+            # a timing distinction between nonexistent and existing accounts.
+            password_ok = verify_password(login.password or "", settings.login_password_hash or "")
+            username_ok = _same(login.username or "", settings.login_username or "")
+            accepted = bool(username_ok and password_ok and login.token is None)
+        else:
+            accepted = login.token is not None and _same(login.token, settings.access_token)
+        if not accepted:
+            with login_lock:
+                failed_logins[client_ip].append(now)
             raise HTTPException(401, {"origin": "web", "code": "UNAUTHENTICATED",
-                                      "message": "access token not accepted"})
-        response.set_cookie(SESSION_COOKIE, session, httponly=True, samesite="strict",
-                            secure=request.url.scheme == "https", path="/")
+                                      "message": "Invalid username or password" if account_login_enabled
+                                      else "access token not accepted"})
+        with login_lock:
+            failed_logins.pop(client_ip, None)
+        browser_session = (
+            make_session_cookie(settings.access_token, settings.login_password_hash or "")
+            if account_login_enabled else session
+        )
+        response.set_cookie(
+            SESSION_COOKIE, browser_session, httponly=True, samesite="strict",
+            secure=request.url.scheme == "https", path="/",
+            max_age=SESSION_LIFETIME_SECONDS if account_login_enabled else None,
+        )
+        response.headers["Cache-Control"] = "no-store"
 
     # W1 read adapters over the public owner interfaces (GET only).
     app.include_router(create_bff_router(settings, runner),

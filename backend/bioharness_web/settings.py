@@ -307,6 +307,10 @@ class Settings:
     service_id: str
     workspaces: Mapping[str, Workspace]
     access_token: str
+    # A configured local account replaces token submission at the login form.
+    # Neither the username nor the salted scrypt verifier grants operator authority.
+    login_username: str | None = None
+    login_password_hash: str | None = None
     core_cli: str = "bioharness-host"
     governance_cli: str = "bioharness-governance"
     literature_cli: str = "bioharness-literature"
@@ -541,6 +545,13 @@ class Settings:
                 "BIOHARNESS_WEB_ACCESS_TOKEN is required "
                 f"(at least {MIN_TOKEN_LENGTH} characters)"
             )
+        if (self.login_username is None) != (self.login_password_hash is None):
+            raise ValueError("LOGIN_USERNAME and LOGIN_PASSWORD_HASH must be configured together")
+        if self.login_username is not None:
+            from .auth_password import password_hash_valid
+            if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{1,63}", self.login_username)
+                    or not password_hash_valid(self.login_password_hash or "")):
+                raise ValueError("Invalid Web account name or salted scrypt password hash")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> "Settings":
@@ -623,6 +634,8 @@ class Settings:
             service_id=service_id,
             workspaces=workspaces,
             access_token=get("ACCESS_TOKEN"),
+            login_username=get("LOGIN_USERNAME") or None,
+            login_password_hash=get("LOGIN_PASSWORD_HASH") or None,
             core_cli=get("CORE_CLI", "bioharness-host"),
             governance_cli=get("GOVERNANCE_CLI", "bioharness-governance"),
             literature_cli=get("LITERATURE_CLI", "bioharness-literature"),

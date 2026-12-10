@@ -653,7 +653,10 @@ async def build_diagnostics_report(
         "workspace": workspace_id,
         "exported_at": _now_iso(),
         "security_posture": {
-            "auth_mode": "service_access_token_httponly_cookie",
+            "auth_mode": (
+                "web_account_scrypt_httponly_cookie" if settings.login_username
+                else "service_access_token_httponly_cookie"
+            ),
             "token_length_ok": len(settings.access_token) >= 16,
             "upload_root_configured": workspace.upload_root is not None,
             "symlink_containment_enforced": True,
