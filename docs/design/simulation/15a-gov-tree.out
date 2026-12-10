@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "scope_guidance": "A tree lookup, scope selection or report heading does not bind a Core request. For new work in an existing scope, use science_begin with the original user question and scope={\"id\":\"<chosen scope_id>\",\"create\":false}. If already begun, pass the exact current request_id to tree to inspect its recorded binding. Choose the scope from the scientific question, not recency or related links. Verify the new request with context(scope_id, request_id) before planning and before claiming a scoped delivery. A genuinely independent unscoped task may remain unscoped.",
+  "request_binding": {
+    "request_id": "sci-20261210-9d99f7",
+    "scope_id": null,
+    "path": null,
+    "request_status": "DELIVERED",
+    "plan_version": 1,
+    "has_plan_or_work": true,
+    "has_deliveries": true,
+    "waiting_for_user": false,
+    "source": ".bioharness/requests/sci-20261210-9d99f7.json"
+  },
+  "binding_note": "This request is unscoped and is not an unused open draft. Preserve its record and evidence. Do not relabel or discard it to repair scope. If scoped work is needed, explicitly begin a separate scoped request and reuse only relevant verified evidence. Report the original binding truthfully.",
+  "projects": [],
+  "nodes": [],
+  "note": "Select an explicit project_id to inspect a project.",
+  "warnings": [],
+  "view_semantics": "Current read-only projection; request status is not scientific validity. Concurrent changes may require a fresh read."
+}

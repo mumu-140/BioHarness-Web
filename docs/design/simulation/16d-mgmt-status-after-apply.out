@@ -1,0 +1,1 @@
+{'hub_generation': 1, 'hub_current': False, 'workspace': {'generation': 2, 'rollback_available': True, 'pending_recovery': False, 'config_drift': False, 'binding_drift': False, 'user_changes_pending': False}}

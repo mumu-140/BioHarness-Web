@@ -1,0 +1,3 @@
+upstream connection unavailable for literature
+<sim-root>/runner_spike.py:59: PydanticAIDeprecationWarning: `usage` is a property, not a method: use `.usage` instead of `.usage()`.
+  "usage": str(run.usage())})

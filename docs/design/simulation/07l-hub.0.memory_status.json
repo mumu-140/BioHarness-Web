@@ -1,0 +1,38 @@
+{
+ "_meta": {
+  "bioharness/hub": {
+   "identity_schema_version": 1,
+   "workspace_id": "ws-dd854f7837b92be00fc9703e",
+   "generation": 1,
+   "module": "memory",
+   "version": "0.0.6",
+   "revision": "0314e2dcedea4b272a84003cccd177df0e2f3a2c",
+   "tree": "681789688df15830524ded7ee865e8c5074e02e9",
+   "installation_id": "memory-006",
+   "instance_id": "memory",
+   "authority_node": "sim1"
+  }
+ },
+ "content": [
+  {
+   "type": "text",
+   "text": "{\n  \"scope_ref\": \"user:sim\",\n  \"manifest_source_id_mismatch\": false,\n  \"registered_source_count\": 0,\n  \"active_memory_count\": 0,\n  \"theme_count\": 0,\n  \"orphan_memory_count\": 0,\n  \"themes\": [],\n  \"themes_truncated\": false,\n  \"embedding_configured\": false,\n  \"storage\": \"single SQLite authority; separate unreviewed inbox\",\n  \"auto_capture\": \"requires client hook or explicit tool call\",\n  \"scientific_validation\": \"NOT_PERFORMED\"\n}"
+  }
+ ],
+ "structuredContent": {
+  "scope_ref": "user:sim",
+  "manifest_source_id_mismatch": false,
+  "registered_source_count": 0,
+  "active_memory_count": 0,
+  "theme_count": 0,
+  "orphan_memory_count": 0,
+  "themes": [],
+  "themes_truncated": false,
+  "embedding_configured": false,
+  "storage": "single SQLite authority; separate unreviewed inbox",
+  "auto_capture": "requires client hook or explicit tool call",
+  "scientific_validation": "NOT_PERFORMED"
+ },
+ "isError": false,
+ "resultType": "complete"
+}

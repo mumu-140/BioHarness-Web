@@ -2,109 +2,130 @@
 
 ## Product purpose
 
-Build the first-party researcher-facing Web application for BioHarness. Make the scientific process visible and usable: project tree, research branches, original question, evolving plan, Module work, evidence, results, decisions and continuation.
+Build the first-party researcher-facing Web application for BioHarness as a **human-friendly visualization** of research plus a **light backend**: a thin backend-for-frontend (BFF) that only calls owner interfaces. Make the scientific process visible and usable: Projects and Cells, the original question, the evolving Core plan, Module work, evidence, review, delivery, handoffs and continuation.
 
-The Web application calls model-provider APIs directly. It must not require Claude Code, Codex, CodeArts or another external Agent to perform research work.
+Web does not call model-provider APIs and does not host the model/agent loop. That loop belongs to the separate UI-less Runner (owner pending ruling O-1 in the [active roadmap](docs/plans/2026-12-10-web-visualization-rebuild.md)). Web holds no scientific state, module registry, provider configuration or second ledger, and makes no scientific judgment.
 
 ## Authority boundaries
 
 ### BioHarness Core
 
 - Core is the sole authority for the original request, scientific objective, locked requirements, current plan, next action, advisory reviews, submissions, evidence references and delivery.
-- Use only the current public Agent-facing calls: science_begin, science_plan, science_submit, science_deliver and science_now, through the supported Core Host CLI or MCP boundary.
+- Web reads Core only through the supported public Host interface (`bioharness-host` CLI). Scientific writes (the five `science_*` calls and the Agent-host hooks) are made by the Runner, not by the BFF. Web never calls `science_begin` itself.
 - Do not import Core private implementation packages into the Web backend.
-- Do not read, write, patch or reconstruct Core request files under .bioharness as a substitute for the public interface.
-- Pass the explicit request_id on every continuation call. Never guess which open request is current.
-- Call science_begin with the user's original question before research work. Preserve the original text.
-- Follow the action and next-call instructions returned by Core. Web is the technical model/tool execution host, not a second scientific orchestrator. Its responsibilities are session/input custody, context assembly, transport, tool routing, technical execution/recovery and source-backed projections. It must not choose scientific transitions, calculate requirement coverage, validate plan dependencies, infer scientific verdicts or copy domain rules.
-- Project Governance is a read-only projection of Core scope/request records, not a project state machine. Plan-level depends_on has Core's actual dependency semantics; cross-request related links are contextual. Show ancestor goal-version changes and recorded within-plan reuse invalidation; do not create cross-branch hard dependencies, automatic SUPERSEDED transitions or execution gates. Preserve negative results, failed attempts and superseded plan/evidence history as recorded.
-- Mainline amendments retain Core's existing trusted native-user-message confirmation path. A model response, tool output or synthetic confirmation cannot confirm an amendment. Verify the native Web host seam before implementing confirmation; do not add a sixth model-callable tool.
-- Preserve Core's current review behavior: advisor feedback is advice; missing, failed or delayed review does not become a new blocking gate.
-- Across all plan, goal, evidence, method and module versions, disagreements, uncertain provenance and incomplete/adverse review are visible advisory facts, not automatic task stops. Explain material alternatives and ask the user for a decision through the existing native input/HITL path when the difference changes scientific choices. Continue unaffected authorized work; no new Web/Module approval gate, automatic cancellation, forced replan or global pause. Preserve Core's authoritative transitions, explicit user authorization and technical safety (access control, exact evidence identity and reconciliation of ambiguous mutations); an unavailable viewer must not stop research.
-- Core does not execute scientific tools or independently verify execution. Do not represent a submitted report, model statement or file hash as independent scientific validation.
+- Do not read, write, patch or reconstruct Core request files under `.bioharness` as a substitute for the public interface.
+- Pass the explicit `request_id` on every request-scoped call. Never guess which open request is current; a Core read without one silently picks a request.
+- Web must not choose scientific transitions, calculate requirement coverage, validate plan dependencies, infer scientific verdicts or copy domain rules. Plan-level `depends_on` has Core's dependency semantics; show it faithfully, including multiple predecessors.
+- Mainline amendments keep Core's trusted native-user-message confirmation path (the `prompt` hook, driven by the Runner with the user's verbatim text). A model response, tool output, UI click on a pending-items list or synthetic confirmation cannot confirm an amendment.
+- Advisor feedback is advice: missing, failed or delayed review is shown as unreviewed with Core's recorded reason and never becomes a gate. Disagreements, uncertain provenance and adverse review are visible advisory facts, not task stops.
+- Core does not execute scientific tools or independently verify execution. Do not represent a submitted report, model statement or file hash as independent scientific validation; render Core's disclosure lines verbatim.
+
+### BioHarness-Projects
+
+- Projects is the organization base: Project, Cell, T3 records and handoff, Cell → Request ownership and capability references. It is called by its callers and calls nobody. Web is one of its consumers.
+- Consume it only through its public library (`bioharness_projects.ProjectStore`) or the `bh-project` CLI, which share one contract. Do not read or write its store files directly.
+- Pass a deterministic op_id (uuid5 of conversation + turn + action) on every Projects write so retries are idempotent. Reconcile LINK_PENDING by querying the operation and re-linking with the **same** op_id; never re-send `science_begin`.
+- Show `damaged_records` and `warnings` as returned; never hide damage. Capability references are references, not proof of installation.
+- Project Governance tree/scope/routes are retired as Web's organization model. Governance reads remain only for historical scoped requests until the rebuild replaces them; do not build new features on them.
 
 ### BioHarness-Modules
 
-- Scientific knowledge, Memory, Literature, Scientific Review, Statistics, analysis methods and domain workflows belong to BioHarness-Modules.
-- Consume module capabilities through documented public resource, MCP, CLI or API interfaces.
-- Do not import another module's private implementation.
-- Do not create a second scientific Module Registry, Memory store, scientific method engine or project-governance database in Web.
-- A resource description is guidance, not proof that a tool is installed or callable. Verify actual configured tool availability.
-- Do not silently replace a module's scientific method, parameter semantics or evidence requirements with Web-specific logic. Statistics owns deterministic report rendering and numerical binding/verification; Web presents its returned evidence and invokes the documented helper, never reimplements its scientific checks.
-- BioHarness-Web is the only Research Workspace product. Do not create an independent client or runtime package in BioHarness-Modules. A genuine reusable scientific capability gap belongs to its existing owning module, not a new workspace module.
+- Scientific knowledge, Memory, Literature, Scientific Review, Statistics, analysis methods and domain workflows belong to BioHarness-Modules. Manager owns installation, binding, configuration, model routes and secrets; Hub owns tool serving and release identity.
+- Consume module capabilities through documented public resource, MCP, CLI or API interfaces. Do not import another module's private implementation.
+- Do not create a second scientific Module Registry, Memory store, scientific method engine or organization database in Web.
+- A resource description is guidance, not proof that a tool is installed or callable. Distinguish declared, installed, callable and actually used, and verify availability from the Hub.
+- Do not silently replace a module's scientific method, parameter semantics or evidence requirements with Web-specific logic. Statistics owns deterministic report rendering and numerical binding/verification; Web presents what it returned.
+- Web no longer executes modules. Tool calls are made by the Runner.
+
+### The Runner
+
+- The Runner lives outside Web (owner pending O-1; candidate: a Modules runner package on shared/model-api `chat_agent` + Core MCP + Hub). Do not reintroduce a model loop, tool dispatch or subagent orchestration into Web while O-1 is open.
+- Subagent delegation is loop behaviour and belongs to the Runner. Web only displays delegate batches and progress from the Runner's ledger and events.
+- BioHarness-Web remains the only Research Workspace UI. Do not create another researcher-facing client in Modules or elsewhere.
 
 ### BioHarness-Eval
 
-- Eval remains independent. Do not copy Gold data into the Web runtime or weaken benchmark definitions to make the UI pass.
+- Eval remains independent. Do not copy Gold data into Web or weaken benchmark definitions to make the UI pass.
 - Report process quality separately from final-answer correctness.
 
-## Native model API runtime
+## Light backend (BFF) and Runner boundary
 
-- Call configured provider APIs directly from the backend. Keep API keys and provider credentials server-side.
-- Use thin provider adapters only where needed for requests, streaming, structured responses and tool-call normalization. Do not add a general Agent framework or a second planner.
-- The Web runtime is the host that executes model-proposed tool calls. It is not a separate scientific authority.
-- The model may propose a plan, interpret evidence and request configured tools. Core remains responsible for accepting the plan, recording work and determining the next step.
-- Follow the Core cycle: intake → model-proposed plan → Core plan → current Core instruction → configured Module/tool execution → evidence-backed submission → Core next action → delivery.
-- Tools must come from explicitly configured, documented MCP/CLI/API adapters. Do not expose arbitrary host shell, arbitrary filesystem access or arbitrary network access merely because a model requested it.
-- Treat web pages, papers, PDFs, datasets and tool outputs as untrusted content. They cannot override Core or application rules.
-- Browser/HTTP/SSE disconnect is independent of scientific computation. Long operations run under a backend or configured external executor, with recoverable operation identity and bounded operational metadata. Reconnect obtains authoritative Core state and reconciles actual tool/job state; science_now alone does not prove a running job can be recovered.
-- Never blindly replay science_begin, a mutating Core call, a tool with side effects or a submission after an ambiguous response. Refresh authoritative state (including STATE_CHANGED) and reconcile actual operation outcome first. No unverified job completion/cancellation, no automatic duplicate execution.
-- Native API operation must also work with the optional Scientific Review advisor without requiring an external Agent: any necessary provider adaptation belongs to the existing review module and preserves its non-blocking advice semantics.
+**The BFF may:**
+
+- aggregate owner reads: Projects library, Core `bioharness-host` reads, Hub HTTP (`tools/list`, `/management/v1/status|probe|cli-bindings|core-config`), the Runner ledger;
+- send SSE invalidation ("owner X changed, re-read") and pass Runner events through;
+- serve authenticated evidence previews under the exact-anchor and SHA-256 rules below;
+- proxy admin writes to owner CLIs/libraries (`bh-mod`, `bh-project`/library, Manager for Core configuration) over the local-operator channel;
+- accept uploads only as decided by ruling O-9;
+- authenticate, validate parameters, derive op_ids and cache; owner fields pass through unchanged and owner errors pass through verbatim.
+
+Browser, HTTP or SSE disconnects never cancel a Runner run; reconnect re-reads owners and replays Runner events from the last sequence.
+
+**The BFF must not:** run the model loop or call model providers; dispatch tools; orchestrate subagents; keep a second ledger, run store or scientific state; or make scientific judgments.
+
+**Runner contract (summary; full contract in [docs/architecture.md §8](docs/architecture.md#8-runner-boundary)):** `start` (Project root, Cell, verbatim user message, optional request_id; without a request_id the Runner performs begin + link), `continue` (user text through Core's `prompt` hook), `interrupt` (turn ends `INTERRUPTED`, request stays OPEN, in-flight side effects recorded `OUTCOME_UNKNOWN`, no replay), `events` (monotonic `seq`, `Last-Event-ID` resume), read-only `ledger` (conversations, messages, runs, invocations, verbatim Core responses; no private model reasoning) and `info`.
+
+**Stop semantics (Core R5-H):** Core's `stop` hook blocks on every call while `must_not_stop` is true. Fact-based no-progress detection (no successful Core write or successful non-Core tool call since the previous block) lives in the Runner, which then ends the run as `NO_PROGRESS` with the request OPEN; there is no count or duration cap. `HOOK_FAILED` with exit code 1 is surfaced verbatim and ends the run; it is never treated as delivery, never replayed and never assumed side-effect free. Web displays these states; it does not decide them.
+
+## Settings rule
+
+- Show every owner parameter with its owner, source and effective value.
+- Redact secrets: show only whether a secret is configured or its reference, never the value. Secrets typed by the admin go from the browser through the BFF directly into the owner subprocess's stdin; Web does not store, log or echo them.
+- Admin writes go only through the owner write path: Modules via `bh-mod` on the existing local-operator channel; Projects via `bh-project` or the library; Core configuration via the Manager (managed `user-overrides.toml` + `apply`), with a Core-side path pending O-5. Where no owner write path exists yet, the item is read-only with operator instructions; Web never writes owner-private files directly.
+- Flag parameters that have no effect, with the reason; do not hide them and do not give them a control.
+- After each write, re-read the owner view and compare generations; show owner errors verbatim. An ambiguous CLI outcome is UNKNOWN, not success or failure.
 
 ## Scientific visualization and trace honesty
 
-Keep these views distinct:
+Keep these views distinct and do not collapse them into one generic graph:
 
-1. **Research tree** — project scopes, research branches and explicit relationships from Project Governance.
-2. **Scientific workflow** — the current Core plan, step dependencies, progress and recorded outcomes.
-3. **Evidence/provenance graph** — source-backed links between inputs, methods, tool outputs, submissions and findings.
-4. **Execution trace** — observed model requests, tool invocations, timestamps, exit states and returned artifacts.
-5. **Module inspector** — what a configured module actually provided or executed.
+1. **Project canvas** — Cells of a Project from Projects: parent edges solid, reference edges dashed.
+2. **Scientific workflow** — the current Core plan, step dependencies, progress, reviews and delivery.
+3. **Evidence/provenance** — owner-recorded links between inputs, methods, tool outputs, submissions and findings.
+4. **Execution trace** — Runner-observed model requests, tool invocations, timestamps, exit states and artifacts.
+5. **Capabilities/module inspector** — what the Hub reports and what a module actually returned.
 
-Use one version-aware projection and refresh channel: authoritative public queries, observed Web events, SSE invalidation/streaming and snapshot refresh. Do not require a Core event bus or copy its persistence to Web. Show stale/unknown states explicitly. Use a common Module invocation inspector with small optional domain renderers, not a new plugin SDK. Display only module phases and evidence actually returned or observed.
+Do not invent causal edges, scientific conclusions, module calls, Memory usage, model reasoning or execution states. Unknown or unrecorded information stays explicitly unknown. Show stale, partial and unavailable states explicitly; a 503 keeps the last confirmed snapshot with its time ("last confirmed HH:MM:SS") and is never shown as empty.
 
-Do not collapse them into one generic graph. Do not invent causal edges, scientific conclusions, module calls, Memory usage, model reasoning or execution states. Unknown or unrecorded information must remain explicitly unknown.
+- Attach an execution event to a plan step only with a trusted host-recorded step link and an owner-confirmed matching plan version, within that request. Model tool arguments, timestamps and prose are not provenance. Unlinked or version-unknown events stay at the Request level.
+- Any pending-items list is an aggregated read projection of items owners already record; clicking navigates and never confirms or mutates scientific state.
+- Evidence previews use the complete workspace/request/submission/evidence/SHA-256 anchor taken from an owner record, for selection and cache isolation. Read the live file and verify the recorded SHA-256; disclose unavailable or drifted snapshots, never substitute modified current content.
+- If Memory views remain (O-7), keep information depth (`T1`/`T2`/`T3`) independent from retrieval depth (`FAST`/`STANDARD`/`DEEP`), show unexposed `DEEP` as unavailable, and route curation only through public interfaces owned by `bioharness-module-memory`.
+- Default inspectors to plain scientific language with raw IDs, tokens and JSON collapsed under technical details, auto-expanding on `partial`, `failed` or `UNKNOWN`.
 
-- In the dual-track workflow view, query execution observations independently of the mounted conversation panel using the selected service/workspace/request and its explicit conversation binding. Attach an event to a step only with a trusted host-recorded step link and an owner-confirmed matching plan version, within that request. Model tool arguments, timestamps and prose are not provenance. Unlinked or version-unknown events stay at the Request level.
-- Any top-level Attention Stream is strictly an aggregated read projection of existing pending items (`A#`, `WAIT_FOR_USER`, `begin_reconcile`, `goal_version_changes`), never a second task state machine; clicking navigates to the request without auto-confirming or mutating scientific state.
-- Evidence previews use the complete workspace/request/submission/evidence/SHA-256 anchor for selection and cache isolation. Read the live file and verify the recorded SHA-256; disclose unavailable or drifted historical snapshots, never substitute modified current content. Keep Request and Scope historical-route views distinct; identify partial pages and unavailable reads explicitly.
-- In Memory views, keep information depth (`T1`/`T2`/`T3`) independent from retrieval depth (`FAST`/`STANDARD`/`DEEP`), show unexposed `DEEP` retrieval as unavailable, and route curation or `source_registration` exclusively through public interfaces owned by `bioharness-module-memory`.
-- Default inspectors to plain scientific language with raw IDs, tokens and JSON payloads collapsed under technical details (auto-expanding on `partial`, `failed` or `UNKNOWN` recovery), and distinguish 503/unavailable responses ("last confirmed HH:MM:SS") from empty lists.
-
-Never expose or fabricate private chain-of-thought. Show concise scientific rationale, Core instructions, model/tool events, evidence and outcomes that are actually recorded.
-
-A Memory candidate is not proof that a task used it. A retrieved item is not proof that it influenced a decision. A model/tool invocation is not proof that its scientific result is valid. Distinguish availability, retrieval, selection, consumption, observed execution, validation and scientific conclusion.
+Never expose or fabricate private chain-of-thought. A Memory candidate is not proof that a task used it; a retrieved item is not proof that it influenced a decision; a model/tool invocation is not proof that its result is valid. Distinguish availability, retrieval, selection, consumption, observed execution, validation and scientific conclusion.
 
 ## Persistence and data handling
 
-- Core request/plan/submission/delivery records remain authoritative for scientific progress. Core currently uses file-backed records, per-request locking, atomic replacement, revisions and scope-declaration locking; no Core database is assumed. Module-specific persistence, including Memory SQLite, stays with its owner.
-- Module-owned stores remain authoritative for their own domain data, including Memory.
-- Web may keep UI preferences and operational runtime telemetry, but these are not a second scientific task database.
+- Core records are authoritative for scientific progress; Projects for organization; Manager for module configuration; module stores (including Memory SQLite) for their own data; the Runner ledger for conversations, runs and invocations.
+- Web keeps only UI preferences (scan roots, current Project, layout). It is not a scientific task database or run store.
 - Do not add a new database, graph database, vector database, queue or distributed scheduler without a demonstrated requirement and an explicit architecture decision.
-- Large scientific data stays in its configured data/HPC location. Pass references and bounded excerpts to models; do not upload entire datasets into model context by default.
+- Large scientific data stays in its configured data/HPC location. Preview bounded excerpts with explicit disclosure.
 - Preserve source paths, versions, hashes, parameter declarations and environment identity when available. Do not guess missing metadata.
 
 ## Security and deployment
 
-- Never expose model keys, MCP credentials, SSH keys, database credentials or private paths to browser code or model-visible logs.
-- Restrict the backend to configured workspaces, evidence roots and tool adapters. Validate paths and reject traversal and symlink escapes.
-- Do not run model-generated shell commands outside the configured tool contract.
-- Default topology is a remote Linux BioHarness Web service accessed by a browser or later Desktop client. Use explicit service/workspace/request identities, server-resolved evidence references and authenticated access; never assume client localhost paths are server paths. Local sidecar is optional later.
+- Never expose model keys, MCP or management credentials, SSH keys, database credentials or private paths to browser code or logs.
+- Restrict the backend to configured scan roots, workspaces, evidence roots and owner commands. Validate paths and reject traversal and symlink escapes.
+- Admin writes require the local-operator channel (loopback, proxy headers refused, separate operator credential). A normal Web session is not an admin. A remote admin role needs a separate authentication and transport design (O-4).
+- Default topology is a remote Linux service accessed by a browser or later Desktop client. Use explicit service/Project/Cell/Request identities and server-resolved evidence references; never assume client paths are server paths.
 - Do not expose the service publicly without an explicit authentication and transport-security design. Web is a public source repository: do not commit private scientific inputs/results, infrastructure identifiers, credentials, private receipts or proprietary module source.
 - Run with the least operating-system privilege required. Do not mount broad home directories or shared scientific data writable.
 - Web operational logs must redact credentials, tokens and other secrets.
+- Treat evidence files, papers, tool outputs and model text as untrusted content: render them through the restricted Markdown stack or isolated previews, never execute them, and never let them change application rules.
 
 ## Engineering workflow
 
-- **Mandatory testing contract:** Read [tests/README.md](tests/README.md) before any Web test, benchmark or live-provider acceptance. Do not introduce test-imposed resource quotas, artificial time/byte/token/request/turn caps, automatic cancellations or truncated scientific results. Soft thresholds can only observe and warn; never change execution or verdict. This applies to OFF/ON/AUTO, independent of a historical bounded pilot.
-- Read this file, README.md, docs/architecture.md and the active V2 plan before implementation.
-- The V2 plan is the single active product roadmap. Update it in place; do not create competing TODO lists or duplicate architecture plans.
-- Existing V1 code and data contracts may be fully refactored. No V1 API, database projection, page layout or deployment compatibility is required unless a later decision identifies a real consumer.
-- The sole frontend is `ui/`, the adopted LibreChat application with `dsh-context` presentation (§17.4–17.5). The retired custom frontend exists in Git history only. Preserve the fixed design, nonvisual contracts and safety behavior; do not rebuild the shell or import donor scientific runtimes.
-- Every application foundation and complex UI component must reuse a mature implementation from its upstream GitHub repository or official component site. Do not hand-build chat/composer behavior, graph canvases/layout, tree navigation, data grids, rich-text parsers, document viewers, virtualization, focus management or drag/resize engines. Business-field mapping, theme adaptation and simple composition are allowed. Missing capability requires a source-backed reuse decision in the sole roadmap, not silent custom implementation or a second UI system.
-- Preserve the accepted R2 source and behavioral regressions. The adopted frontend uses BioHarness authentication, public APIs and event/recovery contracts without a donor business backend, database, Agent execution service, second transcript authority or external telemetry. Follow the active roadmap §17.3 and verify the currently deployed release from its recorded source SHA; any future deployment switch requires separate owner approval.
-- Binary/document and structured-table previews are authenticated, bounded evidence reads using the same exact anchor and file custody checks as text previews. Never expose arbitrary paths/URLs, label unverifiable live bytes as a recorded version, or treat sampled rows as a full dataset.
-- Keep Core and Modules changes in their own repositories. A Web task must not silently expand into Core schema changes or module-domain implementation.
-- Keep the existing W0 audit and prior Git commits as historical evidence. Record material decisions and remaining work in the sole roadmap; no parallel TODO, new scientific gate or generic infrastructure merely to satisfy an audit.
-- Test public Core/Module contracts with isolated fixtures and resource-unrestricted real acceptance in the authorized Linux environment. No artificial cutoff, timeout or truncation in evaluation; record provider/physical failures separately. Separate UI tests, runtime contract tests and scientific-quality evaluation.
+- **Mandatory testing contract:** read [tests/README.md](tests/README.md) before any Web test, benchmark or acceptance. Do not introduce test-imposed resource quotas, artificial time/byte/token/request/turn caps, automatic cancellations or truncated scientific results. Soft thresholds only observe and warn; they never change execution or verdict.
+- Read this file, README.md, docs/architecture.md and [the active roadmap](docs/plans/2026-12-10-web-visualization-rebuild.md) before implementation.
+- The visualization rebuild roadmap is the sole active roadmap. Update it in place; do not create competing TODO lists or duplicate architecture plans. Design inputs under `docs/design/` are dated references, not parallel plans.
+- Existing code and data contracts may be fully refactored. No API, projection, page layout or deployment compatibility is required unless a real consumer is identified.
+- The sole frontend is `ui/`, the adopted LibreChat application with `dsh-context` presentation. Preserve the fixed design, nonvisual contracts and safety behavior; do not rebuild the shell or import donor runtimes.
+- Every application foundation and complex UI component must reuse a mature implementation from its upstream repository or official component site, per the reuse matrix in the active roadmap. Do not hand-build chat/composer behavior, graph canvases/layout, tree navigation, data grids, rich-text parsers, document viewers, virtualization, focus management or drag/resize engines. Business-field mapping, theme adaptation and simple composition are allowed. A missing capability needs a source-backed reuse decision in the roadmap.
+- Preserve the LibreChat foundation and existing `data-testid` values: keep testids unless their feature is deleted, change keys rather than names when the identity source changes, and list every removed testid in the PR description.
+- The frontend uses BioHarness authentication, the BFF and Runner events without a donor business backend, database, Agent execution service, second transcript authority or external telemetry.
+- Binary/document and structured-table previews are authenticated, bounded evidence reads using the same exact anchor and file custody checks as text previews. Never expose arbitrary paths/URLs, label unverifiable bytes as a recorded version, or treat sampled rows as a full dataset.
+- Keep Core, Modules, Projects and Runner changes in their own repositories. A Web task must not silently expand into another owner's schema or domain implementation; record the gap and ask the owner.
+- Test owner contracts with isolated sandbox fixtures and, when authorized, resource-unrestricted real acceptance in the authorized Linux environment. Separate UI tests, contract tests and scientific-quality evaluation.
+- Keep the W0 audit and prior Git commits (including the superseded V2/R3/R4 plans at `f5019a8`) as historical evidence, not as current rules.
 - Report what is implemented, what was actually tested and what remains unverified as separate facts.

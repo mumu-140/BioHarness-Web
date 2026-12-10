@@ -1,0 +1,1 @@
+{"status": "PASS", "action": "verify", "bound_statements": 5, "bound_tables": 0, "bound_total": 5, "report": "<sim-root>/ws/tf-peptide-motif/analysis/report.md", "report_sha256": "796d6548ebfdd528c72444ab0e887afa6fd7a6ac5c93454e7bd62cc0a213eb1f"}

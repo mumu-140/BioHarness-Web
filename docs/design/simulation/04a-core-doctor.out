@@ -1,0 +1,42 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "check": "workspace",
+      "status": "OK",
+      "detail": "<sim-root>/ws/tf-peptide-motif"
+    },
+    {
+      "check": "state",
+      "status": "OK",
+      "detail": "<sim-root>/ws/tf-peptide-motif/.bioharness (0 requests, 0 open)"
+    },
+    {
+      "check": "config",
+      "status": "INFO",
+      "detail": "<sim-root>/ws/tf-peptide-motif/.bioharness/config.toml (absent: defaults in use)"
+    },
+    {
+      "check": "evidence-roots",
+      "status": "OK",
+      "detail": "<sim-root>/ws/tf-peptide-motif"
+    },
+    {
+      "check": "mcp-package",
+      "status": "OK",
+      "detail": "installed"
+    },
+    {
+      "check": "advisor",
+      "status": "INFO",
+      "detail": "none configured: all work is recorded as 未评审 and still proceeds",
+      "fix": "optional: set [advisor] factory in <sim-root>/ws/tf-peptide-motif/.bioharness/config.toml"
+    },
+    {
+      "check": "resources",
+      "status": "INFO",
+      "detail": "none registered: the Agent uses its own tools for every need",
+      "fix": "optional: add [[resources]] to <sim-root>/ws/tf-peptide-motif/.bioharness/config.toml"
+    }
+  ]
+}

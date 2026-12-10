@@ -1,0 +1,1 @@
+{"error": "ProjectExists", "root": "<sim-root>/ws/tf-peptide-motif", "project_id": "b2fb19d0-f6f1-4e36-a43c-1790c7e06cd1", "message": "<sim-root>/ws/tf-peptide-motif already is Project b2fb19d0-f6f1-4e36-a43c-1790c7e06cd1; open it instead of init"}

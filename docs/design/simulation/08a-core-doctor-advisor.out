@@ -1,0 +1,40 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "check": "workspace",
+      "status": "OK",
+      "detail": "<sim-root>/ws/tf-peptide-motif"
+    },
+    {
+      "check": "state",
+      "status": "OK",
+      "detail": "<sim-root>/ws/tf-peptide-motif/.bioharness (1 requests, 1 open)"
+    },
+    {
+      "check": "config",
+      "status": "OK",
+      "detail": "<sim-root>/ws/tf-peptide-motif/.bioharness/config.toml"
+    },
+    {
+      "check": "evidence-roots",
+      "status": "OK",
+      "detail": "<sim-root>/ws/tf-peptide-motif"
+    },
+    {
+      "check": "mcp-package",
+      "status": "OK",
+      "detail": "installed"
+    },
+    {
+      "check": "advisor",
+      "status": "OK",
+      "detail": "bioharness_plugins.sim_fake_advisor:build loads (add --ask-advisor for a live call)"
+    },
+    {
+      "check": "resources",
+      "status": "OK",
+      "detail": "knowledge:literature, memory:research-memory, knowledge:statistics-scientific-guidance, workflow:statistics-report-binding"
+    }
+  ]
+}

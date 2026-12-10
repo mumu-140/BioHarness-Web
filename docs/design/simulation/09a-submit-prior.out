@@ -1,0 +1,147 @@
+{
+  "ok": true,
+  "recorded": {
+    "step_id": "prior",
+    "status": "PARTIAL",
+    "attempt": 1,
+    "evidence": [
+      {
+        "id": "e1",
+        "kind": "text",
+        "source": "hub:memory_recall@memory-006 (ws-dd854f78 gen1)",
+        "sha256": "fb250fdc3f2f9398c37418224a91d988db4283873ead86e4127a77431c40a0aa",
+        "bytes": 517
+      },
+      {
+        "id": "e2",
+        "kind": "text",
+        "source": "hub:literature_search@literature-022 isError",
+        "sha256": "5cad181f9414680fc46a99ccdcb8afe952a7051c6d9635d064d10b253630104d",
+        "bytes": 83
+      }
+    ],
+    "review": {
+      "state": "REVIEWED",
+      "advisor": "sim-fake-advisor@0",
+      "verdict": "CONCERNS",
+      "summary": "FAKE: prior-work step has no literature source.",
+      "concerns": [
+        "No literature evidence was retrieved (literature module unavailable)."
+      ],
+      "suggestions": [
+        "Retry literature when available or state the gap in limitations."
+      ]
+    }
+  },
+  "request_id": "sci-20261210-9d99f7",
+  "question": "转录因子激活域中的 LxxLL 样短肽基序是否与共激活因子结合增强相关？请用本地 60 条肽段数据评估。",
+  "question_type": "ANALYZE",
+  "progress": {
+    "done": 0,
+    "total": 2,
+    "steps": [
+      {
+        "id": "prior",
+        "kind": "KNOWLEDGE",
+        "status": "PARTIAL",
+        "attempts": 1,
+        "review": "REVIEWED:CONCERNS"
+      },
+      {
+        "id": "stats",
+        "kind": "ANALYSIS",
+        "status": "PENDING",
+        "attempts": 0,
+        "review": "NONE"
+      }
+    ]
+  },
+  "open_concerns": [
+    {
+      "about": "step prior",
+      "concern": "No literature evidence was retrieved (literature module unavailable)."
+    }
+  ],
+  "phase": "WORK",
+  "action": "DO_STEP",
+  "must_not_stop": true,
+  "step": {
+    "id": "prior",
+    "kind": "KNOWLEDGE",
+    "objective": "回顾 LxxLL 基序与核受体共激活因子结合的已知证据与常用检验方法",
+    "serves": [
+      "R1"
+    ],
+    "why": "确定先验与合适的统计方法",
+    "deliverable": "文献与记忆摘要（含来源）",
+    "attempt": 2,
+    "use_resources": [
+      {
+        "id": "research-memory",
+        "kind": "memory",
+        "title": "BioHarness research memory: themes (T1), memories (T2), sources (T3)",
+        "how_to_use": "Call bioharness-modules:memory_recall(query) before planning; expand T2 and confirm conditions before T3. Ignore unrelated recalls; reported is not task verified. Report actual T2 use/outcome via memory_report_use (details.recall); learn per details.learn. Configured MCP server: bioharness-modules. Exposed tools: memory_recall, memory_expand, memory_capture_candidate, memory_propose_scientific, memory_propose_theme, memory_report_use, memory_status, memory_diagnose. Follow the resource guidance only for tools actually available; other named tools are reference only unless separately configured.",
+        "details": {
+          "learn": "Record memory in three tiers. T3 is the original source lines in the registered files. T2 is one concrete memory: what was done or observed, method and parameters, result, failure and fix, counterexample, limits. T1 is a theme: a long tag that several T2 share.\n1. Read the T3 lines first and quote them exactly as evidence. Record only what the source states: never calculate, infer or add general knowledge.\n2. Keep what a later task could reuse; skip process chatter and restatements.\n3. One T2 per lesson or fact about one subject. Do not merge different lessons or split one.\n4. Each T2 has a gist (one sentence that tells a later reader whether to open it), detail (context, method, parameters, result, failure, counterexample, limits as separate fields), conditions (only what must hold for reuse, such as species, assembly, data type or tool version; none when nothing must hold) and evidence (file, line, exact excerpt). Write in the language of the source; keep names, identifiers, versions, numbers and code verbatim; use names and absolute dates or versions, not \"it\" or \"latest\".\n5. Before submitting, call memory_recall with the gist. If a memory already says it, submit nothing. If yours changes or ends it, submit a new revision under the same memory_id and keep the earlier value as history. Memories that differ in a number, a named entity (species, assembly, tool, version), a negation or a condition are different memories however close the wording.\n6. Call memory_status to see the themes. File each T2 under every theme it belongs to, usually one to three. Create a theme only when none fits: a noun-phrase title, a one-sentence scope (what it covers and when to look) and cues (terms a question would use).\n7. When a theme gained or lost members, update its summary from its member memories only: what they share, what differs by condition, known pitfalls. Keep what still holds, add only what is missing, remove what no member supports. Case-specific values stay in the member.\n8. Submit T2 with memory_propose_scientific and themes with memory_propose_theme. Proposals stay UNREVIEWED until an external Curator checks claims, conflicts, scope and members. Accepted records are reported, not verified; propose summaries only after their members are active.",
+          "recall": "memory_recall(query, task_conditions?, limit?, view='INDEX') returns theme refs and checked candidate gists, exact revision/source identities and condition_hints. Default CONTEXT retains formatted text. Use query=\"\" and exact_refs=[\"memory:...@1\"], mode='STANDARD', view='INDEX' for checked relation navigation. Inspect warnings and context_truncated; omitted content is not negative evidence. view_cost measures JSON characters/bytes, not model tokens. Hints expose only coarse research_area and analysis_class values, never sample or reference identities. memory_expand(memory_ref, detail='T2') gives concrete experience, parameters, results, failure, counterexample, limits and conditions_to_confirm; detail='T3' gives source anchors only when every declared condition is confirmed. detail='T1' gives checked member gists, withholding its task-usable summary when stale or any member's conditions/source are unconfirmed. For explicit topic navigation only, memory_expand(ref,detail='T1',include_navigation_summary=true) can return a source-checked navigation_summary labelled NOT_TASK_EVIDENCE; T1 has no applicability conditions, and each T2 still requires its own task conditions and source confirmation. memory_status(include_consolidation=true) lists Pathway/Pack refs; memory_expand(ref, detail='PATHWAY' or 'PACK') opens checked reference views, not task plans. All are reported experience, not verified fact; confirm conditions from the task itself, never copy a hint to force a match. A T2 marked reported or T3 MATCH proves provenance, not this task; never claim VERIFIED_FOR_TASK without checked task evidence. Do not cite or report use of irrelevant notes. On actual use, call memory_report_use with exact memory_ref, current Core request as task_ref, unique event_id and stage consumed; after assessment report stage outcome_reported with reported_success, reported_failure or reported_unknown. Report only actual use, never inferred causation."
+        }
+      },
+      {
+        "id": "literature",
+        "kind": "knowledge",
+        "title": "文献检索与全文获取",
+        "how_to_use": "使用已安装的 <sim-root>/mgr/releases/literature-022/venv/bin/bioharness-literature search 和 fetch；核对来源与检索限制，将候选记录、下载状态和任务工作区 PDF 路径通过 science_submit 返回。 Configured MCP server: bioharness-modules. Exposed tools: literature_pubmed_status, literature_pubmed_search, literature_search, literature_fetch. Follow the resource guidance only for tools actually available; other named tools are reference only unless separately configured."
+      },
+      {
+        "id": "statistics-scientific-guidance",
+        "kind": "knowledge",
+        "title": "Statistics: study semantics, denominators, and method selection",
+        "how_to_use": "Define the statistical unit, eligible set, groups, comparator and denominator before testing. Read <sim-root>/mgr/releases/statistics-011/STATISTICS_AGENT_GUIDE.md; include knowledge in design needs."
+      }
+    ],
+    "guidance": [
+      "Check memory for earlier work on this question before searching anew.",
+      "Prefer primary sources; record an identifier (DOI, accession, URL, file) for each claim.",
+      "Where relevant, extract source-backed method, software and parameter options together with version, assumptions and conditions of use; distinguish necessary prerequisites from adaptable examples, and do not promote them to user instructions.",
+      "Mark each statement as established, candidate, or unknown.",
+      "Evidence standard: untestable is not negative; not significant is not absent (give n, effect size and interval); a proxy is named as a proxy; a direction (activates/inhibits) needs a source or stays UNKNOWN; a causal or mechanistic claim checks at least one competing explanation. Full rules: `bioharness-host rules`, section 5.",
+      "Return the summary as evidence: a file, or text with its source."
+    ],
+    "last_review": {
+      "verdict": "CONCERNS",
+      "summary": "FAKE: prior-work step has no literature source.",
+      "concerns": [
+        "No literature evidence was retrieved (literature module unavailable)."
+      ],
+      "suggestions": [
+        "Retry literature when available or state the gap in limitations."
+      ]
+    },
+    "previous_attempt": {
+      "status": "PARTIAL",
+      "summary": "Memory 召回 0 条（新建空库）；Literature 模块在本环境不可用（UPSTREAM_UNAVAILABLE），未获取文献。基于一般知识：LxxLL 是核受体共激活因子 NR box，方法上两组比较可用 Welch t 检验加非参数稳健性检查。"
+    }
+  },
+  "call": {
+    "tool": "science_submit",
+    "arguments": {
+      "request_id": "sci-20261210-9d99f7",
+      "step_id": "prior",
+      "status": "DONE",
+      "summary": "<what you found or produced, with the key facts or numbers>",
+      "evidence": [
+        {
+          "path": "<file you wrote>"
+        },
+        {
+          "text": "<what a source says>",
+          "source": "<DOI, URL or accession>"
+        }
+      ]
+    },
+    "other_statuses": "PARTIAL (more to do), SKIPPED (give the reason in summary), FAILED (say what blocked you in summary)"
+  },
+  "instruction": "Step 'prior' is still unresolved (see step.previous_attempt). Continue if a useful approach remains, revise the plan, ask the user, or deliver the established results with kind=PARTIAL and explain what is blocked.",
+  "retained_historical_submissions": 0,
+  "anchor": "[mainline 5ac40cbc v1] now prior → R1 | open: R1,R2 | purpose: 用本地 60 条 TF 激活域肽段数据检验含 LxxLL 样基序的肽段与共激活因子结合分数是否更高，并结合文献判断其作为突变实验候选的价值"
+}

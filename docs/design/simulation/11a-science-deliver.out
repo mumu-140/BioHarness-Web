@@ -1,0 +1,54 @@
+{
+  "ok": true,
+  "delivered": true,
+  "request_id": "sci-20261210-9d99f7",
+  "question": "转录因子激活域中的 LxxLL 样短肽基序是否与共激活因子结合增强相关？请用本地 60 条肽段数据评估。",
+  "phase": "DELIVERED",
+  "action": "DONE",
+  "must_not_stop": false,
+  "delivery_kind": "FINAL",
+  "answer": "在本地 60 条肽段中，含 LxxLL 样基序的肽段与共激活因子结合分数显著更高：均值差 0.701（95% CI 0.414–0.987，Welch p=8.3e-6），Mann-Whitney p=1.9e-5，Cohen d=1.26（大效应）。R1：相关性成立（体外结合分数层面）；R2：使用了全部 60 条本地数据。建议把含基序肽段作为突变实验的优先候选。",
+  "limitations": [
+    "文献模块在本环境不可用，未取得文献先验",
+    "合成肽段库，不能推出体内转录激活效应",
+    "未校正序列长度/组成等潜在混杂"
+  ],
+  "unresolved_steps": [],
+  "open_concerns": [
+    {
+      "about": "step prior",
+      "concern": "No literature evidence was retrieved (literature module unavailable)."
+    },
+    {
+      "about": "step stats",
+      "concern": "Synthetic peptide library; no in vivo inference."
+    },
+    {
+      "about": "delivery",
+      "concern": "Synthetic peptide library; no in vivo inference."
+    }
+  ],
+  "scientific_truth_verified": false,
+  "execution_verified": false,
+  "instruction": "Give the user your answer now. Include the disclosure line verbatim, and state every open concern, unresolved step and limitation.",
+  "review_summary": {
+    "plan": "UNREVIEWED",
+    "steps_with_work": 2,
+    "steps_reviewed": 2,
+    "steps_unreviewed": [],
+    "delivery": "REVIEWED:SUPPORTED_WITH_LIMITATIONS",
+    "execution_verified": false
+  },
+  "disclosure": "科学评审状态：计划 未评审；步骤 2/2 已评审；交付 已评审（SUPPORTED_WITH_LIMITATIONS）。执行过程由 Agent 自行完成，未经 Core 独立核验。",
+  "retained_historical_submissions": 1,
+  "kind": "FINAL",
+  "delivery_review": {
+    "state": "REVIEWED",
+    "advisor": "sim-fake-advisor@0",
+    "verdict": "SUPPORTED_WITH_LIMITATIONS",
+    "summary": "FAKE: analysis consistent with question; synthetic library.",
+    "concerns": [
+      "Synthetic peptide library; no in vivo inference."
+    ]
+  }
+}

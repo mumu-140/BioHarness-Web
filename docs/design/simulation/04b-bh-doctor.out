@@ -1,0 +1,1 @@
+{"ok": true, "executables": {"bh-project": "<sim-root>/venv/bin/bh-project", "bioharness-host": "<sim-root>/venv/bin/bioharness-host", "bh-mod": "<sim-root>/venv/bin/bh-mod", "bh-hub": "<sim-root>/venv/bin/bh-hub"}, "hub_runtime": "NOT_CHECKED", "agent_execution": "NOT_RUN", "note": "Executable discovery is not module authorization, Hub health or scientific verification."}

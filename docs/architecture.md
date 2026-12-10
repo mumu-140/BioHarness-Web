@@ -1,295 +1,332 @@
 # BioHarness Research Workspace — Architecture
 
-**Current operational snapshot (verified 2026-12-01):** GitHub source baseline at audit start `4759d9c` differs from privately deployed source `599b8f2`. The private service is Healthy and has enabled OFF/ON/AUTO Subagent delegation (AUTO default) and three reviewed reusable role presets. A real production ON run completed one parent delegation, two child Operations, authenticated child-report reads and Core delivery, proving actual host execution but not independent scientific correctness. Source `5ab4e1e` has isolated backend, Node24/Jest/TypeScript/Vite and Chromium engineering checks; subsequent source changes are not automatically covered. S1 explicit provider effort, S5 matched OFF/ON/AUTO scientific value, long-running recovery, Core version linkage and independent Eval remain open; the sole V2 roadmap and R4.1 checklist control subsequent work.
+**Current direction (owner ruling, 2026-12-10):** BioHarness-Web is a human-friendly visualization of research plus a light backend-for-frontend (BFF) that only calls owner interfaces. It no longer hosts the model/agent loop; that loop belongs to a separate UI-less Runner whose owner is not yet ratified (O-1). Projects (Project/Cell) replaces Project Governance as the organization base. The implementation at `f5019a8` still contains the native runtime and Governance-based views; they are legacy and are removed by the phases in [the active roadmap](plans/2026-12-10-web-visualization-rebuild.md). Detailed design input: [docs/design/web-design.md](design/web-design.md) (Chinese).
 
 ## 1. Product purpose
 
-BioHarness Research Workspace is the first-party user-facing scientific workspace for BioHarness. It gives a researcher one place to understand a long-running project, inspect its scientific branches, conduct work through direct model APIs and configured Modules, and trace results back to evidence.
+BioHarness Research Workspace is the first-party researcher-facing view of BioHarness. It lets a researcher see a long-running research effort as Projects and Cells, follow each Core request through its plan, evidence, review and delivery, inspect what the Runner and Modules actually did, and adjust owner parameters through the owners' own write paths.
 
-The central object is the evolving research process. Chat is an interaction surface within that process, not the project's storage model or navigation structure.
+The central object is the research organization (Project → Cell → Request → conversation/run). A conversation is an interaction surface bound to a (Project, Cell); it is not the storage model or the navigation structure.
 
-The product is a research project and branch navigator; a dynamic scientific workflow canvas; a direct model API host that follows BioHarness Core; an integration surface for external scientific Modules; an evidence, result and provenance inspector; and a persistent workspace that can later be packaged as a Desktop application.
+The product is a Project and Cell navigator; a viewer of Core's scientific workflow and evidence; a viewer of Runner execution; a capability and settings console over owner interfaces; and a persistent Web service that can later be packaged as a Desktop client.
 
-It is not a replacement for Core, a new scientific database, a generic workflow engine, a coding-agent wrapper or a full laboratory information management system.
+It is not a Core replacement, a scientific database, a model/agent runtime, a module registry, a generic workflow engine or a laboratory information management system.
 
 ## 2. System responsibilities
 
-The runtime relationship is:
+| Component | Owns | Web consumes it through |
+|---|---|---|
+| **Core** | The only scientific authority: original question, Request, plan, next action, advisory review, submissions, evidence references, delivery, and the Agent-host hooks (`prompt`, `post-tool`, `stop`) | `bioharness-host` CLI (reads from the BFF; scientific writes only from the Runner) |
+| **Modules** | Scientific capabilities (Memory, Literature, Scientific Review, Statistics, domain methods), Manager (installation, binding, configuration, model routes, secrets) and Hub (tool serving, identity) | Hub HTTP for reads; `bh-mod` subprocess for admin writes over the local-operator channel |
+| **Projects** | Organization only: Project, Cell, T3 records and handoff, Cell → Request ownership, capability references. Called by its callers; it calls nobody | The `bioharness_projects.ProjectStore` library (same contract as the `bh-project` CLI) |
+| **Runner** | The UI-less model/agent loop: custody of the user's verbatim text and the conversation, model calls through model-api routes, the five Core `science_*` calls and Hub tools, Core hooks, subagent delegation, the run ledger and event stream. Owner pending O-1 | The Runner contract (§8), proxied by the BFF |
+| **Web** | Human-friendly visualization and the thin BFF: authentication, parameter validation, owner calls, op_id derivation, caching, SSE invalidation, evidence previews, UI preferences | — |
+| **Eval** | Independent evaluation; never a production dependency | — |
 
-- Researcher → BioHarness-Web UI.
-- Web → direct model provider APIs.
-- Web → BioHarness Core through its public Host interface.
-- Web → BioHarness-Modules through configured public MCP/CLI/API interfaces.
-- Modules and Core → existing research workspaces, data locations and HPC.
-- BioHarness-Eval → independent evaluation.
+Web does not own scientific truth, a parallel plan, a second Memory, a second organization tree, a module registry, provider configuration, a second run ledger or a scientific verdict. It never reproduces Core's step eligibility, dependency, requirement coverage, goal-amendment or delivery checks, and it never starts a second scientific entry point (it does not call `science_begin` itself).
 
-### BioHarness Core
+## 3. Research journey (summary)
 
-Core remains the only scientific mainline. It owns the original request, scientific objective, locked requirements, plan versions, current next action, advisory reviews, submissions, evidence references and delivery.
+The design's fourteen-step journey ([design §2](design/web-design.md); executed end to end in the [sandbox simulation](design/simulation.md)) maps to owners as follows. Gap ids refer to [gaps.tsv](design/gaps.tsv).
 
-The Web application uses Core's current five Agent-facing calls through the supported Host boundary. The implemented adapter uses the public bioharness-host CLI and public Host tool definitions. The implementation must not import private Core Python packages or read/write Core persistence files as a substitute for the public contract.
+| Step | User sees / does | Reads | Writes (owner path) |
+|---|---|---|---|
+| 1 Create Project | Dialog: directory, name, question, purpose, scope (all required) | — | Projects `init` with uuid5 op_id; typed errors `ProjectExists`, `NestedProject`, `ContainsProject` drive the form |
+| 2 Open / discover | Projects under scan roots; locate a path | Projects `discover(roots)`, `locate`, `open().project`; poll 30 s while listed (no push, G45) | Scan roots in Web user settings (G05) |
+| 3 Enter entry Cell | Canvas with entry Cell highlighted; Cell panel | Projects `enter(cell_id)` incl. `damaged_records` and `warnings` (always shown) | Capability refs via `set_capability_refs`. Intent is read-only (G09) |
+| 4 Start a Core request | Ask in a Cell; verbatim text | Runner `core.state` events | **Runner** performs begin + link (the `bh begin` semantics); Web never calls `science_begin` |
+| 5 Link request to Cell | Request list; LINK_PENDING banner with "check and re-link" | `CellManifest.request_ids` + one `bioharness-host now <id>` per id (explicit id, G18) | Reconcile: `operation <link_op_id>` → if ABSENT, `request link` with the **same** op_id; never re-send `science_begin` |
+| 6 Plan | Workflow: mainline, plan DAG (`depends_on`), step detail, plan review as advice | Core `now` (current plan); history needs G20 | — (the Runner's model submits `science_plan`) |
+| 7 Module calls via Hub | Executions: tool, module/version/installation from `_meta.bioharness/hub`, timing, isError, raw result; Capabilities catalogue with unavailable reasons | Runner ledger; Hub `tools/list` `_meta`, `/management/v1/status`, `/probe` | — (Web no longer executes modules) |
+| 8 Evidence | Per request → submission → evidence: id, kind, source, sha256, bytes; preview with integrity bar | Submit receipts in the Runner ledger + G20 history; preview via Web's verified reader | — |
+| 9 Submit and review | Attempts with review verdicts, concerns, suggestions; open concerns; advisory styling only | Core `now` `step.last_review`, `open_concerns`; submit receipts | — |
+| 10 Delivery | Delivery card with kind, limitations, review summary and Core's disclosure line verbatim; `execution_verified:false` / `scientific_truth_verified:false` stated | Core `now`; Runner `core.state`, `run.ended` | — (the Runner's model calls `science_deliver`) |
+| 11 Handoff and T3 | Records tab: write Markdown, mark as handoff | `enter` `handoff_text`; `read_record` for others (G39); no record metadata (G40) | Projects `record --handoff` with op_id |
+| 12 Child Cell | Canvas: new child Cell, then link parent records; parent edge solid, ref edge dashed | `cell list` + derived edges (G42) | Projects `cell create`, `link` with op_ids |
+| 13 Resume | Open a Request in a new conversation with context card (intent, handoff, Core state, next call) | Read-only composition equivalent to `bh resume` (`request owner` → `enter` → `now`) | Continuation is Runner `start(request_id=…)` |
+| 14 Settings | See §7 | Owner read views | Owner write paths (admin) |
 
-The Web backend is a first-party host of the Core workflow. It supplies the model and configured tools that the existing Core contract expects an Agent host to supply. This does not move scientific authority into Web.
+Facts from the simulation that shape the design: one real flow chains four owner CLIs (`bh-project`, `bioharness-host`, `bh-mod`, `bh-hub`) and one HTTP service (Hub); requests created in Projects mode carry no Governance scope, so the old Governance-based evidence/history views cannot read them (G20); in a Manager-managed workspace, editing Core `config.toml` directly causes drift and locks all further module writes (G32); the Stop semantics in §8.4 were observed directly.
 
-### BioHarness-Modules
+## 4. Integration through the BFF
 
-Modules own concrete scientific capabilities and their domain-specific knowledge. Web discovers and invokes only configured public interfaces such as MCP tools and documented CLIs. Core resource entries provide usage guidance; the Web runtime separately verifies that the referenced tool is available.
+### 4.1 Owner call mapping and latency
 
-Project Governance is the current source for research-tree, scope-context, route-comparison and evidence-reference queries. Memory remains the authority for its T1/T2/T3 records and retrieval behavior. Literature, Scientific Review, Statistics and domain-specific analysis modules retain their own scientific logic.
+Measured in the sandbox (design fact 1): owner CLI cold starts take about 170–310 ms (`cell list` ≈310 ms, `enter` ≈307 ms, `bioharness-host now` ≈173 ms, `bh-mod status` ≈274 ms); a Projects library call takes about 1.6 ms. Therefore:
 
-### BioHarness-Web
+- **Projects:** the library `bioharness_projects.ProjectStore` (same contract as the CLI, per Projects architecture §4). Organization writes (create Project/Cell, write T3, link) are ordinary research actions under the normal session.
+- **Core:** the `bioharness-host` Host CLI, never a Core private package. The BFF issues read-only calls only; scientific writes come only from the Runner.
+- **Modules:** Hub HTTP for reads (MCP `tools/list` with the MCP token; management endpoints with the separate management token); `bh-mod` subprocesses for admin writes through the existing `local_manager.py` wrapper on the local-operator channel.
 
-Web owns researcher-facing interaction, native user-message/session custody, direct model API calls, context assembly, streaming, request-scoped model/tool execution, configured tool routing, technical execution/recovery, observed operational events, visual projections and UI preferences. These are host responsibilities, not scientific orchestration. Core alone determines scientific progression; the owning module alone supplies its domain logic (including Statistics report binding).
+The BFF only authenticates, validates parameters, calls owners (subprocess or HTTP), derives op_ids (uuid5 keyed by conversation id + turn + action), caches, and sends SSE invalidation. Responses keep owner fields unchanged; owner errors pass through verbatim under `error.owner`. Every request-scoped call carries an explicit `request_id`; Core `now` responses are hashed for change detection (G21).
 
-Web does not own scientific truth, a parallel research plan, a second Memory, a second project tree or a separate scientific verdict engine. It never reproduces Core's step eligibility, dependency, requirement coverage, goal-amendment or delivery checks. No independent Research Workspace client/package is developed in Modules; this repository is the sole product.
+### 4.2 Endpoints
 
-### BioHarness-Eval
+**Projects** (library):
 
-Eval remains independent. It is not a production runtime dependency.
+| BFF endpoint | Owner call | Note |
+|---|---|---|
+| `GET /api/projects?roots=` | `ProjectStore.discover(roots)` | Roots from Web user settings |
+| `GET /api/projects/locate?path=` | `ProjectStore.locate(path)` | |
+| `POST /api/projects` | `ProjectStore.init(...)` or `bh-project init` | op_id; `--force` needs a second confirmation |
+| `GET /api/projects/{root}/manifest` | `open().project` | `root` is a server path confined to scan roots |
+| `GET /api/projects/{root}/graph` | `list_cells()` + derived edges (G42) | `{nodes, edges:[{src,dst,kind,record_id?}], entry_cell_id}` |
+| `GET /api/projects/{root}/cells/{cid}` | `get_cell(cid)` | |
+| `GET /api/projects/{root}/cells/{cid}/enter` | `enter(cid)` | |
+| `POST /api/projects/{root}/cells` | `create_cell(...)` | op_id |
+| `GET /api/projects/{root}/records/{cid}/{rid}?sha256=` | `read_record(...)` | G39; `DamagedRecord` reported as is |
+| `POST /api/projects/{root}/cells/{cid}/records` | `save_record(..., handoff=)` | op_id |
+| `POST /api/projects/{root}/cells/{cid}/links` | `link_record(...)` | op_id |
+| `PUT /api/projects/{root}/cells/{cid}/capabilities` | `set_capability_refs(cid, refs, op_id)` | |
+| `POST /api/projects/{root}/cells/{cid}/requests` | `link_request(cid, rid, op_id)` | LINK_PENDING reconciliation only |
+| `GET /api/projects/{root}/requests/{rid}/owner` | `cell_for_request(rid)` | |
+| `GET /api/projects/{root}/operations/{op_id}` | `find_op(op_id)` / `bh-project operation` | |
+| `GET /api/projects/{root}/check?deep=` | `check(deep)` | Manual trigger; `gc` is not offered |
 
-## 3. Native API research cycle
+**Core** (`bioharness-host`, read-only from the BFF):
 
-1. The user submits the original research question in Web.
-2. Web calls Core science_begin with the original text before performing research work.
-3. Core returns the request identity, provisional scientific guidance, current rules and next action.
-4. The configured model API receives the original question, Core guidance, relevant project context and available Module resources.
-5. The model proposes a plan. Web submits that proposal through Core science_plan; Core returns its review and first actionable step.
-6. Web calls science_now when recovering state or when the next action is uncertain. Core, not a Web-owned workflow state, determines what happens next.
-7. The model works on the current step and calls configured MCP/CLI/API tools through the Web runtime.
-8. Web collects actual tool outputs and evidence references. The model prepares a step report; Web submits it through science_submit.
-9. Core reviews the submitted work and determines the next action. The loop continues, asks the user when necessary, revises the plan when appropriate, or reaches delivery.
-10. Web submits the final answer through science_deliver and renders the recorded delivery and limitations.
+| BFF endpoint | Owner call | Note |
+|---|---|---|
+| `GET /api/requests/{rid}?root=` | `bioharness-host now --workspace <root> <rid>` | `rid` required (G18); response hash for change detection (G21) |
+| `GET /api/requests/{rid}/history?root=` | **G20 MISSING** | Wired after O-2 |
+| `GET /api/requests/{rid}/evidence/{submission}/{eid}/preview?sha256=` | Web's verified evidence reader | Only files inside evidence roots |
+| `GET /api/core/doctor?root=` | `bioharness-host doctor --workspace <root>` | `--ask-advisor` operator-only, after a cost confirmation |
+| `GET /api/core/rules` | `bioharness-host rules` | |
 
-The model may propose scientific reasoning and tool use. Core controls the persisted scientific plan and progression. Mainline changes retain Core's existing trusted native-user-message confirmation path; the Web host preserves the actual user message through the verified generic host hooks. A model or tool cannot confirm a change on the user's behalf. No sixth model-callable Core tool is assumed. The channel is Core's generic Agent-host hook CLI, driven by the Web backend as itself with a server-generated session per conversation and no impersonated Agent host (decision and limits in the plan, W2; mechanics in section 10.4).
+**Modules** (Hub HTTP reads; `bh-mod` writes, operator only):
 
-Core advisor feedback is advice, not a blocking gate. A missing or failed advisor is shown as unreviewed (未评审) together with the reason Core recorded (for example `advisor failed: ReviewServiceUnavailable`), not converted into a new approval state. Since Scientific Review 0.9.0 the reviewer runs inside the Core process on the Modules model-API base (`bioharness-model-api`, Pydantic AI 2.75.0, the same pin as Web); Manager binds it `in-process` and owns its model route, retries and any limits in the owner `model-routes.toml`. Web neither configures nor executes review and sets no review timeout, retry or output limit. No second review controller is built in Web.
+| BFF endpoint | Owner call | Note |
+|---|---|---|
+| `GET /api/modules/catalog` | Hub `POST /mcp` `tools/list` | Reads `_meta` identities and unavailable details |
+| `GET /api/modules/status` | Hub `GET /management/v1/status` | Polled |
+| `POST /api/modules/probe` | Hub `GET /management/v1/probe` | Manual |
+| `GET /api/modules/cli-bindings` | Hub `GET /management/v1/cli-bindings` | |
+| `GET /api/modules/core-config` | Hub `GET /management/v1/core-config` | path/present/sha256 only |
+| `GET /api/settings/modules/{ws}/{inst}/{instance}/config` | `bh-mod show-config` | Redacted |
+| `POST /api/settings/modules/{ws}/{inst}/{instance}/config` | `bh-mod configure … <env_json temp file>` | Temp file 0600, outside the workspace, deleted after use |
+| `POST /api/settings/modules/{ws}/{inst}/{instance}/enabled` | `bh-mod set-enabled --expected-generation` | G51 |
+| `POST /api/settings/modules/{ws}/{inst}/{instance}/unbind` | `bh-mod unbind` | |
+| `POST /api/settings/modules/{inst}/uninstall` | `bh-mod uninstall` | |
+| `POST /api/settings/modules/{inst}/upgrade` | `bh-mod upgrade` | First release: only releases already prepared in the Manager |
+| `GET /api/settings/model-routes/{name}?kind=` | `bh-mod model-route-check` | No base_url or key |
+| `GET /api/settings/model-routes` | **G47 MISSING** | |
+| `PUT /api/settings/model-routes/{name}` | `bh-mod secret-stdin` (optional) → `bh-mod model-route` | Secret only via stdin |
+| `GET /api/settings/hub/check` | `bh-hub --check` | |
+| `GET`/`PUT /api/settings/core-overrides` | **G31**: pending a Manager core-config CLI | Read-only for now |
 
-## 4. Core and Module integration
+**Runner proxy:** `POST /api/runner/runs`, `POST /api/runner/runs/{id}/continue`, `POST /api/runner/runs/{id}/interrupt`, `GET /api/runner/runs/{id}/events` (SSE pass-through), `GET /api/runner/conversations…` (read-only ledger). The BFF only authenticates and passes through; it does not interpret content.
 
-### Core Host adapter
+**Web's own:** `/api/session`, `/api/health`, `/api/meta` (without runtime/model/subagent fields), `/api/ui-preferences` (scan roots, current Project, layout), `/api/workspaces/{ws}/stream` (invalidation events only: "this owner's data changed, re-read").
 
-The adapter invokes only supported public Core calls, passes the original user question verbatim to intake, retains and explicitly passes request_id for every continuation, parses the structured Core response and follows its instruction/action/call, recovers through science_now after restart or interrupted execution, and preserves must_not_stop, wait-for-user and partial-delivery semantics.
+Uploads are not part of the BFF until O-9 decides who writes attachments and where.
 
-The implemented CLI adapter follows the public calls, schemas, workspace selection, discovery limits, revision/error semantics, recovery and trusted confirmation documented by the W0 audit. No new Core REST API, event bus or private import is assumed. Use actual supported request discovery; a Governance tree does not enumerate all unscoped requests, and a native MCP process ID is not an Agent session identity. CLI and MCP behave differently when request_id is omitted, so every continuation and every mutating call passes it explicitly. The one deliberate exception is the read-only open-request listing, which asks science_now without one precisely to obtain Core's own list (section 10.3); its answer is never used as a selection.
+## 5. Views
 
-### Module tool adapters
+### 5.1 Global structure
 
-The runtime may expose configured tools through MCP or documented CLI/API adapters. The tool list sent to a model is an ephemeral view of the configured runtime, not a second scientific Capability Registry.
+One adopted LibreChat sidebar (workspace/Project switch, new research, Project list and Cell tree with requests, conversations, open requests, capabilities, settings deep link), a header with the Project › Cell › Request breadcrumb and primary tabs (**Conversation / Workflow / Evidence / Execution**) with status and Runner state, one main route area, and a collapsible right panel (Cell panel, step, evidence or call detail). Routes:
 
-A resource declaration does not install a tool, grant filesystem access or prove that the tool works. Host configuration identifies the actual adapter, command/server and workspace. Module-specific instructions and schemas remain with the module.
-
-First integration candidates:
-
-- Project Governance: project tree, context, routes and evidence.
-- Memory: FAST/STANDARD retrieval, T1/T2/T3 expansion and explicit use feedback (DEEP and TaskMemoryGraph once the module exposes them publicly).
-- Literature: paper search and fetch with source-backed records.
-- Scientific Review: Core [advisor] contract (0.9.0 in-process, Manager-bound) and the review records Core returns.
-- Statistics: biological/statistical method guidance, grouping and denominator semantics.
-- Domain workflows: selected real capabilities such as DAP-seq, Genome-web TF or RNA-seq after their current public contracts are verified.
-
-No module is assumed available merely because it appears in the repository index.
-
-For the P5 candidate, Web can consume a workspace-specific, operator-provisioned Modules Hub through the official stateful Streamable HTTP MCP client. A managed workspace selects only its Hub (no hidden stdio fallback); the native run pins one SDK session and the discovered tool contracts across its parent and delegates. Session loss or binding change remains a technical failure, not a scientific transition or an implicit replay. Unmanaged workspaces retain the existing stdio compatibility path. Capability inspection uses the actual selected transport, never treats remote discovery as proof of local installation, and does not guess between multiple matching Memory servers. The owning Manager remains responsible for installation, enabled bindings and release identity. The installed Hub's optional private read-only Manager view provides the actual registration and workspace binding generation. Web projects it into existing Capabilities, distinguishes unavailable status from an empty binding, and counts successful technical invocation observations by the Hub-owned exact identity (workspace/generation/installation/instance/revision/authority), scoped to this Web. No historical name-based use is assigned to a new release. Guarded enable/disable and rollback are existing Manager transactions invoked by the host operator after all consumers drain; browser mutation is not enabled without a verified cross-host session boundary. Governance reads now use its public MCP on the selected Hub; CLI-only domain adapters resolve the Manager's exact enabled local entry prefix through its backend-only read view, verify mapped executable/script identity and use the existing CLI runner with validated inputs. Independent CLI/Advisor counts remain unknown rather than attributing them to MCP. Core's optional P1 Advisor proxy receives the existing external deployment reference only on Core CLI calls; the Reviewer worker runs on the host. These paths were accepted in an isolated host-network container, not production. Final browser acceptance, current S2 reconciliation and actual cutover remain in the sole roadmap.
-
-
-## 5. Four distinct scientific views
-
-These views are related, but must not be collapsed into one graph.
-
-### 5.1 Research Tree
-
-The project-level tree answers: **What is the long-term research goal, and how are its questions and branches related?**
-
-It is based on explicit Project Governance scope records and request references. Show research scopes and parent-child relationships, original goal and locked mainline, current and historical requests, explicit related-request edges, goal-version differences, current branch and recent activity, and historical routes when requested.
-
-An unscoped Core request remains unscoped. The UI must not invent a project or silently bind a request to the most recently viewed scope. If multiple open requests exist, the researcher selects the intended request explicitly.
-
-Governance is read-only, recomputed from Core records, not a project lifecycle or state machine. Scope ancestry, related-request edges and recorded goal-version differences are context, not execution gates. A goal-version difference prompts evidence review; it is not proof of a changed scientific premise or invalid result. Do not introduce cross-request hard dependencies or automatic SUPERSEDED states. Cross-request reuse requires actual evidence references and scientific applicability checks.
-
-### 5.2 Scientific Workflow
-
-The workflow view answers: **How is this specific scientific question being addressed now?**
-
-Generate it from the selected Core request and current plan: objective and requirements, plan steps and serves links, dependencies and optional exploration steps, declared method/parameters/deliverables/checks, recorded submissions and unresolved steps, plan revisions and invalidated downstream reuse.
-
-The graph is dynamic. It must not impose a fixed biological workflow template. It shows the scientific plan and recorded progress, not every low-level event. Step state, within-plan depends_on and reuse invalidation are projected from authoritative Core responses/records exposed by public interfaces; Web does not independently evaluate these rules. Missing history stays unavailable until an existing supported read path is verified. At Core 0.2.0 that covers plan revisions, reuse invalidation and the submissions of unscoped requests.
-
-### 5.3 Evidence and Provenance
-
-The evidence view answers: **What data, sources, methods and observed outputs support this result?**
-
-Connect inputs and data versions to tool invocations; methods, versions and parameters to result artifacts; tool outputs to Core submissions; cited sources to claims or method rationale; and validation records to results or findings.
-
-Only explicit or otherwise source-backed relationships may be shown as established edges. Co-occurrence or model-generated association is not a causal or evidential relationship. Candidate relationships must be visually distinguished. Missing links remain unknown.
-
-### 5.4 Execution Trace
-
-The execution view answers: **What did the Web runtime and its configured tools actually do?**
-
-Show observed model provider/model, request timing, token usage when supplied, tool name/adapter, redacted arguments, start/end and exit status, bounded output summaries, artifact references, errors, retries, interruption and recovery.
-
-Do not show private chain-of-thought or fabricate internal reasoning. An observed tool call is not scientific validation. Core's execution_verified=false disclosure must not be contradicted by the UI.
-
-## 6. Main workspace interaction
-
-The owner finalized the separated-page design on 2026-11-27 and deferred further visual optimization. The custom four-zone UI is retired; conversation and research workflow occupy separate primary pages, following `dsh-context`'s page organization. The accepted layout and fixed mature reuse selections, including LibreChat as the complete application foundation, are recorded in [the sole roadmap, §17.4–17.5](plans/2026-11-25-research-workspace-v2.md#174-upstream-based-ui-replacement-design-2026-11-27). No hand-built foundation or complex interaction component. Roadmap §17.4 steps 1–5 and independent post-Step-5 hardening have completed in repository source (`ui/`); retired `frontend/` has been removed from the working tree (preserved in Git history). Live production deployment switching remains separately approved.
-
-- **Shared navigation:** one adopted application sidebar, explicit service/workspace selection, arbitrary-depth Governance scope tree, request history and Unscoped Requests. The request header shows the readable question and breadcrumb above **Conversation / Research workflow / Evidence** tabs. Execution records are an auxiliary page reached from the header. Scientific, execution and connection states stay distinct, but appear contextually rather than as a wall of status cards. The read-only Attention Stream aggregates existing `A#`, `WAIT_FOR_USER`, `begin_reconcile` and `goal_version_changes`; clicking only navigates.
-- **Conversation:** an independent message/composer page with native-user response items, actual model messages, concise invocation summaries and evidence links. No permanent graph, evidence sidebar or execution log. Scope, Request, Conversation, Run and Operation remain distinct; one conversation binds to one request. Unsupported donor actions are removed, and navigation never silently changes that binding.
-- **Research workflow:** one full-width Core plan, adapting dsh-context's separate views and selection treatment without copying its dense dashboard. No permanent step inspector, evidence card column or lower event panel. Selecting a step opens a detail subpage in place of the canvas; returning restores its viewport. Local detail sections separate method, inputs/outputs and recorded evidence. Upstream Agent ancestry is not a scientific dependency; multiple `depends_on` predecessors must be represented faithfully.
-- **Execution records:** a request-level auxiliary list/detail page, independent of the mounted conversation component. Attach an event to a step only with a trusted host-recorded link and owner-confirmed matching plan version; otherwise keep it at Request level. Pagination, actual returned timestamps and recovery outcomes remain explicit. An execution record is not scientific validation.
-- **Evidence:** a dedicated list → single-item detail route, not a permanently open pane. Data, Methods, Results, Evidence, Comparison and Findings remain eventual content dimensions, not six empty panels. Request and Scope history remain distinct, with bounded pagination and partial/unavailable disclosure. Previews use the complete workspace/request/submission/evidence/SHA-256 anchor, verify the live file and disclose historical drift.
-
-Route switches, back/forward and reload preserve explicit request context, drafts, selections and return positions; they do not cancel work or trigger scientific actions. “Discuss this step” prepares a visible editable reference without sending it or changing Core's next step. Narrow screens use a navigation drawer and a dependency-labelled step list with an optional fullscreen graph; details take the primary area instead of stacking sheets. Default to plain scientific language with IDs, JSON and diagnostics collapsed, automatically exposing relevant details on `partial`, `failed` or `UNKNOWN`. A 503 retains the last confirmed snapshot with its timestamp and refresh action. Token/cost/context charts require actual recorded inputs and never expose private reasoning.
-
-The [frozen static design boards](plans/research-workspace-ui-design.html) document the accepted layout; the application source is `ui/`.
-
-## 7. Module-specific inspectors
-
-A generic JSON viewer is insufficient. Use small domain-specific renderers over module outputs.
-
-| Module | Important visible information |
+| Route | View |
 |---|---|
-| Project Governance | scopes, goals, branches, prior routes, explicit related requests, evidence references |
-| Memory | T1 themes, T2 memories, T3 sources, retrieval depth, applicability gaps, conflicts and explicit use feedback; relation paths when publicly returned |
-| Literature | query, source/database, search time, paper, abstract, DOI/URL, fetch/validation record and limitations; passages when publicly returned |
-| Scientific Review | intake guidance, plan/work/delivery review, concerns, unreviewed status and response |
-| Statistics | experimental unit, data grain, grouping variables, combinations, numerator/denominator, background, test/model, effect size and multiple-testing correction |
-| Analysis / Workflow | inputs, software/version, parameters, actual invocation, outputs, logs, failure and recovery |
-| Model Runtime | provider/model, request timing, token/cost metadata when available, tool calls and transport errors |
+| `/` | Welcome: recent Projects, scan roots, empty-state card |
+| `/p/:pid` | Project canvas |
+| `/p/:pid/c/:cid` | Cell home (or the canvas with the Cell panel open) |
+| `/c/:conversationId` | Conversation (LibreChat) |
+| `/w/workflow?request=` | Workflow |
+| `/w/evidence?request=` | Evidence |
+| `/w/executions?…` | Execution |
+| `/w/capabilities` | Capabilities (read-only) |
+| Settings dialog (deep link) | Settings (§7) |
 
-The UI renders what the module actually returns. It does not recreate module algorithms in TypeScript. Statistics report binding invokes the existing module renderer/verifier and displays its structured result, evidence and report; numerical consistency is distinct from scientific correctness.
+Route switches, back/forward and reload preserve explicit Project/Cell/Request identity, drafts, selections and return positions, and never trigger scientific actions. Narrow screens use one navigation drawer and give details the full primary area. Empty, loading, partial, unavailable and stale remain distinct; a 503 keeps the last confirmed view with its timestamp.
 
-### Common inspector and optional domain renderers
+### 5.2 Project canvas
 
-W0 defines a minimal common invocation projection: service/workspace and explicit request/step association when known; operation and tool/module identity and version when supplied; observed phase, start/end, status/error; bounded redacted input/output references and evidence anchors. Preserve actual source and missing fields. Internal phases, snapshots, consumption and validation are displayed only when the owner or runtime records them. The common inspector handles unknown modules; high-value domain renderers are ordinary optional UI components selected by supported output type/version. No new module schema, registry, plugin SDK or mandatory internal instrumentation is required.
+The Cells of one Project as a DAG on React Flow with dagre layout (extending the existing `BioHarnessPlanGraph.tsx` / `canvasViewport.ts` patterns). A custom `CellNode` shows the intent summary, request count and status dots, and last handoff time when available (G40). Two edge kinds:
 
-## 8. Direct model API runtime
+- **parent** edges are solid, arrow parent → child;
+- **ref** edges are dashed (`strokeDasharray: '6 4'`), arrow from the **source** Cell to the referencing Cell, with the record_id in a tooltip. Storage direction is referencing → source (Projects `store.py:185`); the display inverts it.
 
-The first runtime is a small request-scoped loop in the Python backend, not a general-purpose Agent framework.
+Dagre ranks on parent edges only; ref edges do not take part in ranking, so they cannot reshape the tree. Edges are derived by the BFF from Projects data (G42) and returned as `{nodes, edges}`. No canvas editing: creating a child Cell or a link goes through the Projects write path and re-reads the graph.
 
-It provides direct provider API clients, backend-only credentials, provider/model selection from trusted configuration, streaming responses, structured tool-call handling, configured MCP/CLI adapters, interruption and recovery, bounded context construction and operational trace events.
+### 5.3 Cell panel
 
-Provider adapters remain thin. Prefer official provider SDKs or documented OpenAI-compatible endpoints. Do not require a hosted gateway, proprietary Agent product or external Agent process. The native runtime uses existing direct provider adapters and server-side model configuration, independently of Core.
+Intent (read-only, G09), workdir, the full last handoff, own T3 records, referenced T3 records with their source Cell, the Request list with status, and capability references. Actions: write a T3 record, mark it as handoff, replace capability references, start a new request in this Cell, create a child Cell. `damaged_records` and `warnings` from `enter` are always shown; damage is never hidden. Capability references are references only, not proof of installation.
 
-Do not pass all historical conversations or entire datasets to a model by default. Supply the original question, current Core instruction, relevant scope/context, current step, available resource instructions and evidence needed for that step. Memory retrieval depth and source expansion follow the Memory module's own interface.
+### 5.4 Conversation
 
-## 9. Persistence and event model
+LibreChat conversation, a Core state banner and Runner events. Sending, continuing and interrupting go to the Runner (§8). The Composer keeps input and attachment references; strategy, subagent and model-orchestration controls leave Web (route-name selection remains). Delegate batches and child progress are displayed from the Runner's ledger/events, never orchestrated by Web.
 
-There is one authority for each kind of data:
+### 5.5 Workflow
 
-- Core request/plan/submission/delivery: Core workspace records. The current FileScienceStore uses one JSON request, per-request file locking and atomic replacement, revisions, and a separate scope-declaration lock. There is no Core SQLite/PostgreSQL database. Public calls remain the authority; stale concurrent changes require refresh/reconciliation.
-- Project tree and route projections: Project Governance over Core records.
-- Memory content, relations and usage feedback: Memory module store.
-- Literature and scientific source material: the source/module that provides it, with references returned to Core.
-- Scientific files and results: configured project/HPC/data locations.
-- UI preferences: Web user/workspace settings.
-- Model/tool operational trace: Web runtime telemetry, explicitly non-authoritative for scientific task state.
+Mainline card (objective and R1..Rn with lock marks), the plan DAG on `depends_on` (multiple predecessors drawn faithfully), and step detail (kind, serves, why, method, parameters, deliverable, check, needs with `use_resources`, `no_registered_module_for`). Plan review is shown as advice, not a gate. Each attempt shows status, summary, evidence and the review verdict (SUPPORTED / SUPPORTED_WITH_LIMITATIONS / CONCERNS / NOT_SUPPORTED / UNCLASSIFIED / unreviewed) with concerns and suggestions, in advisory styling only. Source: Core `now` (current plan, step, mainline, anchor, call); plan history and post-delivery progress wait for G20. Web computes no completion percentage.
 
-W1 read-side requires no Web persistence database. W2 uses a single local SQLite technical ledger for durable operation identity and conversation association, with bounded operational trace; reuse upstream thread-store primitives if compatible. This is justified by ambiguous-start/restart recovery and atomic identity uniqueness, not a scientific state store. It never becomes a scientific task or project database. Memory SQLite is owned by Memory, not Web. Governance reads are not transactional cross-request snapshots; refresh when needed and report partial/stale/unreadable data rather than infer state.
+### 5.6 Evidence
 
-A visual graph is a projection, not a new source of truth. Every node/edge carries a source reference or an explicit unknown/candidate status.
+Per request → submission → evidence: id, kind, source, sha256, bytes; preview (text, table, PDF, image, code) with an integrity bar: matches the recorded SHA-256 / changed / unreadable. The list comes from Runner-ledger submit receipts for the current conversation plus the G20 history read; Governance serves only historical scoped requests. Previews follow the evidence transport boundary in the [roadmap §2.4](plans/2026-12-10-web-visualization-rebuild.md#24-evidence-transport-boundary-carried-forward). Existing `bh-evidence-*` testids are kept.
 
-## 10. Shared projection, realtime and execution lifecycle
+### 5.7 Execution
 
-### 10.1 One update path for W1 and W2
+Model requests, tool calls (with Hub identity from `_meta.bioharness/hub`: module, version, installation id), start/end times, `is_error`, exit states and collapsed raw results, read from the Runner ledger. An observed call is not scientific validation; Core's `execution_verified:false` is never contradicted.
 
-Use HTTP request/response for user actions and SSE for server-to-client invalidation and streaming. Both W1 read-side projections and W2 live actions use the same public-query adapter and update path.
+### 5.8 Capabilities
 
-- Read current snapshots from Core public calls and Governance/Module public queries. Associate each snapshot with service/workspace, explicit request identity when applicable, and available source revision or opaque projection version. Keep scientific state distinct from technical events.
-- Web emits observed model/tool events and projection invalidations; refresh after Core mutations and poll supported queries at a measured interval to notice external writers. No Core event bus or direct file watching is required.
-- W0 defines initial snapshot, event identity/order, duplicate/out-of-order handling, targeted refetch, reconnect and full resync when replay is unavailable. UI shows last successful snapshot and stale/disconnected state. No event is proof of a change unless supported by the source.
-- Render current plan and scope from the refreshed authoritative projection; do not infer scientific status from streaming tokens, timestamps, tool exit or SSE delivery.
+Bound modules, tools, unavailable reasons (for example Literature `UPSTREAM_UNAVAILABLE`), documents and resources, from Hub `tools/list` `_meta` (`bioharness/tool-identities`, `bioharness/unavailable-details`) and `/management/v1/status`; "live probe" calls `/probe`. Refresh every 5 minutes or when `hub_generation` changes. Declared, installed, callable and actually used remain distinct states.
 
-### 10.2 Technical execution lifecycle (W0 contract)
+### 5.9 Settings
 
-Browser/HTTP/SSE lifetime is separate from model/tool operation lifetime. A long bioinformatics operation runs in a backend-managed worker or a configured existing external executor; closing the browser is not a cancellation. W0 selects the smallest supported mechanism; no scheduler or queue product is assumed.
+See §7.
 
-- Persist enough technical identity to correlate and recover in-flight work (service/workspace, explicit Core request, step/plan reference when available, operation ID, external job/process handle when supported, timestamps, observed outcome and output references). This is operational metadata, not a second scientific task record.
-- Recover by re-reading Core through science_now and querying/reconciling the executor's actual state. Core recovery does not prove that a remote process is still running or reattachable. Report unknown outcomes honestly and inspect before retrying.
-- Separate connection loss, provider timeout, process failure, partial output, Core WAIT_FOR_USER, cancellation requested, cancellation confirmed, and scientific delivery. Cancel only a supported identified operation on actual user request; stopping a stream does not stop remote computation.
-- Prevent duplicate starts/submissions after ambiguous network errors. Use host operation correlation and provider idempotency only when supported. An unbound science_begin can create a new request on replay; recover its identity or flag uncertainty. On STATE_CHANGED refresh science_now; do not retry stale mutations blindly.
-- On successful actual execution, return source-linked outputs and evidence through the existing science_submit path. No fabricated completion on timeout or loss of a transport.
+## 6. Visualization honesty
 
-W0 must record a bounded lifecycle contract and validation cases before W1, including same-request concurrency, cross-session recovery, timeout with unknown outcome, reconnect, user confirmation and long-operation result handoff. Implementation and fault-injection acceptance are W2.
+Keep these views distinct and do not collapse them into one generic graph: the Project canvas (organization), the scientific workflow (Core plan and progress), evidence/provenance, the execution trace (Runner observations) and the module/capability inspector.
 
-### 10.3 Implemented read side (W1)
+- Do not invent causal edges, conclusions, module calls, Memory usage, model reasoning or execution states. Unknown stays unknown. Show only explicit or owner-recorded relationships as established edges.
+- Attach an execution event to a plan step only with a trusted host-recorded step link and an owner-confirmed matching plan version; otherwise keep it at Request level.
+- Distinguish availability, retrieval, selection, consumption, observed execution, validation and scientific conclusion. A Memory candidate is not proof of use; a tool call is not proof of a valid result.
+- Default to plain scientific language with raw ids and JSON collapsed under technical details, auto-expanding on `partial`, `failed` or `UNKNOWN`.
+- Never expose or fabricate private chain-of-thought; the Runner ledger stores no private model reasoning.
+- Use a common invocation inspector with small optional domain renderers selected by returned output type; render what the owner returned and never reimplement module algorithms (e.g. Statistics report binding stays with Statistics).
+- Any pending-items list is an aggregated read projection of items owners already record (Core `A#` confirmations, `WAIT_FOR_USER`/`QUESTION_FOR_USER`, Runner `link.pending`); clicking navigates and never confirms or mutates anything.
+- If Memory views remain in Web (O-7), keep information depth (T1/T2/T3) separate from retrieval depth (FAST/STANDARD/DEEP), show unexposed DEEP as unavailable, and label retrieval as not equal to use.
 
-The read adapter holds no scientific state or projection database. The native runtime uses only the technical ledger described below. It is configured with explicit workspace ids mapped to server directories, the two CLI commands and one service access token; it binds loopback unless configured otherwise.
+## 7. Settings
 
-- `GET /api/workspaces/{workspace}/views/{view}` returns one snapshot. Views: `now` (Core science_now for an exact request_id), `open` (the open requests Core itself names when science_now is asked without a request_id; never a selection), and Governance `tree`, `context`, `routes`, `evidence`. Each CLI is run with fixed argv, without a shell, with a timeout, an output-size bound, a concurrency bound and an environment reduced to what a process needs to start (no service token, no provider credential, no inherited BIOHARNESS_* override). Core receives its arguments as JSON on stdin; Governance takes flags only. Core is not called for a workspace whose `.bioharness` state directories do not all exist, because the Core CLI would create them.
-- A snapshot carries service, workspace, view, selector, owner and interface, observation time, the owner's data or refusal, the version the owner exposes (Governance view_sha256/shared_sha256; none for Core), an opaque content digest, Core's shortening note and Governance warnings. The digest answers "same or different", never "newer". It is taken over the bounded answer, so a change confined to text Core omitted is not detected.
-- `GET /api/workspaces/{workspace}/stream` is the SSE channel. The server polls the watched views and sends the digest it observed; the browser refetches when it differs from the snapshot it holds. Events carry no scientific data. Governance is polled every interval and Core every third interval.
-- `GET /api/workspaces/{workspace}/evidence-preview` takes the exact recorded anchor, has Governance resolve it, and only then reads the recorded file if it lies inside a configured root and outside any Core state directory; the check is repeated on the opened file. The file content is shown as recorded and is not rewritten. It reports recorded-reference match, Core snapshot integrity and whether the current file still matches, as three separate facts. This endpoint provides bounded text (including excerpts); direct hashing has a 64 MiB bound. Separate content/table endpoints below serve supported verified formats. Verify and return the same captured bytes; disclose drift, unverified and partial status.
-- `GET/HEAD /api/workspaces/{workspace}/evidence-content` and `GET /api/workspaces/{workspace}/evidence-table` extend that same authenticated exact-anchor, workspace-containment and SHA-256 verification boundary to byte-range verified PDF/image/code/HTML delivery (`206`, `ETag`/`If-Range`, `409 EVIDENCE_CONTENT_DRIFT`, HTML forced to `text/plain` on the API origin) and bounded CSV/TSV pagination (`total_rows: null` when truncated, `sort_scope: "loaded_rows_only"`).
-- Every data route requires the access token (bearer header, or an HttpOnly session cookie obtained by signing in). The read side has no write route. The only routes that start or change anything belong to the native runtime (10.4) and exist only when it is configured.
-- The historical W1 frontend kept selection in React state, SWR snapshots and separate React Flow canvases. The adopted frontend replaces that presentation and query cache with the fixed donor routing/React Query and rc-tree/React Flow/Dagre selection in §11 and the sole roadmap. Preserve explicit service/workspace/request/selector identity, snapshot invalidation and only source-returned parent scopes, related context and declared depends_on. Step status, review label and the current step remain Core-returned facts.
+Every owner parameter is shown with its owner, source and effective value. Secrets are redacted (configured / reference path only, never the value). Admin writes go only through the owner's write path. Parameters with no effect are flagged with the reason, not hidden and not given a control. Inventory size: Core 165, Modules 348, Projects 156, Web 190 parameters ([parameters/](design/parameters/)); only a few groups need forms.
 
-### 10.4 Implemented native runtime (W2)
+| Group | Shown | Admin write path |
+|---|---|---|
+| A. General | LibreChat appearance, layout, notifications, send habits, about | Browser-level user settings, unchanged |
+| B. Research projects | Scan roots, current Project (Web user setting; never default to `/` or `$HOME`); Project/Cell names and intent read-only (G61, G09); storage/permission constants under technical notes; diagnostics `bh-project check [--deep]` on demand | Cell capability refs via Projects (`bh-project cell capabilities` or library); `gc` not offered |
+| C. Model routes (Modules shared/model-api) | Routes by known name until a list exists (G47); headers/fallback/options key names read-only (G48); personal routes shown as not enabled (G50); Memory Curator's separate API config flagged as inconsistent | `bh-mod secret-stdin` → `secret_ref` → `bh-mod model-route --api-key-file`; `model-route-check` echo. `base_url` is write-only. Default `max_retries=10` with unbounded waiting is shown as a possible repeat-billing note |
+| D. Modules (Manager/Hub) | Installed/bound modules, version, revision, callable state, missing external dependencies; `generation`, `config_drift`, `binding_drift`, `pending_recovery`, Hub `hub_current`; module-private config files as "owner managed"; Hub deployment read-only (token presence only) | `bh-mod set-enabled --expected-generation` (Hub must be stopped first, G51), `unbind`, `uninstall`, `upgrade` (prepared releases only), `configure` rendered from Manifest `configuration` fields (needs a binding with `config_ref`, G53); `show-config` is redacted |
+| E. Core | `advisor.factory` (only installed reviewer factories; equivalent to in-process code execution), `advisor.options` (secret), `evidence_roots` (existing absolute directories; over-read risk explained), `[[resources]]` (Manager-generated in managed workspaces), doctor | Through the Manager: `user-overrides.toml` + `bh-mod apply` in managed workspaces. Until a Manager CLI exists (G31), Web shows this read-only with operator instructions and never writes the Manager-private file. Unmanaged workspaces read-only (G33). Core-side path pending O-5. `doctor --ask-advisor` operator-only (model cost) |
+| F. Runner | Conversation route name | Through the Runner's own configuration interface once O-1 is ruled. The 35 legacy `SubagentLimits` and `slots.vision/speech/embedding`/`temperature` are removed with `model_config.py` |
+| G. Diagnostics | `bh doctor`, `bioharness-host doctor`, `bh-hub --check`, `bh-project check`, Hub `/health` when deployed | Read-only |
+| H. Web service | Non-secret `BIOHARNESS_WEB_*` values; access token as `token_length_ok` only | Deployment-time only |
 
-Enabled only when a model endpoint and a ledger file are configured; the read side works without it.
+No-effect examples flagged in the inventories: Core `hosts.presentation.*`, `--full`, `advisor.timeout_seconds`; Modules `BIOHARNESS_MEMORY_T1_OPTIMIZED` (not declared in the Manifest), Literature `paperseek`/`papersearch` (declared, not read), `BIOHARNESS_TEAM_TSP_SANDBOX_VERIFIED=true` (only `"1"` works), personal-route fields, Scientific Review `timeout_seconds`.
 
-- **Conversation and request.** A conversation belongs to exactly one Core request. For a new question the host, not the model, calls `science_begin` with the user's text exactly as sent and the scope the user chose. An existing request is continued only by its explicit id, confirmed by a real `science_now`. When Core answers `science_begin` with a request that already existed (without a session it does so for an identical question when exactly one request is open), the host does not adopt it: the user attaches it. A refused `science_begin` created nothing and the question can be sent again. The association is set once and never changed; after delivery a follow-up is a new conversation.
-- **Loop.** Each model request carries a short technical preamble, Core's research rules and Core's latest answer for the request. The model is offered Core's own definitions of `science_now`, `science_plan`, `science_submit` and `science_deliver` (read from Core's MCP tool list) and the tools of configured stdio MCP servers, nothing else. The host sets the conversation's request on every Core call, executes the call through the public CLI and returns Core's answer to the model with no field added, removed or reinterpreted (configured directories are relabelled). A provider turn must carry an actual terminal reason and finish normally before any proposed call is executed; truncated, filtered or quietly disconnected responses fail as PROVIDER_INCOMPLETE, even if an earlier tool-call fragment is valid JSON. The adapter checks the provider's recorded reason, not just an SDK-inferred finish. Provider response/stream errors are reported separately from connection failures; provider error bodies are not forwarded, and a failed turn dispatches none of its proposed calls. When the model ends a turn without a call, the host asks Core's `stop` hook; a block is given to the model in Core's words. If Core no longer blocks but still reports `must_not_stop`, the run ends as interrupted, not as finished. Web never chooses a step, judges a result or computes coverage.
-- **User messages.** Every user message of a conversation with a request is sent verbatim to Core's `prompt` hook under the conversation's server-generated session, which is how a mainline amendment is confirmed. The session is bound to the request with the `post-tool` hook after each successful Core call. A message is accepted only when no run is in progress.
-- **Uncertain outcomes.** A mutating Core call that gets no answer in time is recorded UNKNOWN, is not repeated, and is followed by `science_now`, which is what the model sees next. A refusal is shown to the model and followed by `science_now`. An unanswered `science_begin` leaves the conversation without a request: the user attaches the request Core created, chosen from Core's own open list, or starts a new conversation. If a refused mutation cannot be followed by a successful `science_now`, the run is INTERRUPTED rather than asking the model again with stale state. Dropping an old result from model context never recommends replaying a side-effecting call.
-- **Runs and ledger.** A run is a backend task; closing the browser does not affect it. One SQLite file records conversations, runs, operations and the event log. The log holds what was observed, which includes the text of Core's answers as the output of each operation, for the execution trace. It is never read back as state: the plan, progress and next action that are shown or given to the model always come from a fresh Core answer. At most one run is in progress per conversation and per request. After a restart a run that was in progress is INTERRUPTED and an operation that had started is UNKNOWN; a later run starts from `science_now`. Cancel is an explicit request for one run, recorded as requested, and confirmed by the run's final event. The model request is closed at once; a Core or tool call already in flight is awaited so that its outcome is known. When a call of a turn is refused or goes unanswered, the later calls the model proposed in that turn are not carried out.
-- **Events.** `GET .../conversations/{id}/events` replays recorded events after a sequence number and then follows live. Recorded events carry ids; when the reader's cursor is ahead of the current log, a non-persisted `stream.reset` control event with id `0` clears the browser's old events/draft before full replay and refreshes dependent projections. Ordinary duplicate events still deduplicate by sequence. Text still being written is sent without an id, a little behind the newest characters so that an echoed credential is removed first, and is replaced by the recorded text.
-- **Paths and credentials.** A label in a model's argument is expanded only when the whole value is a labelled path, and every proposed evidence file must resolve inside a configured directory and outside any Core state directory, otherwise nothing is called. A module tool's schema does not say which arguments are paths, so each single-line string argument is treated as one when it is absolute, starts with `~`, has a parent or Core-state segment, or names something existing in the workspace, and is then held to the same rule; module servers run in the workspace directory. The module itself remains responsible for what it does with other strings. The model key and the service token are never sent to a child process and are removed from events and model input if echoed.
+**Permissions.** A normal browser session has one access token (`BIOHARNESS_WEB_ACCESS_TOKEN`) and is not an admin. Every admin write uses the existing local-operator channel: loopback only, reverse-proxy headers refused, and a request header `x-bioharness-local-operator` that must match a separate credential in `BIOHARNESS_WEB_LOCAL_MANAGER_OPERATOR_TOKEN_FILE`. A remote admin role is open ruling O-4. After each write the BFF re-reads the owner view and compares generations; owner errors are shown verbatim. Secrets travel from the browser through the BFF straight into the owner subprocess's stdin; they are not written to disk by Web, logged or echoed.
 
-### 10.5 Implemented Module observations and common inspectors (partial W3)
+## 8. Runner boundary
 
-The integrated UI provides the invocation timeline, common invocation/Module inspectors and bounded structured-result views. Synthetic browser checks cover returned errors, omitted data, unrecorded Memory use, unavailable servers and runtime-disabled mode; real domain-Module acceptance remains open. This is a read projection of the existing technical ledger, not a second Module registry or scientific database.
+The Runner is a UI-less execution host. It keeps the user's verbatim text and the conversation, calls the model through model-api routes, executes Core's five `science_*` calls and Hub tools, calls Core hooks, delegates to subagents, and writes the run ledger. Its owner and location are open (O-1). Web interacts with it only through the interfaces below, proxied by the BFF.
 
-- `GET /api/workspaces/{workspace}/conversations/{id}/invocations?limit=50&before=CURSOR` returns newest-first recorded operations with service/workspace/conversation/request context, operation/run id, kind, tool/model name, configured server name when recorded, start/end time, observed state, redacted input/output/error and other recorded completion metadata (such as provider usage). `limit` is 1–100; `next_before` is null at the end. The cursor orders operation creation, not scientific revisions. Refetch the first page to refresh in-flight outcomes; existing conversation SSE events notify changes. If its pagination boundary moves or the stream reconnects/resets, the UI discards older pages and starts again from the new boundary, ignoring late replies from the old chain so live additions cannot leave an unfillable gap.
-- Payloads join by exact operation identity, not tool name. An operation without a recorded start or answer retains null input/output/server; restart leaves in-flight outcomes UNKNOWN, not completed or cancelled. The envelope's request is the conversation context: a Core read of another request keeps that explicit id in its recorded input. Step/plan/module-version identity is not guessed.
-- `GET .../conversations/{id}/modules` returns current configured server names with their last recorded discovery in this conversation: NOT_OBSERVED, LISTED or UNAVAILABLE, observation time/run, actual listed tool names and the subset offered after name conflicts. No command, environment or credential is exposed. Historical discovery is not current reachability, proof of installation, invocation, consumption or scientific validity; after configuration changes a new run must discover tools again. Older ledgers without discovery events remain NOT_OBSERVED; notices are not parsed or backfilled into claims.
-- A module's MCP `structured_content` is retained alongside the bounded text without reinterpreting owner fields, including returned errors, evidence and explicit Memory-use records. Oversized structured values use the ledger's explicit omitted/head marker. Existing event bounds can also omit an oversized combined output; omitted content is never reconstructed. Non-text MCP content remains explicitly not shown. No report binding, numerical check, Memory usage decision or scientific verdict is implemented in Web.
-- These routes reuse existing service authentication, exact conversation/workspace checks and no-store responses. Reads neither invoke scientific tools nor access Core record files. Configured paths and this service's credentials are removed from output, including credential echoes in JSON keys.
+### 8.1 Interfaces Web needs
+
+| Interface | Input | Output / semantics |
+|---|---|---|
+| `start` | `{project_root, cell_id, conversation_id?, request_id?, user_message (verbatim), attachments[{path inside the Project}], route?}` | `{run_id, conversation_id}`. Without `request_id` the Runner performs begin + link (the `bh begin` semantics; it derives `link_op_id`, G14). With `request_id` it starts from `science_now(request_id)` |
+| `continue` | `{run_id or conversation_id, user_message?}` | New run_id. User text goes through Core's `prompt` hook; mainline amendment confirmation (`确认主线 A#`) can only come from there |
+| `interrupt` | `{run_id}` | Ends the current turn as `INTERRUPTED`; the request stays OPEN and is not a delivery; an in-flight side-effecting tool call is recorded `OUTCOME_UNKNOWN` and not replayed |
+| `events` (SSE or WebSocket) | `run_id` or `conversation_id`, `Last-Event-ID` resume | §8.2; monotonic `seq` and `ts` |
+| `ledger` (read-only) | conversations, messages, runs, invocations, filter by `request_id` | §8.3; paginated; same id space as events |
+| `info` | — | Version, available route names, tool-catalogue summary (from Hub `tools/list` and Core MCP) |
+
+### 8.2 Events (minimum set)
+
+`run.started{run_id, conversation_id, cell_id, request_id?}` · `user.message{text}` · `model.request{route, model}` · `model.delta{text}` · `model.response{usage}` · `tool.call{call_id, tool, server(core|hub), args}` · `tool.result{call_id, is_error, meta(bioharness/hub…), result_ref}` · `core.state{request_id, phase, action, must_not_stop, anchor, plan_version?}` (after every Core call) · `link.pending{request_id, link_op_id, reconcile_argv}` · `hook.result{event, outcome: none|context|block|HOOK_FAILED, exit_code}` · `stop.blocked{reason verbatim}` · `stop.no_progress{since_seq, evidence}` · `run.waiting_user{kind: QUESTION_FOR_USER|ask}` · `run.ended{reason: COMPLETED|DELIVERED|INTERRUPTED|NO_PROGRESS|HOOK_FAILED|ERROR, request_open: bool}` · `error{code, message, owner}`.
+
+The minimum set does not yet name delegation events; their shape is agreed with the Runner owner under O-1, and Web displays whatever batches and child progress the Runner records.
+
+### 8.3 Ledger fields (read-only)
+
+conversation `id, project_root, cell_id, created_at, title`; message `id, conversation_id, role, text (user text verbatim), ts`; run `id, conversation_id, request_id?, started_at, ended_at, end_reason, route`; invocation `id, run_id, tool, server, identity (_meta), args verbatim, started_at, ended_at, is_error, result verbatim or reference`; core_call `invocation_id, request_id, response verbatim`. The core_call records also give the Evidence view its submit receipts for the current conversation (partly easing G20). No private model reasoning is stored.
+
+### 8.4 Stop semantics (Core R5-H)
+
+1. When a model turn ends naturally, the Runner calls Core `hook stop` (the session is bound by `post-tool`; the tool response must contain `request_id`, G37).
+2. `{"decision":"block"}` is returned on every call while `must_not_stop=true`. The Runner then checks for **factual progress** in its ledger since the previous block: at least one successful Core write (`science_plan`/`submit`/`deliver` with `ok:true`) or one successful non-Core tool call. With progress, it continues with the block `reason` as context; without progress it emits `stop.no_progress` and ends the run as `NO_PROGRESS` with the request OPEN, and the UI asks the user for direction. No count or duration cap (Core has removed `MAX_STOP_BLOCKS`; Web forbids artificial quotas). Fact-based no-progress detection lives in the Runner (G36), not in Web.
+3. Empty output with exit 0 → normal end.
+4. `HOOK_FAILED` (stdout `{"ok":false,"error":{"code":"HOOK_FAILED",…}}`, exit 1) → `hook.result` and `run.ended{HOOK_FAILED}`; Web surfaces the message verbatim (e.g. `REQUEST_UNREADABLE … preserve its state file and restore it before retrying`). No replay, no assumption of delivery, no assumption that side effects did not happen.
+5. After `interrupt` the continue branch of the stop hook is not taken; the state is `INTERRUPTED` and the request stays OPEN.
+
+All four behaviours (block while `must_not_stop`, release after delivery, `HOOK_FAILED` exit 1 on an unreadable request) were observed in the simulation (sim 10c, 11c, 10d).
+
+### 8.5 Requirements carried to the Runner owner
+
+These were Web host rules while Web ran the loop; they now bind the Runner and Web checks them only through what the Runner records: verbatim user text into Core intake and the `prompt` hook; explicit `request_id` on every continuation and mutation; never blindly replay `science_begin`, a mutating Core call, a side-effecting tool or a submission after an ambiguous response (refresh with `science_now`, reconcile, record UNKNOWN); browser/SSE disconnect is not cancellation; cancellation requested is distinct from cancellation confirmed; tools only from explicitly configured, documented adapters (no arbitrary shell, filesystem or network access); untrusted content cannot override Core or application rules; delegation keeps reviewed child-tool allowlists, one child layer and parent-only Core mutations; the Hub tool-identity pinning in [roadmap §2.5](plans/2026-12-10-web-visualization-rebuild.md#25-hub-consumer-identity-condensed-from-v2-181-t8-a); and no artificial request/token/turn/time/byte caps.
+
+### 8.6 Candidate implementation facts (sim 17a)
+
+`Agent(FunctionModel)` + `MCPToolset(bioharness-host mcp --workspace)` + `MCPToolset(bh-hub --transport stdio)` listed 13 tools and completed real round trips. Missing: ledger persistence, event sequence and resume, hook calls, interrupt, no-progress detection, uuid5 op_ids. It needs `pydantic-ai-slim[mcp]==2.75.0` (fastmcp), which model-api does not declare (G58); `MCPServerStdio` is gone in that version and `MCPToolset` must be used.
+
+## 9. Persistence and data authority
+
+| Data | Authority |
+|---|---|
+| Request, plan, submission, review, delivery | Core workspace records via the public Host interface |
+| Project, Cell, T3 records, handoff, Cell → Request ownership | Projects store |
+| Module installations, bindings, configuration, model routes, secrets | Modules Manager |
+| Memory content and usage feedback | Memory module store |
+| Conversations, runs, invocations, events | Runner ledger |
+| Scientific files and results | Configured project/HPC/data locations |
+| Scan roots, current Project, layout | Web UI preferences |
+
+Web keeps no scientific database and no run ledger. A visual graph is a projection; every node and edge carries an owner source or an explicit unknown status. Do not add a database, graph/vector database, queue or scheduler without a demonstrated requirement and an explicit architecture decision. Large data stays where it is configured; previews are bounded and disclosed.
+
+## 10. Refresh, realtime and legacy implementation notes
+
+### 10.1 Refresh path
+
+HTTP for user actions; SSE for invalidation. The BFF reads owner snapshots, sends "owner X changed, re-read" events on `/api/workspaces/{ws}/stream`, and passes Runner events through. Projects lists are polled (30 s while open, G45); Core `now` responses are hashed per explicit request (G21); the capability catalogue refreshes every 5 minutes or on `hub_generation` change; Runner events arrive by push. An event is never proof of a change by itself: the UI re-reads the owner, shows the last successful snapshot and its age, and marks stale or disconnected state.
+
+### 10.2 Execution lifecycle
+
+Long operations, recovery, UNKNOWN outcomes and cancellation are Runner responsibilities (§8.5). Web shows what the Runner reports and re-reads Core after reconnect; it never infers that a remote job is still running or finished.
+
+### 10.3 Legacy: implemented read side (historical W1)
+
+> **Legacy — partially removed in rebuild phases W4/W6.** Describes code at `f5019a8`. The Governance views below (`tree`, `context`, `routes`, `evidence`) and the `open` view are retired as the organization model (D-5) and remain only for historical scoped requests until W4 replaces them. The evidence endpoints, authentication and SSE invalidation stay. Replacement design: §4–§5 and the [roadmap](plans/2026-12-10-web-visualization-rebuild.md).
+
+- `GET /api/workspaces/{workspace}/views/{view}` returns one snapshot. Views: `now` (Core science_now for an exact request_id), `open` (the open requests Core names when science_now is asked without a request_id; never a selection), and Governance `tree`, `context`, `routes`, `evidence`. Each CLI runs with fixed argv, no shell, and a reduced environment (no service token, no provider credential, no inherited `BIOHARNESS_*` override). Core is not called for a workspace whose `.bioharness` state directories do not all exist, because the Core CLI would create them.
+- A snapshot carries service, workspace, view, selector, owner and interface, observation time, the owner's data or refusal, the owner's version where exposed, and an opaque content digest that answers "same or different", never "newer".
+- `GET /api/workspaces/{workspace}/evidence-preview` takes the exact recorded anchor, resolves it (currently through Governance), and reads the recorded file only inside a configured root and outside any Core state directory, re-checking the opened file. It reports recorded-reference match, Core snapshot integrity and current-file match as three separate facts; bounded text only, 64 MiB direct-hash bound.
+- `GET/HEAD /api/workspaces/{workspace}/evidence-content` and `GET /api/workspaces/{workspace}/evidence-table` extend the same boundary to byte-range verified PDF/image/code/HTML delivery (`206`, `ETag`/`If-Range`, `409 EVIDENCE_CONTENT_DRIFT`, HTML forced to `text/plain`) and bounded CSV/TSV pagination (`total_rows: null` when truncated, `sort_scope: "loaded_rows_only"`).
+- `GET /api/workspaces/{id}/evidence-history` (Governance 0.1.3 `include_content`) returns saved historical UTF-8 text for scoped requests, verified against the recorded SHA-256 and never replaced by the live file.
+- Every data route requires the access token (bearer header or HttpOnly session cookie).
+
+### 10.4 Legacy: native runtime (historical W2)
+
+> **Legacy — removed in rebuild phase W6.** The in-repository model/tool loop (`runtime.py`, `ledger.py`, `provider.py`, `subagents.py`, `model_config.py`) and its conversation/run routes still exist at `f5019a8` but are no longer the architecture. Their description is in Git history (`git show f5019a8:docs/architecture.md`, §10.4). The replacement is the Runner boundary in §8.
+
+### 10.5 Legacy: module observations and common inspectors (historical W3)
+
+> **Legacy — data source replaced in rebuild phase W6.** The routes below read the Web technical ledger, which is deleted with the native runtime. The inspector UI is kept and re-pointed at the Runner ledger (§8.3) and Hub catalogue (§5.8).
+
+- `GET /api/workspaces/{workspace}/conversations/{id}/invocations?limit=50&before=CURSOR` returns newest-first recorded operations with context, operation/run id, kind, tool/model name, server name, timing, observed state and redacted input/output/error; cursor pagination restarts from the new boundary after a stream reset.
+- Payloads join by exact operation identity, not tool name; an operation without a recorded start or answer keeps null fields; restart leaves in-flight outcomes UNKNOWN.
+- `GET .../conversations/{id}/modules` returns configured server names with their last recorded discovery (NOT_OBSERVED, LISTED, UNAVAILABLE); historical discovery is not current reachability, installation, use or validity.
+- MCP `structured_content` is retained without reinterpretation; omitted oversized content is marked, never reconstructed.
 
 ## 11. Technology direction
 
-[W0 integration and reuse audit](audits/w0-integration-review.md) records exact pinned source references, public-contract observations, reuse limits and remaining checks.
-
-| Layer | Selected direction | Implementation boundary |
+| Layer | Selected direction | Boundary |
 |---|---|---|
-| Frontend | Complete pinned LibreChat React/Vite frontend and selected dsh-context presentation | R2 accepted in source; maintain donor React 18 baseline, host-only adaptation and verified behavior |
-| Scientific graph and tree | React Flow + Dagre for plan dependencies; rc-tree for Governance navigation | Mature interaction/layout implementations only; multiple predecessors, no Agent ancestry substitution, no graph editing or tree reparenting |
-| State and refresh | Donor React Query/routing adapted to BioHarness HTTP/SSE and cache isolation | Source snapshots remain authoritative; no parallel query store or donor scientific runtime |
-| Conversation UI | Complete LibreChat message/composer surfaces on a separate primary route | Adapt existing host/provider seams to server-recorded events and native HITL; no upstream Agent execution or client-owned transcript |
-| Artifact/evidence view | Donor list/detail surfaces; AG Grid Community for complex tables, PDF.js generic viewer for PDF, donor Monaco/image views | Exact evidence anchors, bounded safe previews and drift disclosure; no new grid, document viewer or active artifact runtime |
-| Backend | Python 3.12+ + FastAPI | Core public CLI read first; documented MCP/CLI/API tools |
-| Model API | Existing thin direct provider adapters and server-side model configuration | Live Core task-type acceptance recorded in R2; no model-specific scientific authority or additional Agent runtime |
-| Streaming | HTTP snapshots + shared SSE invalidation; SSE conversation event log | Connection independent of operation lifetime; refetch authoritative state |
-| Persistence | Existing Core/Module stores; no W1 database; W2 local SQLite technical ledger | Durable operation/conversation association only, not scientific state |
-| Desktop | Tauri client connecting to remote service | Deferred until Web acceptance |
+| Frontend | Pinned LibreChat v0.8.9 application with selected dsh-context presentation | Reuse matrix in [roadmap §2.3](plans/2026-12-10-web-visualization-rebuild.md#23-reuse-selection-matrix-condensed-from-v2-175-binding); host-only adaptation |
+| Graphs and tree | React Flow + Dagre for the Project canvas and plan DAG; rc-tree for sidebar navigation | No graph editing, reparenting or custom layout |
+| State and refresh | Donor React Query and routing over BFF HTTP + SSE | Owner snapshots stay authoritative |
+| Conversation UI | LibreChat message/composer surfaces bound to Runner events | No client-owned transcript, no upstream Agent execution |
+| Evidence | AG Grid Community, PDF.js generic viewer, donor Monaco and image views | Exact anchors, bounded previews, drift disclosure |
+| Backend | Python 3.12+ / FastAPI thin BFF | Owner libraries/CLIs/HTTP only; no model calls |
+| Persistence | Owner stores; Web UI preferences only | No scientific or run database in Web |
+| Desktop | Thin Tauri client over the same remote API/SSE | Deferred |
 
-Use pinned application source as the UI foundation and preserve upstream licensing and modification notices. The owner superseded the earlier component-only policy on 2026-11-27. Source inspection does not establish package/build or browser acceptance: dsh-context relies on Harness services and its module loader, so port its presentation into the adopted Web application while replacing host/data seams. Preserve the accepted R2 backend, model configuration, recovery and provider failure behavior. Retain the verified UI-only build and browser behavior against the BioHarness service, without LibreChat business-backend calls, donor database or execution services. Do not introduce another execution framework, transcript authority or scientific database. Version differences, disagreement and missing or adverse advisory reviews are displayed without creating task stops. When material scientific choices require resolution, present the alternatives and ask the user through the existing native input/HITL boundary; unaffected authorized work continues. Exact evidence verification, identity isolation and ambiguous-mutation reconciliation constrain only the affected operation, not unrelated research. Keep remaining work in the sole roadmap §17.3 and fixed R2 acceptance in §17.4–17.5.
+Preserve upstream licences and modification notices. Do not introduce another execution framework, transcript authority or scientific database.
 
 ## 12. Desktop strategy and remote topology
 
-The default product topology is a remote Linux BioHarness service with Browser and later Tauri Desktop clients. Core, Modules, research data and external compute may reside in configured service-side workspaces and compute locations. The user interface uses authenticated application APIs and SSE with an explicit service/workspace/request identity; a client filesystem path is not a server filesystem path. Evidence previews resolve only authorized server-side references. A shared mount or different Git worktree is not automatically the same canonical workspace.
-
-Desktop reuses the same frontend and backend contracts. A local sidecar or hybrid mode is optional only after a real requirement is demonstrated; it must not fork the scientific workflow or tool runtime. The remote topology and workspace addressing are fixed; R4 covers packaging readiness, native integration and multi-device validation. Host selection, authentication and deployment parameters are verified rather than assumed.
+The default topology is a remote Linux service with Browser and later Tauri clients. Owners, research data and compute live in configured service-side locations. The UI uses authenticated APIs and SSE with explicit Project/Cell/Request identity; a client path is not a server path; evidence resolves only authorized server-side references. Desktop reuses the same frontend and BFF; a local sidecar only after a demonstrated need.
 
 ## 13. Non-goals
 
-Not part of the initial V2 implementation: a new Core API or scientific domain model; a replacement for Project Governance or Memory; a new scientific Module Registry; a generic low-code workflow editor; a universal multi-agent framework; an independent scientific planner competing with Core; a new graph/vector database by default; a full JupyterLab or Galaxy replacement; a new HPC scheduler; collaborative multi-user editing; automatic publication or scientific claim promotion; Desktop-first implementation.
+Hosting a model/agent loop or subagent orchestration in Web; a new Core API or scientific domain model; a replacement for Projects, Memory or Manager; a module registry; a second organization tree; a generic workflow editor; a new graph/vector database by default; a full JupyterLab or Galaxy replacement; an HPC scheduler; collaborative multi-user editing; automatic publication or claim promotion; Desktop-first implementation.
 
 ## 14. Source references
 
-These projects and papers are design references, not dependencies or instructions to copy their complete architectures.
-
-- [Galaxy](https://galaxyproject.org/) and Goecks et al., Genome Biology 2010, [doi:10.1186/gb-2010-11-8-r86](https://doi.org/10.1186/gb-2010-11-8-r86): reproducible analysis histories, workflow authoring and dataset provenance.
-- [AiiDA](https://www.aiida.net/) and [AiiDA-WorkGraph](https://github.com/aiidateam/aiida-workgraph): process/data provenance, workflow graphs, remote execution and recovery. The WorkGraph GUI is evolving; treat it as a reference, not an assumed production dependency.
-- [JupyterLab](https://github.com/jupyterlab/jupyterlab): multi-panel scientific work environment and inspection patterns.
-- [React Flow](https://reactflow.dev/), [Dagre](https://github.com/dagrejs/dagre) and [ELK](https://github.com/kieler/elkjs): interactive graph rendering and layout.
-- [grow-me](https://github.com/Trunks820/grow-me), reviewed by Modules at commit 52176cfce7f8038883129076c5d0a13a634e2bd9, MIT: research-tree interaction reference. Preserve attribution and license if code is reused.
-- [Research Workflow Studio](https://github.com/BorgDiven/research-workflow-studio), [Research Deck](https://github.com/RickWayne1125/research-deck) and [Hypothesis Atlas](https://github.com/widsith-ai/hypothesis-atlas): emerging research-workspace references. Audit source quality, maintenance and licenses before copying code.
-- Ghareeb et al., “A multi-agent system for automating scientific discovery,” Nature 2026, [doi:10.1038/s41586-026-10652-y](https://doi.org/10.1038/s41586-026-10652-y): iterative hypothesis generation, experimental analysis and feedback. Borrow the research-loop framing, not the requirement to deploy external agents.
-- Qu et al., “BiomniBench: Process-level Evaluation of LLM Agents for Real-world Biomedical Research,” 2026 preprint, [doi:10.64898/2026.05.12.724604](https://doi.org/10.64898/2026.05.12.724604): process-level evaluation dimensions and task-specific rubrics; treat as a preprint.
-- [Vercel AI SDK](https://github.com/vercel/ai) and [Tauri](https://tauri.app/): optional UI streaming and later Desktop packaging references. Neither requires deployment on Vercel.
+Design references, not dependencies: [Galaxy](https://galaxyproject.org/) (Goecks et al., Genome Biology 2010, [doi:10.1186/gb-2010-11-8-r86](https://doi.org/10.1186/gb-2010-11-8-r86)); [AiiDA](https://www.aiida.net/) and [AiiDA-WorkGraph](https://github.com/aiidateam/aiida-workgraph); [JupyterLab](https://github.com/jupyterlab/jupyterlab); [React Flow](https://reactflow.dev/), [Dagre](https://github.com/dagrejs/dagre) and [ELK](https://github.com/kieler/elkjs); [Tauri](https://tauri.app/). Ghareeb et al., Nature 2026, [doi:10.1038/s41586-026-10652-y](https://doi.org/10.1038/s41586-026-10652-y) and Qu et al., BiomniBench preprint, [doi:10.64898/2026.05.12.724604](https://doi.org/10.64898/2026.05.12.724604) inform research-loop framing and process-level evaluation; evaluation authority stays with BioHarness-Eval.
 
 ## 15. Architecture change rule
 
-A proposed change identifies which existing authority owns the data or behavior, why its public contract is insufficient, and whether the change belongs in Web, Core, Modules or Eval. Do not add a new state machine, database, registry, execution framework or scientific abstraction solely to simplify the frontend.
+A proposed change names the owner of the data or behaviour, why its public contract is insufficient, and whether the change belongs in Web, Core, Modules, Projects, the Runner or Eval. Do not add a state machine, database, registry, execution framework or scientific abstraction to simplify the frontend. Record decisions in the [active roadmap](plans/2026-12-10-web-visualization-rebuild.md).

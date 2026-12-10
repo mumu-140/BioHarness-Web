@@ -1,0 +1,1 @@
+{"request_id":"sci-20261210-9d99f7","step_id":"prior","status":"DONE","summary":"文献模块不可用，已把缺口写入局限；方法选择（Welch t + Mann-Whitney + Cohen d）基于通用统计知识与 Statistics 模块指南。","evidence":[{"text":"Statistics guide: define statistical unit, groups, comparator before testing; store each metric as a structured result record.","source":"statistics-011 STATISTICS_AGENT_GUIDE.md"}]}

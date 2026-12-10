@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "error": {
+    "code": "REQUEST_UNREADABLE",
+    "message": "request 'sci-20261210-9d99f7' is not valid JSON; preserve its state file and restore it before retrying"
+  }
+}

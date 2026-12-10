@@ -1,0 +1,1 @@
+{"ok": false, "error": {"code": "REQUEST_NOT_LINKED", "message": "exact Core Request is not linked to any Cell here", "request_id": "sci-nope", "project_root": "<sim-root>/ws/tf-peptide-motif"}}

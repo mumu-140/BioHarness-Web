@@ -2,7 +2,7 @@
 
 # BioHarness-Web 测试与验收规范
 
-本文件仅约束 **BioHarness-Web** 的测试与验收入口，不修改 Core/Modules/Eval 的职责。它是测试执行规范，不是另一份产品路线图；唯一产品路线仍在 `docs/plans/2026-11-25-research-workspace-v2.md`，R4.1 的实施与验收证据仍记录在既有 R4.1 计划。
+本文件仅约束 **BioHarness-Web** 的测试与验收入口，不修改 Core/Modules/Eval 的职责。它是测试执行规范，不是另一份产品路线图；唯一产品路线为 `docs/plans/2026-12-10-web-visualization-rebuild.md`；已取代的 V2 与 R4.1 计划及其验收证据保留在 Git 提交 `f5019a8`。
 
 ## 1. 无人为配额，无静默截断
 

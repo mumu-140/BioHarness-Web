@@ -1,0 +1,10 @@
+{
+ "content": [
+  {
+   "type": "text",
+   "text": "Upstream connection failed; call outcome may be unknown; do not automatically retry"
+  }
+ ],
+ "isError": true,
+ "resultType": "complete"
+}

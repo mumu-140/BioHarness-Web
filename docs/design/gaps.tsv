@@ -1,0 +1,63 @@
+id	journey_step	need	owner	status	evidence	proposed_minimal_ask	blocks
+G01	1 建项目	新目录/已有目录初始化 Project，并给出入口 Cell	Projects	FOUND	BioHarness-Projects/src/bioharness_projects/cli.py:71 init；sim 01-init	—	W3
+G02	1 建项目	init 冲突的类型化错误（已是项目/嵌套/包含）用于表单提示	Projects	FOUND	sim 01b-init-again ProjectExists、01c-init-nested NestedProject；cli.py:42 _errors	—	W3
+G03	1 建项目	init 的 op_id 要可重放（Web 重试不重复建库）	Projects	FOUND	cli.py:71 --op-id；docs/architecture.md §4 op_id 规则	—	W3
+G04	2 打开/发现	多根扫描发现 Project	Projects	FOUND	store.py:1014 ProjectStore.discover(roots)（库）；CLI 仅单根 cli.py:193；sim 02a/02e	—	W1
+G05	2 打开/发现	扫描根列表的持久化（谁保存）	Web	FOUND	projects-summary.md §2：Projects 不保存，scope=user，由调用方保存	Web 用户设置自持（非科学数据）	W1
+G06	2 打开/发现	任意子目录定位到 Project 根	Projects	FOUND	cli.py:186 locate；sim 02b-locate	—	W1
+G07	2 打开/发现	被复制/移动的 Project 打开失败要能解释	Projects	WORKAROUND	sim：cp -a 后 begin 报 InvalidProject “Project root binding differs from the actual canonical root”（18a 首次尝试，见 SIMULATION 失败与绕行）	错误类型目前是通用 InvalidProject；最小请求：给出专用错误码 RootBindingMismatch（可选）	W1
+G08	3 进入入口 Cell	读取进入上下文（Intent、最后交接原文、损坏记录、workdir）	Projects	FOUND	store.py:1136 enter / cli.py:200；sim 03a-enter、12c	—	W2
+G09	3 进入入口 Cell	创建后修改 Cell 问题/目的/范围（“设置问题”）	Projects	MISSING	projects-summary.md §2 表：Intent/名称/workdir 均“不能修改”；store.py 无 update 接口（sim 03b 旁 grep 仅 set_capability_refs）	Projects 裁定二选一：(a) 维持不可变，Web 只读展示，新问题=新 Cell 或新 Request；(b) 增加只追加的 Intent 修订（保留历史）。Web 不得自造	W2(仅文案)
+G10	3 进入入口 Cell	expected_delivery 只能经库写入	Projects	WORKAROUND	projects-summary.md §2：CLI 未暴露	BFF 用库 API 写；或 Projects 在 init/cell create 增加 --expected-delivery	W3
+G11	3 进入入口 Cell	Cell 能力引用整体替换	Projects	FOUND	cli.py:208 cell capabilities；sim 03b	—	W3
+G12	4 开始 Core 请求	原话 science_begin + 返回真实 request_id	Core	FOUND	bioharness-host call science_begin（bh 内部 consumer_cli.py:94）；sim 04c-bh-begin	—	W6
+G13	4 开始 Core 请求	begin 与 Cell 登记的一体化编排（不盲重放）	Modules(integration)	FOUND	consumer_cli.py:82 _begin、:108 LINK_PENDING；sim 04c、18a	—	W6
+G14	4 开始 Core 请求	link_op_id 可由调用方从“会话+轮次+动作”派生（崩溃重试得同一 op）	Modules(integration)	MISSING	consumer_cli.py:99 link_op_id = uuid4()，无入参	bh begin 增加可选 --link-op-id（UUID）；Runner/BFF 用 uuid5 派生	W6
+G15	5 关联请求	Request→Cell 登记、幂等、他 Cell 冲突报错	Projects	FOUND	cli.py:225 request link；sim 05b 幂等、13d RequestOwned	—	W3
+G16	5 关联请求	LINK_PENDING 对账（先查 operation 再用同一 op_id 重登）	Projects	FOUND	cli.py:167 operation；sim 18b ABSENT → 18c 同 op_id 重登 → 18d COMMITTED	—	W6
+G17	5 关联请求	某 Cell 的 Request 列表与状态	Projects+Core	WORKAROUND	CellManifest.request_ids（sim 13f）+ 逐个 bioharness-host now <id>（sim 05f，约 173 ms/次，sim 19-latency）	无需新接口；BFF 并发读取并缓存。Core 不提供 workspace 级 request 列表（AGENTS 禁止新增 Agent 面调用）	W4
+G18	5 关联请求	不传 request_id 时 Core 会隐式挑一个请求	Core	FOUND	kernel.py:239 now(allow_single=True)；sim 05g、14g（选中最新开放请求）	Web/Runner 规则：每次调用都显式传 request_id	W4
+G19	6 计划	当前计划、步骤、主线、下一步 call	Core	FOUND	science_plan 返回 plan_version/plan_review/mainline/anchor（sim 06a）；science_now 返回 plan/step/progress（sim 05f）	—	W4
+G20	6/8/9 工作流与证据	请求完整历史：plan_history、全部 submissions（每次 attempt 的证据 id/sha/评审）、deliveries；交付后仍可读	Core 或 Modules(project-governance)	MISSING	交付后 science_now 无 progress/submissions（sim 14h-now-delivered-full keys）；project-governance evidence 对无 scope 请求报 “Unknown scoped request”（sim 15b；view.py:473）；Projects 模式下新请求按规定不带 scope（Projects AGENTS §2）	二选一并由 owner 裁定：(a) project-governance 增加只读 request 视图并允许无 scope 请求的 evidence 读取（不改 Core）；(b) Core Host CLI 增加只读 show <request_id>（非 MCP 工具，不是第 6 个 Agent 调用）。Web 不读 .bioharness/requests	W4
+G21	6 计划	Core 请求变化检测（revision/updated_at）	Core	WORKAROUND	science_now 输出无 revision（sim 14h keys）；请求文件内有 revision 但属私有	BFF 对 now 响应做哈希比对并按需轮询；Runner 事件触发失效	W4
+G22	7 模块调用	工具目录、模块不可用原因与身份	Modules(Hub)	FOUND	Hub tools/list _meta：bioharness/tool-identities、unavailable-details（sim 07l-hub.list.json）	—	W5
+G23	7 模块调用	上游不可用时 tools/call 只返回文本，无结构化错误码	Modules(Hub)	MISSING	sim 07l：literature_search → isError, text “Upstream connection failed; call outcome may be unknown…”，无 _meta 错误码	Hub 在 tools/call 错误结果 _meta 中附 bioharness/unavailable-details 同结构的 code（UPSTREAM_UNAVAILABLE/OUTCOME_UNKNOWN）	W6
+G24	7 模块调用	Statistics 只提供 CLI（render/verify），无 MCP	Modules(Hub)	FOUND	/management/v1/cli-bindings 列出 argv（sim 07m-mgmt-cli-bindings）；sim 07n/07o PASS	Runner 用 cli-bindings 的 argv 执行；Web 只展示结果	W6
+G25	7 模块调用	长期运行的 Hub HTTP + 分离的 mcp/management token	Modules(Hub)	FOUND	hub.py:957-960 management 路由、:1087 token 隔离；sim 07m（错 token 401）	—	W5
+G26	7 模块调用	Memory 0.1.0/0.1.1 Manifest 固定的源码 revision 不在仓库历史中，无法从源码沙箱安装	Modules	MISSING	git cat-file 46bebe5536…/58c482f9… 失败（见 SIMULATION 失败与绕行）；沙箱改装 0.0.6	发布方推送对应 revision/tag 或在 Manifest 中改为可达 revision	W5(沙箱夹具)
+G27	7 模块调用	安装失败时错误不透明（只有 RuntimeError）	Modules(Manager)	MISSING	sim 07a 首次：stderr “module management failed: RuntimeError”；真实原因（uv 平台标签不匹配）需直接调库才看到（releases.py:193）	bh-mod install 失败时在 JSON 错误中附 owner 工具退出码与 stderr 尾部（脱敏）	W5
+G28	8 证据	证据文件预览：读活文件并校验 sha256	Web(展示)	WORKAROUND	Web evidence.py:289 open_verified_snapshot（现有）；Core 仅返回 recorded.evidence[id,sha256,bytes]（sim 09d）	保留现有校验逻辑；历史快照读取依赖 G20	W4
+G29	8 证据	证据越界的明确错误与允许根	Core	FOUND	sim 09b EVIDENCE_OUTSIDE_ROOTS（含 allowed_roots、fix）	—	W4
+G30	9 评审	每次提交的评审、未决关切、交付披露	Core	FOUND	sim 09a recorded.review、open_concerns；11a review_summary/disclosure	—	W4
+G31	9/14 Core 设置	受 Manager 托管的工作区里改 advisor/evidence_roots 的写路径	Modules(Manager)	WORKAROUND	manager.py:126 _core_document 只认 resources/advisor/evidence_roots；用户值来自 user-overrides.toml，经 bh-mod apply 渲染（sim 08d、16l）	最小请求：bh-mod 增加 core-config set/show（写 user-overrides.toml 并 apply，带 expected-generation）；在此之前 BFF 不直接写该文件	W5
+G32	9/14 Core 设置	直接编辑受托管 config.toml 会造成 config_drift，后续 apply/set-enabled 全部被拒	Modules(Manager)	FOUND	sim 08b config_drift=true、08c “generated configuration or binding drift; reconcile manually”	Settings 必须禁止直接写 config.toml；status.workspace.config_drift 必须显示	W5
+G33	14 Core 设置	未被 Manager 托管的工作区：Core 配置没有写接口	Core	MISSING	bioharness-host 只有 init（O_EXCL 模板，已存在不覆盖）：sim 16m/16n；core-summary.md §2	裁定：(a) 要求所有 Web 工作区先由 Manager adopt（推荐，不动 Core）；或 (b) Core 提供只写自身配置的 CLI（Core AGENTS 限制新增功能，需 owner 批准）	W5
+G34	10 交付	FINAL/PARTIAL/QUESTION_FOR_USER/ABANDONED 交付与披露原文	Core	FOUND	sim 11a delivered/disclosure/review_summary	—	W4
+G35	10 交付/Runner	Stop：must_not_stop 时每次 block；HOOK_FAILED exit 1	Core	FOUND	hooks.py:200 stop；hooks.py:251 HOOK_FAILED；sim 10c block、11c 交付后放行、10d HOOK_FAILED	—	W6
+G36	10 交付/Runner	基于事实的无进展判定、续跑、打断后保持 OPEN	Runner	MISSING	Core 已删除 MAX_STOP_BLOCKS（core-summary.md §4.1）；Runner 未裁定	Runner 提供 stop.no_progress 事件与判定依据（见 DESIGN §4）	W6
+G37	10/13 Runner	post-tool 绑定会话：tool_response 必须含 request_id	Core	FOUND	hooks.py:168-183；sim 10b 首次无 tool_response 时未绑定、stop 无输出	Runner 把 Core 工具原始响应传入 post-tool	W6
+G38	11 交接/T3	写 T3 与交接指针	Projects	FOUND	cli.py:136 record --handoff；sim 12a/12b/12c	—	W3
+G39	11 交接/T3	读取任意 T3 原文（非交接）	Projects	WORKAROUND	store.py:1125 read_record 仅库；CLI 无对应命令；sim 14d 库读取成功	BFF 进程内用库读取；最小请求：bh-project record show <cell> <record> <sha>	W2
+G40	11 交接/T3	记录列表的元数据（时间、标题、是否交接）	Projects	MISSING	RecordRef 只有 cell_id/record_id/sha256（sim 12c record_refs）	在 RecordRef 或只读视图中提供 saved_at（及可选 title/kind）；否则 Web 只能读正文首行	W2
+G41	12 子 Cell	创建子 Cell，op_id 重放幂等	Projects	FOUND	cli.py:102；sim 13a/13a2 同 uuid5 返回同一 Cell	—	W3
+G42	12 子 Cell	Cell 图的边（parent 实线 / ref 虚线）	Projects	WORKAROUND	无 CLI 输出边；cell_graph() 只有 parent（sim 13g）；store.py:185 derived_edges 是未导出的模块函数；sim 13h 从 cell list 推导成功	最小请求：cell list 附 edges，或新增只读 graph 命令/导出 derived_edges	W2
+G43	12 子 Cell	子 Cell enter 不含其引用的父交接原文	Projects	WORKAROUND	sim 14b handoff_text=null（链接的是父 Cell 的交接记录）	BFF 对 ref 记录逐条 read_record（依赖 G39）	W2
+G44	12 子 Cell	link 错误信息有误导（已链接记录再用错 sha 时报 duplicate）	Projects	WORKAROUND	sim 13e InvalidProject “duplicate record reference”	UI 显示原文；可选：Projects 先校验 sha 再报重复	W3
+G45	2/12 刷新	Project/Cell 变化通知	Projects	WORKAROUND	projects-summary.md §3：无推送/游标；CLI cell list 约 310 ms，库 list_cells 约 1.6 ms（sim 19-latency）	BFF 进程内库轮询+哈希，SSE 只推失效	W1
+G46	13 恢复	按真实 request_id 恢复：Cell 上下文 + Core 状态	Modules(integration)	FOUND	consumer_cli.py:118 _resume；sim 14a；未登记→REQUEST_NOT_LINKED sim 14c	—	W6
+G47	14 模型路由	列出全部路由（脱敏）	Modules(Manager)	MISSING	bh-mod 只有 model-route（写单条）与 model-route-check（读单条）：manager.py:1729/1742；无 list	bh-mod model-route-list：返回 [{route,kind,protocol,model,limits(键名),fallback}]，不含 base_url/key	W5
+G48	14 模型路由	删除路由；写 headers/fallback/options	Modules(Manager)	MISSING	modules-summary.md §2.1：这三项只能手工编辑 TOML；无 delete	bh-mod model-route-delete；headers/fallback/options 是否开放由 Modules 裁定，未开放前 Web 只读	W5
+G49	14 模型路由	写路由与密钥（不经浏览器回显）	Modules(Manager)	FOUND	sim 16a secret-stdin（返回 secret_ref）、16b model-route、16c model-route-check（无 base_url/key）	—	W5
+G50	14 模型路由	个人路由提交（consumer）	Modules(Hub)	FOUND	hub.py:990 /consumer/v1/model-route；modules-summary.md §2.2：DEFERRED/DISABLED	Web 只显示“未启用”	W5
+G51	14 模块启停	set-enabled/unbind 需先排空并停止 Hub，没有排空接口	Modules(Manager/Hub)	MISSING	manager.py:325 “workspace Hub is running; drain and stop it at a session boundary”；sim 16f	Hub management 增加 POST drain（或 bh-hub --drain），返回排空状态；在此之前 Settings 提示管理员停 Hub	W5
+G52	14 模块启停	乐观锁 generation	Modules(Manager)	FOUND	sim 16h “workspace generation differs; refresh status”；16g/16i 成功	—	W5
+G53	14 模块配置	configure 前必须先有带 config_ref 的 binding	Modules(Manager)	FOUND	sim 07f 首次 “expected one binding with a config reference”；07h apply 后成功	UI 按顺序引导	W5
+G54	14 模块配置	show-config 脱敏视图	Modules(Manager)	FOUND	manager.py:1105；sim 16e	—	W5
+G55	14 模块配置	apply 相同 binding 仍递增 generation（非幂等）	Modules(Manager)	WORKAROUND	sim 16l→16l2 generation 5→6	BFF 写前比对 binding 哈希，相同则不调用	W5
+G56	14 Hub 状态	Manager 变更后 Hub 是否为当前代	Modules(Hub)	FOUND	/management/v1/status hub_current=false, hub_generation=1 vs workspace.generation=2（sim 16d）	Settings 显示“需重启 Hub”	W5
+G57	Runner	事件流、账本读取、start/continue/interrupt	Runner	MISSING	Runner 位置未裁定；现有实现在 Web runtime.py(2061)/ledger.py(816)	见 DESIGN §4 Runner 合同	W6
+G58	Runner	候选 Runner 依赖：model-api 未带 MCP 客户端	Modules(shared/model-api)	MISSING	shared/model-api/pyproject.toml 依赖 pydantic-ai-slim[openai,anthropic,retries]；MCPToolset 需 fastmcp（sim 17a 前置安装 pydantic-ai-slim[mcp]==2.75.0）	若采用 routes.chat_agent 方案：Runner 包声明 pydantic-ai-slim[mcp]==2.75.0，并核对与 Core mcp==2.3.0 共存（sim 中共存成功）	W6
+G59	Runner	用户原话进入 prompt hook（主线修订确认）	Core	FOUND	hooks.py:161 prompt 事件；Core AGENTS 不变式 7	Runner 只转发原生用户消息	W6
+G60	7 模块调用	Literature 在沙箱不可用（需 <acceptance-host> PubMed/外部 paperseek）	Modules	FOUND	sim 07i/07l UPSTREAM_UNAVAILABLE；status missing_external	沙箱测试按“不可用”路径断言	W5
+G61	14 Projects 设置	Project/Cell 名称、意图只读展示	Projects	FOUND	projects-summary.md §2	—	W5
+G62	Settings	Web 现有 35 个 SubagentLimits 中 23 个无消费方，slots.vision/speech/embedding 无消费	Web	FOUND	web-summary.md §1.4	随 model_config.py 一起删除	W7
