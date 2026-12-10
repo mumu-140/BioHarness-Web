@@ -4,6 +4,8 @@ BioHarness 的第一方科研工作台。以人性化可视化呈现研究项目
 
 **当前生产部署（2026-12-03）：** Web [`e6ffbb1`](https://github.com/mumu-140/BioHarness-Web/commit/e6ffbb1c973a9b379e197a43cafb025ec4662ccf) 与 Modules [`b1a9470`](https://github.com/mumu-140/BioHarness-Modules/commit/b1a9470199b16dbb8a50ee8b240710cec1e58156) 已合并并部署至私有生产主机。仍为原单套 Web Compose 容器（healthy）和原唯一 Modules Hub 27861；Web 首页、认证元数据 API 与三个 Manager/CLI Consumer 绑定已核验。Core、科研状态、模块数据与生产凭据未迁移。R3.3 `STATUS.md` 测试失败已定位为隔离 CI 缺少 Project Governance 公开 CLI，非 Web 文档读取缺陷；详见 [已归档的 V2 路线 §18.1](https://github.com/mumu-140/BioHarness-Web/blob/f5019a8/docs/plans/2026-11-25-research-workspace-v2.md)。该部署版本仍包含将被移除的原生模型运行时。完整浏览器交互、真实模型科研表现和独立 Eval 不包含在本次工程验收内。
 
+**2026-12-10 隔离工程预览（非上述生产部署）：** 经过 #27–#30 顺序合并，Web `main` 已包含 W1 公开 owner 只读 BFF、W2 Project/Cell 关系视图及 W2.1 Chat-first 三栏界面。正式源码与合并记录已归入 `main`；隔离预览继续走既有私有回环监听和隧道，未增加公网入口或改变此前生产服务。当前仅挂载合成 Project，账号密码登录、Project 图、知识入口和只读工具目录框架可用；**独立 Runner 未接入，普通对话发送/历史、真实科研 Project、Hub 与实时设备资源均尚未完成接线**。G64、G42、O-1、O-4 仍是明确边界，合并源码不等于生产发布。见[唯一当前路线图](docs/plans/2026-12-10-web-visualization-rebuild.md)及[部署说明](docs/deployment.md)。
+
 ## 系统职责
 
 | 项目 | 权威职责 |
