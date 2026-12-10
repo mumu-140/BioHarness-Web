@@ -53,8 +53,15 @@ jest.mock('~/host/projects', () => {
   };
 });
 
-describe('ConversationsSection (W2 Project/Cell navigation)', () => {
-  it('renders the Project with nested Cells and reports G42 without Governance scope links', async () => {
+jest.mock('~/host/workspace', () => ({
+  useBioHarnessWorkspace: () => ({
+    meta: { runtime: { enabled: false } },
+    service: 'test', workspace: 'pilot', openConversation: jest.fn(),
+  }),
+}));
+
+describe('ConversationsSection (chat first, Projects/Cells second)', () => {
+  it('keeps normal Chat navigation and two-level Project tree', async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -68,11 +75,16 @@ describe('ConversationsSection (W2 Project/Cell navigation)', () => {
       </QueryClientProvider>,
     );
 
+    expect(screen.getByTestId('bh-chat-new')).toHaveTextContent('新对话');
+    expect(screen.getByTestId('bh-nav-chat')).toHaveTextContent('对话');
+    expect(screen.getByTestId('bh-nav-knowledge')).toHaveTextContent('知识库');
+    expect(screen.getByTestId('bh-chat-runner-unavailable')).toHaveTextContent('Runner 尚未接入');
     expect(await screen.findByTestId('bh-project-tree')).toBeInTheDocument();
     expect(await screen.findByTestId('bh-tree-project-P-1')).toHaveTextContent('Motif project');
     expect(await screen.findByTestId('bh-tree-cell-C1')).toHaveTextContent('entry');
     expect(await screen.findByTestId('bh-tree-cell-C2')).toHaveTextContent('confound');
-    expect(screen.getByTestId('bh-tree-ref-unavailable')).toHaveTextContent('G42');
+    expect(screen.queryByTestId('bh-tree-ref-unavailable')).not.toBeInTheDocument();
+    expect(screen.getByTestId('bh-projects-toggle')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByTestId('bh-open-requests-section')).not.toBeInTheDocument();
   });
 });
