@@ -478,6 +478,28 @@ def test_hub_management_drops_unknown_path_fields_and_private_error_payload(tmp_
     assert "owner" not in refused.json()["detail"]
 
 
+def test_hub_status_rejects_file_uri_path_but_not_https_link(tmp_path):
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", MCP_TOKEN,
+                           manager_workspace_id="ws-x", management_token=MGMT_TOKEN)
+
+    def uri_response(request):
+        return httpx2.Response(200, json={"resource": "file:///home/research/private/config.toml"})
+
+    denied = _hub_app(tmp_path, endpoint, uri_response).get(
+        "/api/modules/status", params={"workspace": "pilot"})
+    assert denied.status_code == 502
+    assert denied.json()["detail"]["code"] == "HUB_PRIVATE_PATH_IN_RESPONSE"
+    assert "/home/research/private" not in denied.text
+
+    def https_response(request):
+        return httpx2.Response(200, json={"docs": "https://example.org/docs/api"})
+
+    allowed = _hub_app(tmp_path, endpoint, https_response).get(
+        "/api/modules/status", params={"workspace": "pilot"})
+    assert allowed.status_code == 200
+    assert allowed.json()["data"] == {"docs": "https://example.org/docs/api"}
+
+
 def test_hub_errors_and_credentials(tmp_path):
     endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", MCP_TOKEN,
                            manager_workspace_id="ws-x", management_token=MGMT_TOKEN)
@@ -572,7 +594,7 @@ def test_bff_uses_only_public_owner_names():
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     assert alias.name in ("bioharness_projects", "asyncio", "hashlib", "json", "logging",
-                                          "os", "httpx2"), (name, alias.name)
+                                          "os", "httpx2", "re"), (name, alias.name)
             if isinstance(node, ast.Attribute):
                 if isinstance(node.value, ast.Name) and node.value.id == "lib":
                     assert node.attr in exported, (name, node.attr)

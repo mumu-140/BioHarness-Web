@@ -39,7 +39,7 @@ _CLI_ENTRY_PUBLIC = frozenset((
     "module", "instance_id", "revision", "tree", "authority_node", "version",
     "uid", "contribution", "actions", "sha256",
 ))
-_PATH = re.compile(r"(?:^|[\s\"'=(:])(?:/(?!/)[A-Za-z0-9_.~][^\s\"'<>]*|[A-Za-z]:[\\/][^\s\"'<>]+)")
+_PATH = re.compile(r"(?:^|[\s\"'=(:])(?:/(?!/)[A-Za-z0-9_.~][^\s\"'<>]*|[A-Za-z]:[\\/][^\s\"'<>]+)|\bfile:/+[^\s\"'<>]+")
 
 
 def _public_fields(value: dict, fields: frozenset[str]) -> dict:

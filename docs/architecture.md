@@ -93,7 +93,7 @@ Three owner rulings bound the BFF (roadmap D-7–D-9):
 
 | BFF endpoint | Owner call | Note |
 |---|---|---|
-| `GET /api/requests/{rid}?root=` | `bioharness-host now --workspace <root> <rid>` | Implemented (W1). `rid` required (G18); Core is asked only when Projects `cell_for_request(rid)` names a Cell of that Project, else 404 `REQUEST_NOT_IN_PROJECT` (a Core read on a directory without Core state would create it, G64); Core's answer verbatim in `data` (or its refusal in `error.owner`), `owner_cell_id`, response hash `content_sha256` (G21); no `--config` is passed |
+| `GET /api/requests/{rid}?root=` | `bioharness-host now --workspace <root> <rid>` | Implemented (W1). `rid` required (G18); Core is asked only when Projects `cell_for_request(rid)` names a Cell of that Project, else 404 `REQUEST_NOT_IN_PROJECT` (G64: the Cell-link check does not prove Core state exists; an isolated real-owner test with a linked but nonexistent Request still made this GET initialize Core directories; do not connect real Projects until the owner read is non-mutating); Core's answer verbatim in `data` (or its refusal in `error.owner`), `owner_cell_id`, response hash `content_sha256` (G21); no `--config` is passed |
 | `GET /api/requests/{rid}/history?root=` | **G20 MISSING** | Wired after O-2 |
 | `GET /api/requests/{rid}/evidence/{submission}/{eid}/preview?sha256=` | Web's verified evidence reader | Only files inside evidence roots |
 | `GET /api/core/doctor?root=` | `bioharness-host doctor --workspace <root>` | `--ask-advisor` operator-only, after a cost confirmation |
