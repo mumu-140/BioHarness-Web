@@ -70,6 +70,13 @@ describe('W2 Projects presentation contract', () => {
     expect(nodes[0].children?.[0].children?.[0].key).toBe('cell:P-1:C2');
   });
 
+  it('keeps the sidebar at two levels while retaining the owner graph topology', () => {
+    const nodes = buildProjectTree(discovery, 'P-1', graph, { compact: true });
+    expect(nodes[0].children).toHaveLength(2);
+    expect(nodes[0].children?.every((child) => child.children == null)).toBe(true);
+    expect(layoutProjectGraph(graph).edges).toHaveLength(1);
+  });
+
   it('rejects ambiguous owner project IDs instead of picking an arbitrary root', () => {
     const duplicated = { ...discovery, projects: [...discovery.projects, { ...discovery.projects[0], root: '/another' }] };
     expect(() => resolveProject(duplicated, 'P-1')).toThrow('AMBIGUOUS_PROJECT_ID');

@@ -20,6 +20,8 @@ const APPROVED_API: Array<{ method: string; path: RegExp }> = [
   { method: 'GET', path: /^\/api\/projects\/.+\/(manifest|graph|cells|stream)$/ },
   { method: 'GET', path: /^\/api\/projects\/.+\/cells\/[^/]+\/enter$/ },
   { method: 'GET', path: /^\/api\/projects\/.+\/records\/[^/]+\/[^/]+$/ },
+  /* Read-only, server-authorized Modules Hub tool discovery for the resource rail. */
+  { method: 'GET', path: /^\/api\/modules\/catalog$/ },
   /* Project directory picker: approved-root listing, one-level candidates, import & create */
   { method: 'GET', path: /^\/api\/workspace-directories\/roots$/ },
   { method: 'GET', path: /^\/api\/workspace-directories\/candidates$/ },

@@ -57,6 +57,7 @@ import { Banner } from '~/components/Banners';
 import { useSetAtom } from 'jotai';
 import { settingsOpenAtom } from '~/components/Nav/Settings';
 import { BioHarnessWorkspaceProvider } from '~/host/workspace';
+import BioHarnessUtilityRail from '~/host/BioHarnessUtilityRail';
 import ChatRecord from './Record';
 import store from '~/store';
 
@@ -227,7 +228,10 @@ function RootLayout() {
                         ready={isConfigReady && configError == null}
                         userId={user?.id}
                       >
-                        <Outlet />
+                        <div className="relative flex h-full min-w-0 flex-1 overflow-hidden">
+                          <div className="relative min-w-0 flex-1 overflow-hidden"><Outlet /></div>
+                          <BioHarnessUtilityRail />
+                        </div>
                       </MCPAppsPolicyProvider>
                     </div>
                     {/* Without the strip the scrim exists only for the travel:

@@ -1,8 +1,8 @@
 /* W2: Projects/Cells use the existing LibreChat UnifiedSidebar panel. */
 import { memo } from 'react';
-import BioHarnessProjectSidebar from '~/host/BioHarnessProjectSidebar';
+import BioHarnessResearchSidebar from '~/host/BioHarnessResearchSidebar';
 
-const ConversationsSection = memo(() => <BioHarnessProjectSidebar />);
+const ConversationsSection = memo(() => <BioHarnessResearchSidebar />);
 
 ConversationsSection.displayName = 'ConversationsSection';
 

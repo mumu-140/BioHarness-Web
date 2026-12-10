@@ -57,6 +57,7 @@ import type { BranchSourceRef } from './workspace';
 import BioHarnessChatBanners from './BioHarnessChatBanners';
 import BioHarnessComposer from './BioHarnessComposer';
 import BioHarnessRequestHeader from './BioHarnessRequestHeader';
+import OpenSidebar from '~/components/Chat/Menus/OpenSidebar';
 import BioHarnessScopePicker from './BioHarnessScopePicker';
 import { BioHarnessActivityPanel, DelegateBatchProvider } from './BioHarnessDelegateBatch';
 import { ConclusionCard, ConclusionProvider, isDeliveredNow } from './BioHarnessConclusionCard';
@@ -791,7 +792,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   );
 
   const placeholder = !runtimeEnabled
-    ? tr('模型运行时未启用，请在“设置 → 模型配置”中完成服务端配置', 'Native model runtime is not enabled — configure a model in Settings → Models')
+    ? tr('独立 Runner 尚未连接，当前不能发送消息', 'Independent Runner is not connected — message sending is unavailable')
     : ordinaryChat
       ? tr('输入消息…', 'Type a message…')
       : isDelivered
@@ -826,7 +827,18 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
   } : null), [activeConversationId, deliveryMessageId, nowData, activeRunId, openNewResearch,
     openEvidenceView, effectiveRequestId]);
 
-  const headerSlot = (
+  const headerSlot = !runtimeEnabled && !selectedRequestId ? (
+    <header className="border-border-light bg-surface-canvas flex h-14 shrink-0 items-center justify-between border-b px-4 md:px-6" data-testid="bh-chat-simple-header">
+      <div className="flex min-w-0 items-center gap-3">
+        <OpenSidebar className="lg:hidden" testId="bh-chat-open-sidebar" />
+        <span className="text-text-primary text-sm font-semibold">Chat</span>
+        <span className="text-text-tertiary text-xs">/ 新对话</span>
+      </div>
+      <span className="text-text-tertiary rounded-full border border-border-light px-2.5 py-1 text-[11px]">
+        Runner 未连接
+      </span>
+    </header>
+  ) : (
     <BioHarnessRequestHeader
       activeTab="conversation"
       requestId={effectiveRequestId}
@@ -850,7 +862,7 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
       data-testid="bh-landing"
     >
       <h2 className="text-text-primary text-[clamp(28px,4vw,40px)] font-bold leading-[1.15] tracking-[-0.03em]">
-        {ordinaryChat ? tr('今天想聊些什么？', 'How can I help today?') : tr('今天想研究什么？', 'What would you like to research today?')}
+        {ordinaryChat || !selectedRequestId ? tr('今天想聊些什么？', 'How can I help today?') : tr('今天想研究什么？', 'What would you like to research today?')}
       </h2>
       <p className="text-text-secondary mt-3 max-w-[640px] text-balance text-[15px] leading-relaxed">
         {runtimeEnabled
@@ -866,8 +878,8 @@ const BioHarnessChatRoute = memo(function BioHarnessChatRoute() {
               </>
             )
           : tr(
-              '模型运行时尚未启用。可以在“设置 → 模型配置”中完成配置，或先从左侧浏览已有研究。',
-              'The native model runtime is not enabled. Configure it in Settings → Models, or browse existing research from the sidebar.',
+              '聊天界面已经就绪，但独立 Runner 尚未接通。现在不能真正发送消息或保存会话。你仍可浏览 Project 与知识库。',
+              'The chat interface is ready, but the separate Runner is not connected. Messages and history are unavailable until then; Projects and the library remain browsable.',
             )}
       </p>
     </div>

@@ -37,6 +37,7 @@ export function buildProjectTree(
   discovery: ProjectDiscovery,
   activeId: string | null,
   graph: ProjectGraph | null,
+  options?: { compact?: boolean },
 ): ProjectTreeNode[] {
   return discovery.projects.map((summary, index) => {
     const project = summary.manifest;
@@ -51,7 +52,23 @@ export function buildProjectTree(
     const id = project.project_id;
     const children: ProjectTreeNode[] = [];
 
-    if (id === activeId && graph) {
+    if (id === activeId && graph && options?.compact) {
+      children.push(...graph.nodes.map((cell) => ({
+        key: `cell:${id}:${cell.cell_id}`,
+        projectId: id,
+        cellId: cell.cell_id,
+        isLeaf: true,
+        title: (
+          <span
+            data-testid={`bh-tree-cell-${cell.cell_id}`}
+            title={cell.intent?.question}
+            className="text-text-secondary block max-w-full truncate text-[13px]"
+          >
+            {cell.name}
+          </span>
+        ),
+      })));
+    } else if (id === activeId && graph) {
       const byParent = new Map<string | null, CellManifest[]>();
       for (const cell of graph.nodes) {
         // Tree nesting follows the public CellManifest.parent_cell_id only.
@@ -104,19 +121,25 @@ export function buildProjectTree(
         </span>
       ),
       children,
-      isLeaf: id !== activeId && children.length === 0,
+      isLeaf: options?.compact ? false : id !== activeId && children.length === 0,
     };
   });
 }
 
-const BioHarnessProjectSidebar = memo(function BioHarnessProjectSidebar() {
+const BioHarnessProjectSidebar = memo(function BioHarnessProjectSidebar({
+  embedded = false,
+}: {
+  embedded?: boolean;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const smallScreen = useDrawerViewport();
   const { setSidebarOpen } = useSidebarToggle();
   const discovery = useQuery({ queryKey: projectQueries.discovery, queryFn: discoverProjects });
   const activeId = projectIdFromPath(location.pathname);
-  const active = activeId && discovery.data ? resolveProject(discovery.data, activeId) : null;
+  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
+  const openProjectId = expandedProjectId ?? activeId;
+  const active = openProjectId && discovery.data ? resolveProject(discovery.data, openProjectId) : null;
 
   const graph = useQuery({
     queryKey: projectQueries.graph(active?.root ?? ''),
@@ -126,18 +149,18 @@ const BioHarnessProjectSidebar = memo(function BioHarnessProjectSidebar() {
 
   const [expandedKeys, setExpandedKeys] = useState<Key[]>([]);
   useEffect(() => {
-    if (!activeId) { setExpandedKeys([]); return; }
+    if (!openProjectId) { setExpandedKeys([]); return; }
     const cells = graph.data?.data.nodes ?? [];
     setExpandedKeys([
-      `project:${activeId}`,
-      ...cells.filter((c) => (graph.data?.data.nodes ?? []).some((n) => n.parent_cell_id === c.cell_id))
-        .map((c) => `cell:${activeId}:${c.cell_id}`),
+      `project:${openProjectId}`,
+      ...(!embedded ? cells.filter((c) => (graph.data?.data.nodes ?? []).some((n) => n.parent_cell_id === c.cell_id))
+        .map((c) => `cell:${openProjectId}:${c.cell_id}`) : []),
     ]);
-  }, [activeId, graph.data]);
+  }, [openProjectId, graph.data, embedded]);
 
   const tree = useMemo(() =>
-    discovery.data ? buildProjectTree(discovery.data, activeId, graph.data?.data ?? null) : [],
-    [discovery.data, activeId, graph.data],
+    discovery.data ? buildProjectTree(discovery.data, openProjectId, graph.data?.data ?? null, { compact: embedded }) : [],
+    [discovery.data, openProjectId, graph.data, embedded],
   );
 
   const navigateTo = (href: string) => {
@@ -149,8 +172,8 @@ const BioHarnessProjectSidebar = memo(function BioHarnessProjectSidebar() {
   const selectedKeys = selectedId && activeId ? [`cell:${activeId}:${selectedId}`] : activeId ? [`project:${activeId}`] : [];
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="bh-project-sidebar">
-      <div className="border-border-light flex shrink-0 items-center justify-between border-b px-4 py-4">
+    <div className={embedded ? "min-h-0" : "flex h-full min-h-0 flex-col"} data-testid="bh-project-sidebar">
+      {!embedded && <div className="border-border-light flex shrink-0 items-center justify-between border-b px-4 py-4">
         <button type="button" className="text-text-primary flex items-center gap-2 text-sm font-semibold" onClick={() => navigateTo('/p')}>
           <FolderKanban className="h-4 w-4" /> BioHarness
         </button>
@@ -164,9 +187,9 @@ const BioHarnessProjectSidebar = memo(function BioHarnessProjectSidebar() {
         >
           <RefreshCw className="h-4 w-4" />
         </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-4">
-        <div className="text-text-tertiary px-2 pb-2 text-[11px] font-semibold tracking-widest">PROJECT / CELL</div>
+      </div>}
+      <div className={embedded ? "px-1 py-1" : "min-h-0 flex-1 overflow-y-auto px-2 py-4"}>
+        {!embedded && <div className="text-text-tertiary px-2 pb-2 text-[11px] font-semibold tracking-widest">PROJECT / CELL</div>}
         {discovery.isLoading && <div role="status" className="space-y-2 px-2"><Skeleton className="h-4 w-4/5" /><Skeleton className="h-4 w-2/3" /></div>}
         {discovery.isError && (
           <p role="alert" className="text-text-secondary px-2 text-xs">
@@ -184,7 +207,12 @@ const BioHarnessProjectSidebar = memo(function BioHarnessProjectSidebar() {
               selectable
               expandedKeys={expandedKeys}
               selectedKeys={selectedKeys}
-              onExpand={(keys) => setExpandedKeys(keys)}
+              onExpand={(keys, info) => {
+                setExpandedKeys(keys);
+                if (embedded && String(info.node.key).startsWith('project:')) {
+                  setExpandedProjectId(info.expanded ? String(info.node.key).slice('project:'.length) : null);
+                }
+              }}
               onSelect={(_keys, info) => {
                 const target = info.node as unknown as ProjectTreeNode;
                 if (!target.projectId) return;
@@ -202,17 +230,17 @@ const BioHarnessProjectSidebar = memo(function BioHarnessProjectSidebar() {
         {graph.isError && (
           <p role="alert" className="text-text-tertiary px-2 py-2 text-xs">Cell 树同步失败。{graph.data ? '显示最后确认版本。' : '请稍后刷新。'}</p>
         )}
-        <p data-testid="bh-tree-ref-unavailable" className="text-text-tertiary px-2 pt-4 text-[11px] leading-relaxed">
+        {!embedded && <p data-testid="bh-tree-ref-unavailable" className="text-text-tertiary px-2 pt-4 text-[11px] leading-relaxed">
           Parent 边已支持；引用关系不可用（G42），未推断关联。
-        </p>
-        <p className="text-text-tertiary px-2 pt-2 text-[11px]">当前仅展示 Projects，科学执行由独立 Runner 负责。</p>
+        </p>}
+        {!embedded && <p className="text-text-tertiary px-2 pt-2 text-[11px]">当前仅展示 Projects，科学执行由独立 Runner 负责。</p>}
       </div>
-      <footer className="border-border-light flex shrink-0 items-center justify-between border-t px-3 py-2">
+      {!embedded && <footer className="border-border-light flex shrink-0 items-center justify-between border-t px-3 py-2">
         <span className="text-text-tertiary text-[11px]">只读 · Projects</span>
         <Suspense fallback={<Skeleton className="h-8 w-8 rounded-full" />}>
           <AccountSettings collapsed />
         </Suspense>
-      </footer>
+      </footer>}
     </div>
   );
 });
