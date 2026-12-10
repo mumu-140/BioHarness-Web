@@ -32,7 +32,7 @@ The design's fourteen-step journey ([design §2](design/web-design.md); executed
 | Step | User sees / does | Reads | Writes (owner path) |
 |---|---|---|---|
 | 1 Create Project | Dialog: directory, name, question, purpose, scope (all required) | — | Projects `init` with uuid5 op_id; typed errors `ProjectExists`, `NestedProject`, `ContainsProject` drive the form |
-| 2 Open / discover | Projects under scan roots; locate a path | Projects `discover(roots)`, `locate`, `open().project`; poll 30 s while listed (no push, G45) | Scan roots in Web user settings (G05) |
+| 2 Open / discover | Projects under scan roots; locate a path | Projects `discover(roots)`, `locate`, `open().project`; polled by the BFF while open (no push, G45) | Scan roots in Web user settings (G05) |
 | 3 Enter entry Cell | Canvas with entry Cell highlighted; Cell panel | Projects `enter(cell_id)` incl. `damaged_records` and `warnings` (always shown) | Capability refs via `set_capability_refs`. Intent is read-only (G09) |
 | 4 Start a Core request | Ask in a Cell; verbatim text | Runner `core.state` events | **Runner** performs begin + link (the `bh begin` semantics); Web never calls `science_begin` |
 | 5 Link request to Cell | Request list; LINK_PENDING banner with "check and re-link" | `CellManifest.request_ids` + one `bioharness-host now <id>` per id (explicit id, G18) | Reconcile: `operation <link_op_id>` → if ABSENT, `request link` with the **same** op_id; never re-send `science_begin` |
@@ -58,24 +58,25 @@ Measured in the sandbox (design fact 1): owner CLI cold starts take about 170–
 - **Core:** the `bioharness-host` Host CLI, never a Core private package. The BFF issues read-only calls only; scientific writes come only from the Runner.
 - **Modules:** Hub HTTP for reads (MCP `tools/list` with the MCP token; management endpoints with the separate management token); `bh-mod` subprocesses for admin writes through the existing `local_manager.py` wrapper on the local-operator channel.
 
-The BFF only authenticates, validates request parameters, calls owners (subprocess or HTTP), derives op_ids (uuid5 keyed by conversation id + turn + action), caches, and sends SSE invalidation. Responses keep owner fields unchanged; owner errors pass through verbatim under `error.owner`. Every request-scoped call carries an explicit `request_id`; Core `now` responses are hashed for change detection (G21).
+The BFF only authenticates, validates request parameters, calls owners (subprocess or HTTP), derives op_ids (uuid5 keyed by conversation id + turn + action), caches, and sends SSE invalidation. Owner responses remain authoritative; ordinary browser reads use a narrow **safe metadata projection** when Hub outputs contain host paths (D-9), and suppress private path-bearing error details. All other non-private owner fields pass through unchanged. Every request-scoped call carries an explicit `request_id`; Core `now` responses are hashed for change detection (G21).
 
-Two owner rulings bound the BFF (roadmap D-7, D-8):
+Three owner rulings bound the BFF (roadmap D-7–D-9):
 
 - **Public interfaces only.** The BFF never reads owner-private stores or files (Core `.bioharness` request files, Projects `project.db`/`cells/`, Manager state and `user-overrides.toml`), never imports or calls unexported/private functions (for example Projects `store.py` `derived_edges`), and never reimplements owner business logic. A gap in a public interface goes to its owner; until resolved the view shows unavailable and Web does not fill in. Allowed workarounds are transport only: composing public calls, polling plus a hash, SSE invalidation, a transient argument file a public CLI requires.
 - **No second management mechanism.** Admin writes invoke the owner's public CLI or library once per action: Modules through the Manager (`bh-mod`), Projects through `bh-project` or its library, Core configuration through an owner write path (G31/G33). Web keeps no operation queue or receipt store, no retries, no locks or generation bookkeeping, no config files, no re-validation of manifests or configuration and no module state. Secrets go to the owner process via stdin only. The owner's result, generation and drift are shown verbatim; an unclear exit (killed process, timeout, unparsable output) is shown as unknown, after which the BFF re-reads the Manager status and shows that.
 
 ### 4.2 Endpoints
 
-**Projects** (library):
+**Projects** (library). The GET rows are implemented (W1, `backend/bioharness_web/bff/`); writes come with W3. `{root}` is an absolute server path, URL-encoded (`%2F`) or with literal slashes, that must lie inside a scan root and be the Project root itself (`ProjectStore.locate(root) == root`; a sub-directory is refused, use `locate`). Responses wrap the owner's JSON dump unchanged as `{source, …identity, observed_at, data, content_sha256}`; library exceptions pass through as `detail.owner = {exception, message}` (404 not found, 409 invalid/damaged, 422 invalid argument).
 
 | BFF endpoint | Owner call | Note |
 |---|---|---|
-| `GET /api/projects?roots=` | `ProjectStore.discover(roots)` | Roots from Web user settings |
-| `GET /api/projects/locate?path=` | `ProjectStore.locate(path)` | |
+| `GET /api/projects` | `ProjectStore.discover(scan_roots)` | Scan roots from the Web UI preferences (G05) |
+| `GET /api/projects/locate?path=` | `ProjectStore.locate(path)` | `path` inside a scan root; answer verbatim plus `within_scan_roots` |
 | `POST /api/projects` | `ProjectStore.init(...)` or `bh-project init` | op_id; `--force` needs a second confirmation |
 | `GET /api/projects/{root}/manifest` | `open().project` | `root` is a server path confined to scan roots |
-| `GET /api/projects/{root}/graph` | `list_cells()` | `{nodes, edges:[{src,dst,kind:"parent"}], entry_cell_id, unavailable:[{part:"ref_edges", gap:"G42"}]}`; parent edges from the public `parent_cell_id` field only; ref edges unavailable until Projects publishes them (G42) |
+| `GET /api/projects/{root}/cells` | `list_cells()` | |
+| `GET /api/projects/{root}/graph` | `list_cells()` | `{nodes, edges:[{src,dst,kind:"parent",source_field}], entry_cell_id, unavailable:[{part:"ref_edges", gap:"G42", owner, reason}]}`; parent edges from the public `parent_cell_id` field only; ref edges unavailable until Projects publishes them (G42) |
 | `GET /api/projects/{root}/cells/{cid}` | `get_cell(cid)` | |
 | `GET /api/projects/{root}/cells/{cid}/enter` | `enter(cid)` | |
 | `POST /api/projects/{root}/cells` | `create_cell(...)` | op_id |
@@ -92,7 +93,7 @@ Two owner rulings bound the BFF (roadmap D-7, D-8):
 
 | BFF endpoint | Owner call | Note |
 |---|---|---|
-| `GET /api/requests/{rid}?root=` | `bioharness-host now --workspace <root> <rid>` | `rid` required (G18); response hash for change detection (G21) |
+| `GET /api/requests/{rid}?root=` | `bioharness-host now --workspace <root> <rid>` | Implemented (W1). `rid` required (G18); Core is asked only when Projects `cell_for_request(rid)` names a Cell of that Project, else 404 `REQUEST_NOT_IN_PROJECT` (G64: the Cell-link check does not prove Core state exists; an isolated real-owner test with a linked but nonexistent Request still made this GET initialize Core directories; do not connect real Projects until the owner read is non-mutating); Core's answer verbatim in `data` (or its refusal in `error.owner`), `owner_cell_id`, response hash `content_sha256` (G21); no `--config` is passed |
 | `GET /api/requests/{rid}/history?root=` | **G20 MISSING** | Wired after O-2 |
 | `GET /api/requests/{rid}/evidence/{submission}/{eid}/preview?sha256=` | Web's verified evidence reader | Only files inside evidence roots |
 | `GET /api/core/doctor?root=` | `bioharness-host doctor --workspace <root>` | `--ask-advisor` operator-only, after a cost confirmation |
@@ -102,11 +103,11 @@ Two owner rulings bound the BFF (roadmap D-7, D-8):
 
 | BFF endpoint | Owner call | Note |
 |---|---|---|
-| `GET /api/modules/catalog` | Hub `POST /mcp` `tools/list` | Reads `_meta` identities and unavailable details |
-| `GET /api/modules/status` | Hub `GET /management/v1/status` | Polled |
-| `POST /api/modules/probe` | Hub `GET /management/v1/probe` | Manual |
-| `GET /api/modules/cli-bindings` | Hub `GET /management/v1/cli-bindings` | |
-| `GET /api/modules/core-config` | Hub `GET /management/v1/core-config` | path/present/sha256 only |
+| `GET /api/modules/catalog?workspace=` | Hub `POST /mcp` `tools/list` | Implemented (W1): every page verbatim incl. `_meta` identities and unavailable details; `workspace` selects the operator-configured Hub (`Settings.module_hub`) |
+| `GET /api/modules/status?workspace=` | Hub `GET /management/v1/status` | Implemented (W1), verbatim; polling by the UI is W2+ |
+| `GET /api/modules/probe?workspace=` | Hub `GET /management/v1/probe` | Implemented (W1) as a GET (the Hub read is a GET; W1 has no write methods); manual |
+| `GET /api/modules/cli-bindings?workspace=` | Hub `GET /management/v1/cli-bindings` | Implemented (W1), browser-safe metadata (no release_root, argv, entrypoint or unknown fields), authoritative owner-response hash |
+| `GET /api/modules/core-config?workspace=` | Hub `GET /management/v1/core-config` | Implemented (W1): presence/sha256/generation only; no host `path` in the browser, and the file is not opened |
 | `GET /api/settings/modules/{ws}/{inst}/{instance}/config` | `bh-mod show-config` | Redacted |
 | `POST /api/settings/modules/{ws}/{inst}/{instance}/config` | `bh-mod configure … <env_json file>` | The CLI only accepts a file (G63): a transient 0600 argument file outside the workspace, deleted after the call, never kept or read back |
 | `POST /api/settings/modules/{ws}/{inst}/{instance}/enabled` | `bh-mod set-enabled --expected-generation` | G51 |
@@ -124,7 +125,7 @@ Every operator write above is one `bh-mod` invocation: exit 0 returns the Manage
 
 **Runner proxy:** `POST /api/runner/runs`, `POST /api/runner/runs/{id}/continue`, `POST /api/runner/runs/{id}/interrupt`, `GET /api/runner/runs/{id}/events` (SSE pass-through), `GET /api/runner/conversations…` (read-only ledger). The BFF only authenticates and passes through; it does not interpret content.
 
-**Web's own:** `/api/session`, `/api/health`, `/api/meta` (without runtime/model/subagent fields), `/api/ui-preferences` (scan roots, current Project, layout), `/api/workspaces/{ws}/stream` (invalidation events only: "this owner's data changed, re-read").
+**Web's own:** `/api/session`, `/api/health`, `/api/meta` (without runtime/model/subagent fields), `/api/ui-preferences` (scan roots, current Project, layout; W1 implements the GET for scan roots from the Web-owned file named by `BIOHARNESS_WEB_UI_PREFERENCES`, `{"schema_version":1,"scan_roots":[…]}`, re-read on each use; invalid roots are listed, never used; editing is W5), `/api/projects/{root}/stream?request_id=…` (implemented in W1; invalidation events only: `invalidate {owner, part, root, request_id?, content_sha256, observed_at}` and `source.stale`, "this owner's data changed, re-read"). The legacy `/api/workspaces/{ws}/stream` remains for the Governance-era views until they are removed.
 
 Uploads are not part of the BFF until O-9 decides who writes attachments and where.
 
@@ -278,7 +279,7 @@ Web keeps no scientific database and no run ledger. A visual graph is a projecti
 
 ### 10.1 Refresh path
 
-HTTP for user actions; SSE for invalidation. The BFF reads owner snapshots, sends "owner X changed, re-read" events on `/api/workspaces/{ws}/stream`, and passes Runner events through. Projects lists are polled (30 s while open, G45); Core `now` responses are hashed per explicit request (G21); the capability catalogue refreshes every 5 minutes or on `hub_generation` change; Runner events arrive by push. An event is never proof of a change by itself: the UI re-reads the owner, shows the last successful snapshot and its age, and marks stale or disconnected state.
+HTTP for user actions; SSE for invalidation. The BFF reads owner snapshots, sends "owner X changed, re-read" events on `/api/workspaces/{ws}/stream`, and passes Runner events through. Projects reads (manifest + `list_cells`) are polled in-process every `BIOHARNESS_WEB_POLL_INTERVAL_SECONDS` (default 5 s) while a stream is open and compared by hash (G45); Core `now` responses are hashed per explicit request every third interval (G21); the capability catalogue refreshes every 5 minutes or on `hub_generation` change; Runner events arrive by push. An event is never proof of a change by itself: the UI re-reads the owner, shows the last successful snapshot and its age, and marks stale or disconnected state.
 
 ### 10.2 Execution lifecycle
 
