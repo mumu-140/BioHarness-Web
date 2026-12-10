@@ -18,6 +18,12 @@ const BioHarnessWorkflowRoute = lazy(() => import('~/host/BioHarnessWorkflowRout
 const BioHarnessEvidenceRoute = lazy(() => import('~/host/BioHarnessEvidenceRoute'));
 const BioHarnessExecutionsRoute = lazy(() => import('~/host/BioHarnessExecutionsRoute'));
 const BioHarnessCapabilitiesRoute = lazy(() => import('~/host/BioHarnessCapabilitiesRoute'));
+const BioHarnessProjectCanvasRoute = lazy(() => import('~/host/BioHarnessProjectCanvasRoute'));
+const BioHarnessProjectIndex = lazy(() =>
+  import('~/host/BioHarnessProjectCanvasRoute').then(({ BioHarnessProjectIndex }) => ({
+    default: BioHarnessProjectIndex,
+  })),
+);
 
 const RouteSuspense = ({ children }: { children: React.ReactNode }) => (
   <Suspense
@@ -58,7 +64,9 @@ export const router = createBrowserRouter(
               path: '/',
               element: <Root />,
               children: [
-                { index: true, element: <Navigate to="/c/new" replace={true} /> },
+                { index: true, element: <Navigate to="/p" replace={true} /> },
+                { path: 'p', element: <RouteSuspense><BioHarnessProjectIndex /></RouteSuspense> },
+                { path: 'p/:pid', element: <RouteSuspense><BioHarnessProjectCanvasRoute /></RouteSuspense> },
                 { path: 'c/:conversationId?', element: <ChatRoute /> },
                 {
                   path: 'w/workflow',

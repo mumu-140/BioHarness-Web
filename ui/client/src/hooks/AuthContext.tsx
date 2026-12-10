@@ -216,7 +216,7 @@ const AuthContextProvider = ({
       }
       setError(undefined);
       const redirect =
-        getPostLoginRedirect(new URLSearchParams(window.location.search)) ?? '/c/new';
+        getPostLoginRedirect(new URLSearchParams(window.location.search)) ?? '/p';
       setUserContext({ token, isAuthenticated: true, user, redirect });
     },
     onError: (error: TResError | unknown) => {
@@ -374,7 +374,7 @@ const AuthContextProvider = ({
               ? rawPath.slice(baseUrl.length) || '/'
               : rawPath;
           const currentUrl = `${strippedPath}${window.location.search}`;
-          const fallbackRedirect = isSafeRedirect(currentUrl) ? currentUrl : '/c/new';
+          const fallbackRedirect = isSafeRedirect(currentUrl) ? currentUrl : '/p';
           const redirect =
             getPostLoginRedirect(new URLSearchParams(window.location.search)) ?? fallbackRedirect;
           setUserContext({ user, token, isAuthenticated: true, redirect });

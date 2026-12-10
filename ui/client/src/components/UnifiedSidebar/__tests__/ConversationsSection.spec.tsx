@@ -1,11 +1,10 @@
-/* BioHarness: changed from LibreChat v0.8.9. ConversationsSection now seats BioHarnessSidebarSection. */
+/* W2: the existing LibreChat sidebar now seats the Projects/Cells tree. */
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RecoilRoot } from 'recoil';
 import ConversationsSection from '../ConversationsSection';
-import { BioHarnessWorkspaceProvider } from '~/host/workspace';
 
 jest.mock('~/hooks/AuthContext', () => ({
   useAuthContext: () => ({ isAuthenticated: true, user: { id: 'service:test' }, token: 'marker' }),
@@ -26,59 +25,54 @@ jest.mock('~/hooks/Nav/useSidebarToggle', () => ({
   default: () => ({ setSidebarOpen: jest.fn() }),
 }));
 
-jest.mock('~/host/bioharness', () => {
-  const actual = jest.requireActual('~/host/bioharness');
+jest.mock('~/host/projects', () => {
+  const actual = jest.requireActual('~/host/projects');
   return {
     ...actual,
-    fetchMeta: jest.fn().mockResolvedValue({
-      service: 'test-svc',
-      workspaces: ['ws-alpha', 'ws-beta'],
-      poll_interval_seconds: 2,
-      tools: {},
-      runtime: { enabled: true, model: 'test-model', module_tool_servers: [] },
+    discoverProjects: jest.fn().mockResolvedValue({
+      projects: [{
+        root: '/synthetic-project',
+        manifest: { project_id: 'P-1', name: 'Motif project', entry_cell_id: 'C1' },
+      }],
+      scanErrors: [],
+      observedAt: '2026-12-10T00:00:00Z',
     }),
-    fetchConversations: jest.fn().mockResolvedValue([
-      { id: 'conv-1', workspace: 'ws-alpha', request_id: 'req-1', created_at: '2026-11-28T00:00:00Z' },
-    ]),
-    fetchView: jest.fn().mockResolvedValue({
-      service: 'test-svc',
-      workspace: 'ws-alpha',
-      view: 'open',
-      selector: {},
-      source: { owner: 'core', interface: 'cli' },
-      observed_at: '2026-11-28T00:00:00Z',
-      ok: true,
-      data: { requests: [{ request_id: 'req-open-2', question: 'Open question?' }] },
-      error: null,
-      source_version: null,
-      content_sha256: 'abc',
-      warnings: [],
+    readProjectGraph: jest.fn().mockResolvedValue({
+      data: {
+        entry_cell_id: 'C1',
+        nodes: [
+          { cell_id: 'C1', name: 'entry', parent_cell_id: null, intent: { question: 'Question one' } },
+          { cell_id: 'C2', name: 'confound', parent_cell_id: 'C1', intent: { question: 'Question two' } },
+        ],
+        edges: [{ src: 'C1', dst: 'C2', kind: 'parent' }],
+        unavailable: [{ part: 'ref_edges', gap: 'G42', owner: 'projects' }],
+      },
+      source: { owner: 'bioharness-projects', interface: 'ProjectStore.list_cells' },
+      observed_at: '2026-12-10T00:00:00Z',
     }),
   };
 });
 
-describe('ConversationsSection (BioHarness vertical slice)', () => {
-  it('renders workspace selector, conversations, open requests, and no donor project folders', async () => {
+describe('ConversationsSection (W2 Project/Cell navigation)', () => {
+  it('renders the Project with nested Cells and reports G42 without Governance scope links', async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     render(
       <QueryClientProvider client={queryClient}>
         <RecoilRoot>
-          <MemoryRouter initialEntries={['/c/new?ws=ws-alpha']}>
-            <BioHarnessWorkspaceProvider onOpenSettings={jest.fn()}>
+          <MemoryRouter initialEntries={['/p/P-1']}>
               <ConversationsSection />
-            </BioHarnessWorkspaceProvider>
           </MemoryRouter>
         </RecoilRoot>
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByTestId('bh-workspace-select')).toHaveValue('ws-alpha');
-    expect(await screen.findByTestId('bh-convo-item-conv-1')).toBeInTheDocument();
-    expect(await screen.findByTestId('bh-open-req-req-open-2')).toBeInTheDocument();
-    expect(screen.queryByText('New project')).not.toBeInTheDocument();
-    // Memory & Capabilities moved to the sidebar foot, keeping its tab test id.
-    expect(screen.getByTestId('bh-tab-capabilities')).toBeInTheDocument();
+    expect(await screen.findByTestId('bh-project-tree')).toBeInTheDocument();
+    expect(await screen.findByTestId('bh-tree-project-P-1')).toHaveTextContent('Motif project');
+    expect(await screen.findByTestId('bh-tree-cell-C1')).toHaveTextContent('entry');
+    expect(await screen.findByTestId('bh-tree-cell-C2')).toHaveTextContent('confound');
+    expect(screen.getByTestId('bh-tree-ref-unavailable')).toHaveTextContent('G42');
+    expect(screen.queryByTestId('bh-open-requests-section')).not.toBeInTheDocument();
   });
 });

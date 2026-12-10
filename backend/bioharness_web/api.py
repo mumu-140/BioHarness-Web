@@ -528,6 +528,8 @@ def create_router(
         active_efforts = settings.verified_subagent_efforts(active_settings) if active_settings is not None else ()
         return {
             "service": settings.service_id,
+            # This is a Web display identity, not an OS account or operator privilege.
+            "account_username": settings.login_username or settings.service_id,
             "workspaces": sorted(settings.workspaces),
             "ordinary_chat": {"route": CHAT_ROUTE} if runtime is not None and settings.scratch_root is not None else None,
             "workspace_details": {

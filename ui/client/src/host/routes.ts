@@ -9,7 +9,7 @@ import type { HostRoute } from './gate';
 import { HostHttpError, hostFetch } from './gate';
 import { currentUser, resumeSession, signIn } from './session';
 
-/** Static start-up facts of this host: no accounts, social sign-in, analytics or donor services. */
+/** Static start-up facts: one Web account, no registration, social sign-in or donor services. */
 const startupConfig: TStartupConfig = {
   appTitle: 'BioHarness',
   serverDomain: window.location.origin,
@@ -62,14 +62,21 @@ const startupConfig: TStartupConfig = {
   } as TStartupConfig['interface'],
 };
 
-const password = (body: unknown): string => {
-  const value = (body as { password?: unknown } | null)?.password;
-  return typeof value === 'string' ? value : '';
+const loginFields = (body: unknown): { username: string; password: string } => {
+  // The donor POST calls its local username field "email". It is not an email.
+  const input = (body ?? {}) as { email?: unknown; password?: unknown };
+  return {
+    username: typeof input.email === 'string' ? input.email : '',
+    password: typeof input.password === 'string' ? input.password : '',
+  };
 };
 
 export const hostRoutes: HostRoute[] = [
   { method: 'GET', path: /^\/api\/config$/, handle: async () => startupConfig },
-  { method: 'POST', path: /^\/api\/auth\/login$/, handle: ({ body }) => signIn(password(body)) },
+  { method: 'POST', path: /^\/api\/auth\/login$/, handle: ({ body }) => {
+    const { username, password } = loginFields(body);
+    return signIn(username, password);
+  } },
   { method: 'POST', path: /^\/api\/auth\/refresh$/, handle: () => resumeSession() },
   { method: 'GET', path: /^\/api\/user$/, handle: () => currentUser() },
   {

@@ -1,9 +1,9 @@
 /**
  * Maps the donor's sign-in state onto BioHarness service authentication (not upstream code).
  *
- * BioHarness authenticates with one service access token exchanged for an HttpOnly session
- * cookie. The browser never keeps the access token; the value handed to the donor's auth
- * state is a fixed marker that only says "a cookie session was confirmed".
+ * BioHarness authenticates with a username/password and receives an HttpOnly,
+ * expiring session cookie. The private service API token is never accepted as
+ * a browser login credential in account mode. Donor auth keeps only a marker.
  */
 import type { TUser } from 'librechat-data-provider';
 import { HostHttpError, hostFetch } from './gate';
@@ -12,6 +12,7 @@ export const SESSION_MARKER = 'bioharness-cookie-session';
 
 export type ServiceMeta = {
   service: string;
+  account_username?: string;
   workspaces: string[];
   runtime: { enabled: boolean; model: string | null; module_tool_servers: string[] };
 };
@@ -25,12 +26,12 @@ export async function readMeta(): Promise<ServiceMeta> {
   return (await response.json()) as ServiceMeta;
 }
 
-/** The donor needs an account object; BioHarness has one operator per service token. */
+/** The donor needs an account object; one local Web user is configured per service. */
 const toUser = (meta: ServiceMeta): TUser => ({
   id: `service:${meta.service}`,
-  username: meta.service,
+  username: meta.account_username || meta.service,
   email: '',
-  name: meta.service,
+  name: meta.account_username || meta.service,
   avatar: '',
   role: 'USER',
   provider: 'bioharness',
@@ -42,11 +43,11 @@ export async function currentUser(): Promise<TUser> {
   return toUser(await readMeta());
 }
 
-export async function signIn(accessToken: string) {
+export async function signIn(username: string, password: string) {
   const response = await hostFetch('/api/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: accessToken }),
+    body: JSON.stringify({ username, password }),
   });
   if (!response.ok) {
     throw new HostHttpError(response.status, await response.json().catch(() => null));
