@@ -403,7 +403,7 @@ MCP_TOKEN = "fixture-mcp-token-0123456789"
 MGMT_TOKEN = "fixture-management-token-0123456789"
 
 
-def test_hub_management_reads_pass_through_verbatim(tmp_path):
+def test_hub_management_browser_projection_withholds_private_paths(tmp_path):
     recorded = _recorded_management()
     seen = []
 
@@ -417,12 +417,65 @@ def test_hub_management_reads_pass_through_verbatim(tmp_path):
     for view in ("status", "probe", "cli-bindings", "core-config"):
         body = client.get(f"/api/modules/{view}", params={"workspace": "pilot"}).json()
         assert body["source"] == {"owner": "modules-hub", "interface": f"GET /management/v1/{view}"}
-        assert body["data"] == json.loads(recorded[f"/management/v1/{view}"])
+        original = json.loads(recorded[f"/management/v1/{view}"])
+        if view in ("status", "probe"):
+            assert body["data"] == original
+            assert "projection" not in body
+        else:
+            from bioharness_web.bff.common import content_sha256
+            assert body["content_sha256"] == content_sha256(original)
+            assert body["projection"]["kind"] == "browser_safe_metadata"
+            assert "<sim-root>" not in json.dumps(body)
+            assert body["data"]["workspace_id"] == original["workspace_id"]
+            assert body["data"]["generation"] == original["generation"]
     assert seen == [(f"/management/v1/{v}", "Bearer " + MGMT_TOKEN)
                     for v in ("status", "probe", "cli-bindings", "core-config")]
-    # core-config is the Hub's own path/present/sha256 answer; the named file is not opened.
+    cli = client.get("/api/modules/cli-bindings", params={"workspace": "pilot"}).json()
+    assert len(cli["data"]["entries"]) == 2
+    for entry in cli["data"]["entries"]:
+        assert "release_root" not in entry
+        assert "argv" not in entry
+        assert "entrypoint" not in entry
+        assert {"installation_id", "module", "version", "revision", "sha256", "actions"} <= set(entry)
+    # Core path is not needed for status/drift; the file is never opened.
     assert set(client.get("/api/modules/core-config", params={"workspace": "pilot"}).json()["data"]) == {
-        "schema_version", "workspace_id", "generation", "path", "present", "sha256"}
+        "schema_version", "workspace_id", "generation", "present", "sha256"}
+
+
+def test_hub_management_drops_unknown_path_fields_and_private_error_payload(tmp_path):
+    raw = {
+        "schema_version": 1, "workspace_id": "workspace-a", "generation": 7,
+        "private_appendix": {"root": "/home/research/private"},
+        "entries": [{
+            "installation_id": "sample", "module": "sample", "version": "1",
+            "release_root": "/srv/release/sample",
+            "entrypoint": "/srv/release/sample/bin/tool",
+            "argv": ["/srv/release/sample/bin/tool", "--input=/home/research/private"],
+            "unexpected_path": "/opt/secret",
+            "sha256": ["0" * 64], "actions": ["search"]
+        }]
+    }
+
+    def handler(request):
+        if request.url.path.endswith("core-config"):
+            return httpx2.Response(409, json={"error": {"code": "REFUSED",
+                                              "message": "private file /home/research/private"}})
+        return httpx2.Response(200, json=raw)
+
+    endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", MCP_TOKEN,
+                           manager_workspace_id="ws-x", management_token=MGMT_TOKEN)
+    client = _hub_app(tmp_path, endpoint, handler)
+    projected = client.get("/api/modules/cli-bindings", params={"workspace": "pilot"})
+    assert projected.status_code == 200
+    for private in ("/home/research/private", "/srv/release/sample", "/opt/secret"):
+        assert private not in projected.text
+    assert projected.json()["data"]["entries"][0]["installation_id"] == "sample"
+    assert "private_appendix" not in projected.json()["data"]
+
+    refused = client.get("/api/modules/core-config", params={"workspace": "pilot"})
+    assert refused.status_code == 409
+    assert "/home/research/private" not in refused.text
+    assert "owner" not in refused.json()["detail"]
 
 
 def test_hub_errors_and_credentials(tmp_path):

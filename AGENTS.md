@@ -57,7 +57,18 @@ Web does not call model-provider APIs and does not host the model/agent loop. Th
 - serve authenticated evidence previews under the exact-anchor and SHA-256 rules below;
 - invoke owner write paths for admin actions over the local-operator channel, one call per action: the Manager's public CLI (`bh-mod`) for modules and model routes, `bh-project` or the Projects library for Projects settings, and an owner write path for Core configuration once one exists (G31/G33);
 - accept uploads only as decided by ruling O-9;
-- authenticate, validate parameters, derive op_ids and cache; owner fields pass through unchanged and owner errors pass through verbatim.
+- authenticate, validate parameters, derive op_ids and cache; owner fields and errors pass through except where browser-side confidentiality requires D-9 projection.
+
+**Browser path boundary (D-9):** An ordinary authenticated browser session
+does not have operator authority to see absolute host paths. Hub management
+`cli-bindings` and `core-config` browser responses are explicit safe-field
+projections, not verbatim owner payloads; their content hashes still identify
+the complete owner answers. Do not expose release roots, executable argv,
+configuration file paths or path-bearing Hub refusals. A new Hub field is
+private until explicitly reviewed. Other Hub reads fail closed when they
+contain an absolute host path. This does not modify Hub's public contract or
+grant a browser an operator identity; any future raw-path view requires a
+separately authorized owner/operator channel (O-4).
 
 Browser, HTTP or SSE disconnects never cancel a Runner run; reconnect re-reads owners and replays Runner events from the last sequence.
 

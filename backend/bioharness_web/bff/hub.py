@@ -1,14 +1,16 @@
 """Hub HTTP read adapter: ``tools/list`` and the four management reads.
 
-Answers pass through verbatim: Web neither re-validates Hub identities nor
-re-interprets bindings (roadmap §2.5, D-7). ``core-config`` is the Hub's own
-path/present/sha256 answer; the file it names is not opened here. The Hub is
+Owner answers are kept intact for identity/hash purposes. The two management
+reads containing private host paths have an explicit browser-safe metadata
+projection; Web does not re-validate identities or interpret bindings (D-7).
+``core-config`` is the Hub's own path/present/sha256 answer; its file is not opened. The Hub is
 the operator-configured endpoint of a Web workspace (``Settings.module_hub``);
 its credentials never leave the server and an answer that reflects one is refused.
 """
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import httpx2
@@ -24,6 +26,41 @@ MANAGEMENT = {
     "cli-bindings": "/management/v1/cli-bindings",
     "core-config": "/management/v1/core-config",
 }
+
+# Browser projection, not a replacement for the owner's management contract.
+# Whitelist rather than deleting known private keys: additions from the Hub
+# must not accidentally become browser-visible deployment information.
+_CORE_CONFIG_PUBLIC = frozenset(("schema_version", "workspace_id", "generation",
+                                 "present", "sha256"))
+_CLI_PUBLIC = frozenset(("schema_version", "identity_schema_version",
+                         "workspace_id", "generation", "entries"))
+_CLI_ENTRY_PUBLIC = frozenset((
+    "identity_schema_version", "workspace_id", "generation", "installation_id",
+    "module", "instance_id", "revision", "tree", "authority_node", "version",
+    "uid", "contribution", "actions", "sha256",
+))
+_PATH = re.compile(r"(?:^|[\s\"'=(:])(?:/(?!/)[A-Za-z0-9_.~][^\s\"'<>]*|[A-Za-z]:[\\/][^\s\"'<>]+)")
+
+
+def _public_fields(value: dict, fields: frozenset[str]) -> dict:
+    return {key: value[key] for key in fields if key in value}
+
+
+def _browser_projection(view: str, owner: Any) -> dict:
+    if not isinstance(owner, dict):
+        raise BffError(502, "web", "HUB_BAD_OUTPUT",
+                       "the Hub answer was not a management object")
+    if view == "core-config":
+        return _public_fields(owner, _CORE_CONFIG_PUBLIC)
+    if not isinstance(owner.get("entries"), list) or any(
+        not isinstance(entry, dict) for entry in owner["entries"]
+    ):
+        raise BffError(502, "web", "HUB_BAD_OUTPUT",
+                       "the Hub CLI binding list was not an array of objects")
+    result = _public_fields(owner, _CLI_PUBLIC)
+    result["entries"] = [_public_fields(entry, _CLI_ENTRY_PUBLIC)
+                         for entry in owner["entries"]]
+    return result
 
 
 def _reflects(body: bytes | str, endpoint: HubEndpoint) -> bool:
@@ -71,10 +108,29 @@ class HubReader:
             data = None
         if response.status_code != 200:
             owner = data if data is not None else body.decode("utf-8", "replace")
+            # A Hub refusal is still a refusal, but its diagnostic body may
+            # disclose an absolute server path. Preserve it only when safe.
+            if view in ("cli-bindings", "core-config") or _PATH.search(json.dumps(owner, ensure_ascii=False)):
+                owner = None
             raise BffError(response.status_code if response.status_code >= 400 else 502, OWNER,
                            "HUB_REFUSED", f"the Hub answered {response.status_code}", owner=owner)
         if data is None:
             raise BffError(502, "web", "HUB_BAD_OUTPUT", "the Hub answer was not JSON")
+        if view in ("cli-bindings", "core-config"):
+            # Hash the authoritative answer before projection, for drift.
+            from .common import content_sha256
+            public = _browser_projection(view, data)
+            if _PATH.search(json.dumps(public, ensure_ascii=False)):
+                raise BffError(502, "web", "HUB_PRIVATE_PATH_IN_RESPONSE",
+                               "a projected Hub field contained a private host path")
+            result = envelope(OWNER, "GET " + path, public,
+                              workspace=workspace_id)
+            result["content_sha256"] = content_sha256(data)
+            result["projection"] = {"kind": "browser_safe_metadata"}
+            return result
+        if _PATH.search(json.dumps(data, ensure_ascii=False)):
+            raise BffError(502, "web", "HUB_PRIVATE_PATH_IN_RESPONSE",
+                           "the Hub response contained a private host path")
         return envelope(OWNER, "GET " + path, data, workspace=workspace_id)
 
     async def catalog(self, workspace_id: str) -> dict:
@@ -115,4 +171,7 @@ class HubReader:
         if _reflects(json.dumps(pages, ensure_ascii=False), endpoint):
             raise BffError(502, "web", "HUB_CREDENTIAL_REFLECTED",
                            "the Hub answer contained a private credential and was withheld")
+        if _PATH.search(json.dumps(pages, ensure_ascii=False)):
+            raise BffError(502, "web", "HUB_PRIVATE_PATH_IN_RESPONSE",
+                           "the Hub catalogue contained a private host path")
         return envelope(OWNER, "POST /mcp tools/list", {"pages": pages}, workspace=workspace_id)
