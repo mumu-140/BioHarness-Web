@@ -1,3 +1,0 @@
-cell_graph edges: [('a9cf13c4-72e3-44ba-ae89-c9222d88572a', 'b3744ebf-befe-4776-95e4-8f9500bb74a0', {})]
-derived_edges attr? False
-['_apply', '_closed', '_export', '_export_all', '_find', '_load_in_tx', '_publish', '_read_registered', '_require_idle_connection', '_reroot', '_rollback_after_error', '_sync_init', '_transaction_failed', 'b', 'cell_for_request', 'cell_graph', 'cells_dir', 'check', 'close', 'create_cell', 'db', 'dirs', 'discover', 'enter', 'find_op', 'gc', 'get_cell', 'init', 'link_record', 'link_request', 'list_cells', 'locate', 'meta', 'open', 'project', 'read_record', 'resolve_workdir', 'root', 'save_record', 'set_capability_refs', 'snapshot', 'warnings']

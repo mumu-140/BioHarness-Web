@@ -1,5 +1,0 @@
-310 ms :: bh-project --root <sim-root>/ws/tf-peptide-motif cell list
-307 ms :: bh-project --root <sim-root>/ws/tf-peptide-motif enter
-173 ms :: bioharness-host now --workspace <sim-root>/ws/tf-peptide-motif sci-20261210-9d99f7
-274 ms :: bh-mod --root <sim-root>/mgr --node sim1 status --workspace <sim-root>/ws/tf-peptide-motif
-lib list_cells avg ms 1.6089916229248047

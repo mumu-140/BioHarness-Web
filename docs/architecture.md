@@ -1,6 +1,6 @@
 # BioHarness Research Workspace — Architecture
 
-**Current direction (owner ruling, 2026-12-10):** BioHarness-Web is a human-friendly visualization of research plus a light backend-for-frontend (BFF) that only calls owner interfaces. It no longer hosts the model/agent loop; that loop belongs to a separate UI-less Runner whose owner is not yet ratified (O-1). Projects (Project/Cell) replaces Project Governance as the organization base. The implementation at `f5019a8` still contains the native runtime and Governance-based views; they are legacy and are removed by the phases in [the active roadmap](plans/2026-12-10-web-visualization-rebuild.md). Detailed design input: [docs/design/web-design.md](design/web-design.md) (Chinese).
+**Current direction (owner ruling, 2026-12-10):** BioHarness-Web is a human-friendly visualization of research plus a light backend-for-frontend (BFF) that only calls owner interfaces. It no longer hosts the model/agent loop; that loop belongs to a separate UI-less Runner whose owner is not yet ratified (O-1). Projects (Project/Cell) replaces Project Governance as the organization base. The implementation at `f5019a8` still contains the native runtime and Governance-based views; they are legacy and are removed by the phases in [the active roadmap](plans/2026-12-10-web-visualization-rebuild.md). Reference material (not a plan): [docs/design/web-design.md](design/web-design.md) (Chinese); sandbox evidence: [docs/design/simulation/](design/simulation/README.md).
 
 ## 1. Product purpose
 
@@ -42,7 +42,7 @@ The design's fourteen-step journey ([design §2](design/web-design.md); executed
 | 9 Submit and review | Attempts with review verdicts, concerns, suggestions; open concerns; advisory styling only | Core `now` `step.last_review`, `open_concerns`; submit receipts | — |
 | 10 Delivery | Delivery card with kind, limitations, review summary and Core's disclosure line verbatim; `execution_verified:false` / `scientific_truth_verified:false` stated | Core `now`; Runner `core.state`, `run.ended` | — (the Runner's model calls `science_deliver`) |
 | 11 Handoff and T3 | Records tab: write Markdown, mark as handoff | `enter` `handoff_text`; `read_record` for others (G39); no record metadata (G40) | Projects `record --handoff` with op_id |
-| 12 Child Cell | Canvas: new child Cell, then link parent records; parent edge solid, ref edge dashed | `cell list` + derived edges (G42) | Projects `cell create`, `link` with op_ids |
+| 12 Child Cell | Canvas: new child Cell, then link parent records; parent edge solid; ref edges shown as unavailable until G42 | `list_cells` nodes and the public `parent_cell_id` field; ref edges need G42 (no Web derivation) | Projects `cell create`, `link` with op_ids |
 | 13 Resume | Open a Request in a new conversation with context card (intent, handoff, Core state, next call) | Read-only composition equivalent to `bh resume` (`request owner` → `enter` → `now`) | Continuation is Runner `start(request_id=…)` |
 | 14 Settings | See §7 | Owner read views | Owner write paths (admin) |
 
@@ -58,7 +58,12 @@ Measured in the sandbox (design fact 1): owner CLI cold starts take about 170–
 - **Core:** the `bioharness-host` Host CLI, never a Core private package. The BFF issues read-only calls only; scientific writes come only from the Runner.
 - **Modules:** Hub HTTP for reads (MCP `tools/list` with the MCP token; management endpoints with the separate management token); `bh-mod` subprocesses for admin writes through the existing `local_manager.py` wrapper on the local-operator channel.
 
-The BFF only authenticates, validates parameters, calls owners (subprocess or HTTP), derives op_ids (uuid5 keyed by conversation id + turn + action), caches, and sends SSE invalidation. Responses keep owner fields unchanged; owner errors pass through verbatim under `error.owner`. Every request-scoped call carries an explicit `request_id`; Core `now` responses are hashed for change detection (G21).
+The BFF only authenticates, validates request parameters, calls owners (subprocess or HTTP), derives op_ids (uuid5 keyed by conversation id + turn + action), caches, and sends SSE invalidation. Responses keep owner fields unchanged; owner errors pass through verbatim under `error.owner`. Every request-scoped call carries an explicit `request_id`; Core `now` responses are hashed for change detection (G21).
+
+Two owner rulings bound the BFF (roadmap D-7, D-8):
+
+- **Public interfaces only.** The BFF never reads owner-private stores or files (Core `.bioharness` request files, Projects `project.db`/`cells/`, Manager state and `user-overrides.toml`), never imports or calls unexported/private functions (for example Projects `store.py` `derived_edges`), and never reimplements owner business logic. A gap in a public interface goes to its owner; until resolved the view shows unavailable and Web does not fill in. Allowed workarounds are transport only: composing public calls, polling plus a hash, SSE invalidation, a transient argument file a public CLI requires.
+- **No second management mechanism.** Admin writes invoke the owner's public CLI or library once per action: Modules through the Manager (`bh-mod`), Projects through `bh-project` or its library, Core configuration through an owner write path (G31/G33). Web keeps no operation queue or receipt store, no retries, no locks or generation bookkeeping, no config files, no re-validation of manifests or configuration and no module state. Secrets go to the owner process via stdin only. The owner's result, generation and drift are shown verbatim; an unclear exit (killed process, timeout, unparsable output) is shown as unknown, after which the BFF re-reads the Manager status and shows that.
 
 ### 4.2 Endpoints
 
@@ -70,7 +75,7 @@ The BFF only authenticates, validates parameters, calls owners (subprocess or HT
 | `GET /api/projects/locate?path=` | `ProjectStore.locate(path)` | |
 | `POST /api/projects` | `ProjectStore.init(...)` or `bh-project init` | op_id; `--force` needs a second confirmation |
 | `GET /api/projects/{root}/manifest` | `open().project` | `root` is a server path confined to scan roots |
-| `GET /api/projects/{root}/graph` | `list_cells()` + derived edges (G42) | `{nodes, edges:[{src,dst,kind,record_id?}], entry_cell_id}` |
+| `GET /api/projects/{root}/graph` | `list_cells()` | `{nodes, edges:[{src,dst,kind:"parent"}], entry_cell_id, unavailable:[{part:"ref_edges", gap:"G42"}]}`; parent edges from the public `parent_cell_id` field only; ref edges unavailable until Projects publishes them (G42) |
 | `GET /api/projects/{root}/cells/{cid}` | `get_cell(cid)` | |
 | `GET /api/projects/{root}/cells/{cid}/enter` | `enter(cid)` | |
 | `POST /api/projects/{root}/cells` | `create_cell(...)` | op_id |
@@ -103,16 +108,19 @@ The BFF only authenticates, validates parameters, calls owners (subprocess or HT
 | `GET /api/modules/cli-bindings` | Hub `GET /management/v1/cli-bindings` | |
 | `GET /api/modules/core-config` | Hub `GET /management/v1/core-config` | path/present/sha256 only |
 | `GET /api/settings/modules/{ws}/{inst}/{instance}/config` | `bh-mod show-config` | Redacted |
-| `POST /api/settings/modules/{ws}/{inst}/{instance}/config` | `bh-mod configure … <env_json temp file>` | Temp file 0600, outside the workspace, deleted after use |
+| `POST /api/settings/modules/{ws}/{inst}/{instance}/config` | `bh-mod configure … <env_json file>` | The CLI only accepts a file (G63): a transient 0600 argument file outside the workspace, deleted after the call, never kept or read back |
 | `POST /api/settings/modules/{ws}/{inst}/{instance}/enabled` | `bh-mod set-enabled --expected-generation` | G51 |
 | `POST /api/settings/modules/{ws}/{inst}/{instance}/unbind` | `bh-mod unbind` | |
 | `POST /api/settings/modules/{inst}/uninstall` | `bh-mod uninstall` | |
-| `POST /api/settings/modules/{inst}/upgrade` | `bh-mod upgrade` | First release: only releases already prepared in the Manager |
+| `POST /api/settings/modules/install` | `bh-mod install` | Admin's arguments passed through; the Manager fetches, builds and verifies; errors opaque (G27) |
+| `POST /api/settings/modules/{inst}/upgrade` | `bh-mod upgrade` | Admin's arguments passed through; the Manager owns release preparation and verification |
 | `GET /api/settings/model-routes/{name}?kind=` | `bh-mod model-route-check` | No base_url or key |
 | `GET /api/settings/model-routes` | **G47 MISSING** | |
 | `PUT /api/settings/model-routes/{name}` | `bh-mod secret-stdin` (optional) → `bh-mod model-route` | Secret only via stdin |
 | `GET /api/settings/hub/check` | `bh-hub --check` | |
-| `GET`/`PUT /api/settings/core-overrides` | **G31**: pending a Manager core-config CLI | Read-only for now |
+| `GET`/`PUT /api/settings/core-overrides` | **G31 MISSING**: pending a Manager core-config CLI | Read-only with operator instructions; Web never touches `user-overrides.toml` |
+
+Every operator write above is one `bh-mod` invocation: exit 0 returns the Manager's JSON verbatim; an owner error returns its JSON verbatim; an unclear exit returns `MANAGER_OUTCOME_UNKNOWN` together with a fresh `/management/v1/status` read. No pre-check, queue, lock, retry or replay.
 
 **Runner proxy:** `POST /api/runner/runs`, `POST /api/runner/runs/{id}/continue`, `POST /api/runner/runs/{id}/interrupt`, `GET /api/runner/runs/{id}/events` (SSE pass-through), `GET /api/runner/conversations…` (read-only ledger). The BFF only authenticates and passes through; it does not interpret content.
 
@@ -145,9 +153,9 @@ Route switches, back/forward and reload preserve explicit Project/Cell/Request i
 The Cells of one Project as a DAG on React Flow with dagre layout (extending the existing `BioHarnessPlanGraph.tsx` / `canvasViewport.ts` patterns). A custom `CellNode` shows the intent summary, request count and status dots, and last handoff time when available (G40). Two edge kinds:
 
 - **parent** edges are solid, arrow parent → child;
-- **ref** edges are dashed (`strokeDasharray: '6 4'`), arrow from the **source** Cell to the referencing Cell, with the record_id in a tooltip. Storage direction is referencing → source (Projects `store.py:185`); the display inverts it.
+- **ref** edges (once G42 is resolved) are dashed (`strokeDasharray: '6 4'`), arrow from the **source** Cell to the referencing Cell, with the record_id in a tooltip. Storage direction is referencing → source (Projects `store.py:185`); the display inverts it.
 
-Dagre ranks on parent edges only; ref edges do not take part in ranking, so they cannot reshape the tree. Edges are derived by the BFF from Projects data (G42) and returned as `{nodes, edges}`. No canvas editing: creating a child Cell or a link goes through the Projects write path and re-reads the graph.
+Dagre ranks on parent edges only; ref edges do not take part in ranking, so they cannot reshape the tree. Parent edges come from the public `parent_cell_id` field. **Ref edges are blocked on G42**: Projects keeps their semantics in the unexported `derived_edges`, so the BFF does not derive them from `record_refs`; until Projects publishes edges, the canvas shows "reference edges unavailable (G42)". No canvas editing: creating a child Cell or a link goes through the Projects write path and re-reads the graph.
 
 ### 5.3 Cell panel
 
@@ -198,16 +206,16 @@ Every owner parameter is shown with its owner, source and effective value. Secre
 |---|---|---|
 | A. General | LibreChat appearance, layout, notifications, send habits, about | Browser-level user settings, unchanged |
 | B. Research projects | Scan roots, current Project (Web user setting; never default to `/` or `$HOME`); Project/Cell names and intent read-only (G61, G09); storage/permission constants under technical notes; diagnostics `bh-project check [--deep]` on demand | Cell capability refs via Projects (`bh-project cell capabilities` or library); `gc` not offered |
-| C. Model routes (Modules shared/model-api) | Routes by known name until a list exists (G47); headers/fallback/options key names read-only (G48); personal routes shown as not enabled (G50); Memory Curator's separate API config flagged as inconsistent | `bh-mod secret-stdin` → `secret_ref` → `bh-mod model-route --api-key-file`; `model-route-check` echo. `base_url` is write-only. Default `max_retries=10` with unbounded waiting is shown as a possible repeat-billing note |
-| D. Modules (Manager/Hub) | Installed/bound modules, version, revision, callable state, missing external dependencies; `generation`, `config_drift`, `binding_drift`, `pending_recovery`, Hub `hub_current`; module-private config files as "owner managed"; Hub deployment read-only (token presence only) | `bh-mod set-enabled --expected-generation` (Hub must be stopped first, G51), `unbind`, `uninstall`, `upgrade` (prepared releases only), `configure` rendered from Manifest `configuration` fields (needs a binding with `config_ref`, G53); `show-config` is redacted |
-| E. Core | `advisor.factory` (only installed reviewer factories; equivalent to in-process code execution), `advisor.options` (secret), `evidence_roots` (existing absolute directories; over-read risk explained), `[[resources]]` (Manager-generated in managed workspaces), doctor | Through the Manager: `user-overrides.toml` + `bh-mod apply` in managed workspaces. Until a Manager CLI exists (G31), Web shows this read-only with operator instructions and never writes the Manager-private file. Unmanaged workspaces read-only (G33). Core-side path pending O-5. `doctor --ask-advisor` operator-only (model cost) |
+| C. Model routes (Modules Manager) | Routes by known name until a list exists (G47); headers/fallback/options key names read-only (G48); personal routes shown as not enabled (G50); Memory Curator's separate API config flagged as inconsistent | `bh-mod secret-stdin` → `secret_ref` → `bh-mod model-route --api-key-file`; `model-route-check` echo. `base_url` is write-only. Default `max_retries=10` with unbounded waiting is shown as a possible repeat-billing note |
+| D. Modules (Manager/Hub) | Installed/bound modules, version, revision, callable state, missing external dependencies; `generation`, `config_drift`, `binding_drift`, `pending_recovery`, Hub `hub_current`, all as the Manager/Hub report them; module-private config files as "owner managed"; Hub deployment read-only (token presence only) | Manager only, one `bh-mod` call per action: `install`, `upgrade`, `set-enabled --expected-generation` (the generation just read from Manager status; the admin stops the Hub first, G51), `unbind`, `uninstall`, `configure` from a form rendered from Manifest `configuration` fields (the Manager validates; needs a binding with `config_ref`, G53; env_json file, G63); `show-config` is redacted by the Manager |
+| E. Core | `advisor.factory` (only installed reviewer factories; equivalent to in-process code execution), `advisor.options` (secret), `evidence_roots` (existing absolute directories; over-read risk explained), `[[resources]]` (Manager-generated in managed workspaces), doctor | Owner write path only. Managed workspaces: the Manager owns `user-overrides.toml` + `bh-mod apply`, but has no public CLI for it yet (G31 MISSING), so Web shows this read-only with operator instructions and never reads or writes the Manager-private file. Unmanaged workspaces read-only (G33). Core-side path pending O-5. `doctor --ask-advisor` operator-only (model cost) |
 | F. Runner | Conversation route name | Through the Runner's own configuration interface once O-1 is ruled. The 35 legacy `SubagentLimits` and `slots.vision/speech/embedding`/`temperature` are removed with `model_config.py` |
 | G. Diagnostics | `bh doctor`, `bioharness-host doctor`, `bh-hub --check`, `bh-project check`, Hub `/health` when deployed | Read-only |
 | H. Web service | Non-secret `BIOHARNESS_WEB_*` values; access token as `token_length_ok` only | Deployment-time only |
 
 No-effect examples flagged in the inventories: Core `hosts.presentation.*`, `--full`, `advisor.timeout_seconds`; Modules `BIOHARNESS_MEMORY_T1_OPTIMIZED` (not declared in the Manifest), Literature `paperseek`/`papersearch` (declared, not read), `BIOHARNESS_TEAM_TSP_SANDBOX_VERIFIED=true` (only `"1"` works), personal-route fields, Scientific Review `timeout_seconds`.
 
-**Permissions.** A normal browser session has one access token (`BIOHARNESS_WEB_ACCESS_TOKEN`) and is not an admin. Every admin write uses the existing local-operator channel: loopback only, reverse-proxy headers refused, and a request header `x-bioharness-local-operator` that must match a separate credential in `BIOHARNESS_WEB_LOCAL_MANAGER_OPERATOR_TOKEN_FILE`. A remote admin role is open ruling O-4. After each write the BFF re-reads the owner view and compares generations; owner errors are shown verbatim. Secrets travel from the browser through the BFF straight into the owner subprocess's stdin; they are not written to disk by Web, logged or echoed.
+**Permissions.** A normal browser session has one access token (`BIOHARNESS_WEB_ACCESS_TOKEN`) and is not an admin. Every admin write uses the existing local-operator channel: loopback only, reverse-proxy headers refused, and a request header `x-bioharness-local-operator` that must match a separate credential in `BIOHARNESS_WEB_LOCAL_MANAGER_OPERATOR_TOKEN_FILE`. A remote admin role is open ruling O-4. After each write the BFF shows the owner's result, generation and drift verbatim; an unclear exit is shown as unknown and the Manager status is re-read. Web keeps no queue, receipts, retries, locks, generation bookkeeping, config files or module state, and does not re-validate manifests or configuration (roadmap D-7). Secrets travel from the browser through the BFF straight into the owner subprocess's stdin; they are not written to disk by Web, logged or echoed.
 
 ## 8. Runner boundary
 
@@ -242,13 +250,13 @@ conversation `id, project_root, cell_id, created_at, title`; message `id, conver
 4. `HOOK_FAILED` (stdout `{"ok":false,"error":{"code":"HOOK_FAILED",…}}`, exit 1) → `hook.result` and `run.ended{HOOK_FAILED}`; Web surfaces the message verbatim (e.g. `REQUEST_UNREADABLE … preserve its state file and restore it before retrying`). No replay, no assumption of delivery, no assumption that side effects did not happen.
 5. After `interrupt` the continue branch of the stop hook is not taken; the state is `INTERRUPTED` and the request stays OPEN.
 
-All four behaviours (block while `must_not_stop`, release after delivery, `HOOK_FAILED` exit 1 on an unreadable request) were observed in the simulation (sim 10c, 11c, 10d).
+All four behaviours (block while `must_not_stop`, release after delivery, `HOOK_FAILED` exit 1 on an unreadable request) were observed in the simulation (transcript.jsonl steps 10c, 11c, 10d).
 
 ### 8.5 Requirements carried to the Runner owner
 
 These were Web host rules while Web ran the loop; they now bind the Runner and Web checks them only through what the Runner records: verbatim user text into Core intake and the `prompt` hook; explicit `request_id` on every continuation and mutation; never blindly replay `science_begin`, a mutating Core call, a side-effecting tool or a submission after an ambiguous response (refresh with `science_now`, reconcile, record UNKNOWN); browser/SSE disconnect is not cancellation; cancellation requested is distinct from cancellation confirmed; tools only from explicitly configured, documented adapters (no arbitrary shell, filesystem or network access); untrusted content cannot override Core or application rules; delegation keeps reviewed child-tool allowlists, one child layer and parent-only Core mutations; the Hub tool-identity pinning in [roadmap §2.5](plans/2026-12-10-web-visualization-rebuild.md#25-hub-consumer-identity-condensed-from-v2-181-t8-a); and no artificial request/token/turn/time/byte caps.
 
-### 8.6 Candidate implementation facts (sim 17a)
+### 8.6 Candidate implementation facts (transcript.jsonl step 17a)
 
 `Agent(FunctionModel)` + `MCPToolset(bioharness-host mcp --workspace)` + `MCPToolset(bh-hub --transport stdio)` listed 13 tools and completed real round trips. Missing: ledger persistence, event sequence and resume, hook calls, interrupt, no-progress detection, uuid5 op_ids. It needs `pydantic-ai-slim[mcp]==2.75.0` (fastmcp), which model-api does not declare (G58); `MCPServerStdio` is gone in that version and `MCPToolset` must be used.
 

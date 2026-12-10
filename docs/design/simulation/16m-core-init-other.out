@@ -1,5 +1,0 @@
-{
-  "ok": true,
-  "config": "<sim-root>/ws/other/.bioharness/config.toml",
-  "note": "optional settings template written; the Host works without editing it"
-}

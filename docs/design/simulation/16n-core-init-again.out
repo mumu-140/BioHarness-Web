@@ -1,5 +1,0 @@
-{
-  "ok": true,
-  "config": "<sim-root>/ws/other/.bioharness/config.toml",
-  "note": "already exists; left unchanged"
-}

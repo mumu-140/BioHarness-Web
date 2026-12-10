@@ -23,14 +23,14 @@ Web does not call model-provider APIs and does not host the model/agent loop. Th
 ### BioHarness-Projects
 
 - Projects is the organization base: Project, Cell, T3 records and handoff, Cell → Request ownership and capability references. It is called by its callers and calls nobody. Web is one of its consumers.
-- Consume it only through its public library (`bioharness_projects.ProjectStore`) or the `bh-project` CLI, which share one contract. Do not read or write its store files directly.
+- Consume it only through its public library (`bioharness_projects.ProjectStore` and the names in `bioharness_projects.__all__`) or the `bh-project` CLI, which share one contract. Do not read or write its store files directly, and do not import or call its unexported module functions (for example `store.py` `derived_edges`). The Project canvas draws parent edges from the public `parent_cell_id` field; reference edges wait for Projects to publish them (gap G42) and are shown as unavailable until then.
 - Pass a deterministic op_id (uuid5 of conversation + turn + action) on every Projects write so retries are idempotent. Reconcile LINK_PENDING by querying the operation and re-linking with the **same** op_id; never re-send `science_begin`.
 - Show `damaged_records` and `warnings` as returned; never hide damage. Capability references are references, not proof of installation.
 - Project Governance tree/scope/routes are retired as Web's organization model. Governance reads remain only for historical scoped requests until the rebuild replaces them; do not build new features on them.
 
 ### BioHarness-Modules
 
-- Scientific knowledge, Memory, Literature, Scientific Review, Statistics, analysis methods and domain workflows belong to BioHarness-Modules. Manager owns installation, binding, configuration, model routes and secrets; Hub owns tool serving and release identity.
+- Scientific knowledge, Memory, Literature, Scientific Review, Statistics, analysis methods and domain workflows belong to BioHarness-Modules. The Manager (`bh-mod`) is the execution authority for install, upgrade, configure, enable/disable, unbind, uninstall, model routes and secrets, and keeps its own operation records, generation and drift state; Hub owns tool serving and release identity.
 - Consume module capabilities through documented public resource, MCP, CLI or API interfaces. Do not import another module's private implementation.
 - Do not create a second scientific Module Registry, Memory store, scientific method engine or organization database in Web.
 - A resource description is guidance, not proof that a tool is installed or callable. Distinguish declared, installed, callable and actually used, and verify availability from the Hub.
@@ -55,7 +55,7 @@ Web does not call model-provider APIs and does not host the model/agent loop. Th
 - aggregate owner reads: Projects library, Core `bioharness-host` reads, Hub HTTP (`tools/list`, `/management/v1/status|probe|cli-bindings|core-config`), the Runner ledger;
 - send SSE invalidation ("owner X changed, re-read") and pass Runner events through;
 - serve authenticated evidence previews under the exact-anchor and SHA-256 rules below;
-- proxy admin writes to owner CLIs/libraries (`bh-mod`, `bh-project`/library, Manager for Core configuration) over the local-operator channel;
+- invoke owner write paths for admin actions over the local-operator channel, one call per action: the Manager's public CLI (`bh-mod`) for modules and model routes, `bh-project` or the Projects library for Projects settings, and an owner write path for Core configuration once one exists (G31/G33);
 - accept uploads only as decided by ruling O-9;
 - authenticate, validate parameters, derive op_ids and cache; owner fields pass through unchanged and owner errors pass through verbatim.
 
@@ -63,17 +63,21 @@ Browser, HTTP or SSE disconnects never cancel a Runner run; reconnect re-reads o
 
 **The BFF must not:** run the model loop or call model providers; dispatch tools; orchestrate subagents; keep a second ledger, run store or scientific state; or make scientific judgments.
 
+**No second management mechanism.** For Modules, Projects and Core settings Web keeps no operation queue or receipt store, no retries, no locks or generation bookkeeping, no config files, no re-validation of manifests or configuration and no module state. It invokes the owner's public CLI or interface, passes secrets via stdin, and shows the owner's own result, generation and drift verbatim. An unclear exit is shown as unknown, then Web re-reads the Manager status.
+
+**Public interfaces only.** Web does not access owner-private stores, does not import or call unexported/private functions and does not reimplement owner business logic. A public-interface gap is raised to the owning component; until it is resolved the view shows unavailable and Web does not fill in. Only pure transport workarounds over public calls are allowed (polling plus a hash, SSE invalidation, a transient argument file a public CLI requires).
+
 **Runner contract (summary; full contract in [docs/architecture.md §8](docs/architecture.md#8-runner-boundary)):** `start` (Project root, Cell, verbatim user message, optional request_id; without a request_id the Runner performs begin + link), `continue` (user text through Core's `prompt` hook), `interrupt` (turn ends `INTERRUPTED`, request stays OPEN, in-flight side effects recorded `OUTCOME_UNKNOWN`, no replay), `events` (monotonic `seq`, `Last-Event-ID` resume), read-only `ledger` (conversations, messages, runs, invocations, verbatim Core responses; no private model reasoning) and `info`.
 
 **Stop semantics (Core R5-H):** Core's `stop` hook blocks on every call while `must_not_stop` is true. Fact-based no-progress detection (no successful Core write or successful non-Core tool call since the previous block) lives in the Runner, which then ends the run as `NO_PROGRESS` with the request OPEN; there is no count or duration cap. `HOOK_FAILED` with exit code 1 is surfaced verbatim and ends the run; it is never treated as delivery, never replayed and never assumed side-effect free. Web displays these states; it does not decide them.
 
 ## Settings rule
 
-- Show every owner parameter with its owner, source and effective value.
+- Show every owner parameter with its owner, source and effective value as the owner's read interface reports it; where no owner read exists, show it as unavailable.
 - Redact secrets: show only whether a secret is configured or its reference, never the value. Secrets typed by the admin go from the browser through the BFF directly into the owner subprocess's stdin; Web does not store, log or echo them.
-- Admin writes go only through the owner write path: Modules via `bh-mod` on the existing local-operator channel; Projects via `bh-project` or the library; Core configuration via the Manager (managed `user-overrides.toml` + `apply`), with a Core-side path pending O-5. Where no owner write path exists yet, the item is read-only with operator instructions; Web never writes owner-private files directly.
+- The Settings page may be open to the admin, but execution authority stays with the owner. Admin writes go only through the owner's public write path: Modules via the Manager's `bh-mod` CLI on the existing local-operator channel (install, upgrade, configure, enable/disable, unbind, uninstall, model-route, secret-stdin); Projects via `bh-project` or the library; Core configuration via an owner path that does not exist yet (Manager CLI, G31; Core-side, O-5). Where no owner write path exists, the item is read-only with operator instructions; Web never reads or writes owner-private files such as the Manager's `user-overrides.toml`.
 - Flag parameters that have no effect, with the reason; do not hide them and do not give them a control.
-- After each write, re-read the owner view and compare generations; show owner errors verbatim. An ambiguous CLI outcome is UNKNOWN, not success or failure.
+- After each write, show the owner's result, generation and drift verbatim, and show owner errors verbatim. An ambiguous CLI outcome is UNKNOWN, not success or failure; Web then re-reads the Manager status and never retries on its own. Forms render the owner's schema; the owner validates.
 
 ## Scientific visualization and trace honesty
 
@@ -125,7 +129,7 @@ Never expose or fabricate private chain-of-thought. A Memory candidate is not pr
 - Preserve the LibreChat foundation and existing `data-testid` values: keep testids unless their feature is deleted, change keys rather than names when the identity source changes, and list every removed testid in the PR description.
 - The frontend uses BioHarness authentication, the BFF and Runner events without a donor business backend, database, Agent execution service, second transcript authority or external telemetry.
 - Binary/document and structured-table previews are authenticated, bounded evidence reads using the same exact anchor and file custody checks as text previews. Never expose arbitrary paths/URLs, label unverifiable bytes as a recorded version, or treat sampled rows as a full dataset.
-- Keep Core, Modules, Projects and Runner changes in their own repositories. A Web task must not silently expand into another owner's schema or domain implementation; record the gap and ask the owner.
+- Keep Core, Modules, Projects and Runner changes in their own repositories. A Web task must not silently expand into another owner's schema or domain implementation; record the gap in `docs/design/gaps.tsv` and ask the owner. Until it is resolved the view shows unavailable.
 - Test owner contracts with isolated sandbox fixtures and, when authorized, resource-unrestricted real acceptance in the authorized Linux environment. Separate UI tests, contract tests and scientific-quality evaluation.
 - Keep the W0 audit and prior Git commits (including the superseded V2/R3/R4 plans at `f5019a8`) as historical evidence, not as current rules.
 - Report what is implemented, what was actually tested and what remains unverified as separate facts.

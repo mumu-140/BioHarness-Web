@@ -1,1 +1,0 @@
-{"error": "NestedProject", "root": "<sim-root>/ws/tf-peptide-motif/data", "outer_root": "<sim-root>/ws/tf-peptide-motif", "message": "<sim-root>/ws/tf-peptide-motif/data is inside Project <sim-root>/ws/tf-peptide-motif; refusing to create a nested Project"}
