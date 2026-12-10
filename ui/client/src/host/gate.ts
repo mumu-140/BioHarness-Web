@@ -15,6 +15,11 @@ const APPROVED_API: Array<{ method: string; path: RegExp }> = [
   { method: 'GET', path: /^\/api\/health$/ },
   { method: 'GET', path: /^\/api\/meta$/ },
   { method: 'POST', path: /^\/api\/session$/ },
+  /* W2: read-only Project/Cell BFF. No owner-private store reads or write routes. */
+  { method: 'GET', path: /^\/api\/projects$/ },
+  { method: 'GET', path: /^\/api\/projects\/.+\/(manifest|graph|cells|stream)$/ },
+  { method: 'GET', path: /^\/api\/projects\/.+\/cells\/[^/]+\/enter$/ },
+  { method: 'GET', path: /^\/api\/projects\/.+\/records\/[^/]+\/[^/]+$/ },
   /* Project directory picker: approved-root listing, one-level candidates, import & create */
   { method: 'GET', path: /^\/api\/workspace-directories\/roots$/ },
   { method: 'GET', path: /^\/api\/workspace-directories\/candidates$/ },

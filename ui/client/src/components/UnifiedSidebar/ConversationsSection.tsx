@@ -1,9 +1,8 @@
-/* BioHarness: changed from LibreChat v0.8.9. Seats BioHarness workspace selector, native runtime
- * conversations and open Core requests directly inside LibreChat's adopted UnifiedSidebar. */
+/* W2: Projects/Cells use the existing LibreChat UnifiedSidebar panel. */
 import { memo } from 'react';
-import BioHarnessSidebarSection from '~/host/BioHarnessSidebarSection';
+import BioHarnessProjectSidebar from '~/host/BioHarnessProjectSidebar';
 
-const ConversationsSection = memo(() => <BioHarnessSidebarSection />);
+const ConversationsSection = memo(() => <BioHarnessProjectSidebar />);
 
 ConversationsSection.displayName = 'ConversationsSection';
 
