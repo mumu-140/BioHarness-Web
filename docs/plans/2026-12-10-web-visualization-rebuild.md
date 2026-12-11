@@ -6,7 +6,7 @@ Stable rules live in [AGENTS.md](../../AGENTS.md); architecture lives in [docs/a
 
 ## 1. Purpose
 
-Rebuild BioHarness-Web as a human-friendly visualization of research organized by Projects and progressed by Core, with a light backend-for-frontend (BFF) that only calls owner interfaces. Web stops hosting the model/agent loop; that loop moves to a separate UI-less Runner whose ownership is open (O-1).
+Rebuild BioHarness-Web as a human-friendly visualization of research organized by Projects and progressed by Core, with a light backend-for-frontend (BFF) that only calls owner interfaces. Web stops hosting the model/agent loop; that loop moves to a separate UI-less Runner, BioHarness Receptor (O-1 ruling, 2026-12-11).
 
 A researcher should be able to open a Project, see its Cells as a graph, open a Cell to read its intent, handoff, records and requests, follow a Core request through plan, evidence, review and delivery, inspect the tool calls the Runner made, browse available capabilities, and — as admin — inspect and change owner parameters through each owner's own write path.
 
@@ -17,7 +17,7 @@ A researcher should be able to open a Project, see its Cells as a graph, open a 
 | ID | Decision |
 |---|---|
 | D-1 | Web's responsibility is (1) human-friendly visualization and (2) a light backend: a thin BFF that only calls owner interfaces. It holds no scientific state, module registry, provider configuration or second ledger. |
-| D-2 | Web no longer hosts the model/agent loop. The Runner is a separate UI-less component. Its owner is not ratified (O-1); the candidate is a Modules runner package on shared/model-api `routes.chat_agent()` + Core MCP + Hub. |
+| D-2 | Web no longer hosts the model/agent loop. The Runner is a separate UI-less component. O-1 selects the independent Modules package integration/receptor (BioHarness Receptor), reusing the existing direct model loop on shared Model API + Core MCP + Hub. Implementation and W6 acceptance remain pending. |
 | D-3 | Subagent delegation is loop behaviour and belongs to the Runner. Web only displays delegate batches and progress from the Runner's ledger/events. |
 | D-4 | Settings is open to the admin, but execution authority stays with the owners. Install, upgrade, configure, enable/disable, unbind, uninstall and model-route belong to the Modules Manager (`bh-mod`), invoked over the existing local-operator channel. Projects settings go only through `bh-project` or the public `bioharness_projects` library. Core configuration goes only through an owner write path: the Manager for managed workspaces once it publishes one (G31), a Core-side path pending O-5 (G33); read-only until then. |
 | D-5 | Project Governance tree/scope/routes are retired as Web's organization model. Projects (Project/Cell) is the organization base; Web is one of its consumers. Governance reads remain only for historical scoped requests. |
@@ -157,7 +157,7 @@ The standing rule in §2.2 applies to every row: until the owner delivers, the a
 
 | ID | Question | Options (recommended first) | Affects |
 |---|---|---|---|
-| O-1 | Where the Runner lives and who owns it | (a) a new UI-less Modules runner package on `routes.chat_agent` + Core MCP + Hub; (b) kept in the Web backend as a separate process; (c) other | W6; how much Web code is deleted |
+| O-1 | Where the Runner lives and who owns it | **DECIDED 2026-12-11:** BioHarness Receptor, independent Modules integration/receptor package; CLI first, local authenticated HTTP/SSE for W6; reuse legacy direct model loop, shared Model API and owner public interfaces. Revision 2.1 candidate; implementation not yet verified. | W6; retire legacy Web runtime only after parity |
 | O-2 | Public read of full request history (G20) | (a) project-governance adds a read-only `request` view and allows evidence-snapshot reads for unscoped requests; (b) Core Host adds a read-only `show` (CLI, not an MCP tool) | W4 |
 | O-3 | Whether Cell intent may be revised (G09) | (a) keep immutable; (b) append-only revision history | W2 wording, W3 |
 | O-4 | Source of the "admin" identity | (a) keep the local-operator channel (loopback + separate credential; server console or SSH tunnel only); (b) design a remote admin role with transport security first | W5 |
@@ -165,7 +165,7 @@ The standing rule in §2.2 applies to every row: until the owner delivers, the a
 | O-6 | Who triggers Hub drain/restart (G51) | (a) Hub management provides drain; (b) manual operations, Web only prompts | W5 |
 | O-7 | Whether Memory interaction stays in Web (recall/expand read-only inspector) | (a) keep read-only; (b) hand it all to the Runner | W5/W6 |
 | O-8 | Whether route headers/fallback/options and route deletion are opened (G48) | Modules decides | W5 |
-| O-9 | Ownership of attachment uploads (target directory in the Project, writer) | (a) Runner writes under the Cell workdir `inputs/`; (b) Web keeps an upload endpoint | W6 |
+| O-9 | Ownership of attachment uploads (target directory in the Project, writer) | **DECIDED 2026-12-11:** Receptor writes under the authorized Cell workdir inputs/ (or existing authorized input path), validates path/digest; Web only transports. Existing attachment contract and W6 implementation remain pending. | W6 |
 | O-10 | Sandbox fixture uses Memory 0.0.6 (0.1.x revisions unreachable, G26) | Accept as a temporary test fixture only (never acceptance evidence for a formal release), or Modules fixes the Manifest first | All phase fixtures |
 
 ## 6. Test-identity rules

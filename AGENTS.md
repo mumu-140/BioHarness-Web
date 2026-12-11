@@ -4,7 +4,7 @@
 
 Build the first-party researcher-facing Web application for BioHarness as a **human-friendly visualization** of research plus a **light backend**: a thin backend-for-frontend (BFF) that only calls owner interfaces. Make the scientific process visible and usable: Projects and Cells, the original question, the evolving Core plan, Module work, evidence, review, delivery, handoffs and continuation.
 
-Web does not call model-provider APIs and does not host the model/agent loop. That loop belongs to the separate UI-less Runner (owner pending ruling O-1 in the [active roadmap](docs/plans/2026-12-10-web-visualization-rebuild.md)). Web holds no scientific state, module registry, provider configuration or second ledger, and makes no scientific judgment.
+Web does not call model-provider APIs and does not host the model/agent loop. That loop belongs to the separate UI-less Runner, BioHarness Receptor (owner ruling O-1 in the [active roadmap](docs/plans/2026-12-10-web-visualization-rebuild.md)). Web holds no scientific state, module registry, provider configuration or second ledger, and makes no scientific judgment.
 
 ## Authority boundaries
 
@@ -39,7 +39,7 @@ Web does not call model-provider APIs and does not host the model/agent loop. Th
 
 ### The Runner
 
-- The Runner lives outside Web (owner pending O-1; candidate: a Modules runner package on shared/model-api `chat_agent` + Core MCP + Hub). Do not reintroduce a model loop, tool dispatch or subagent orchestration into Web while O-1 is open.
+- The Runner is BioHarness Receptor, an independent package at Modules integration/receptor (O-1, 2026-12-11). It reuses the legacy direct model loop with shared Model API, Core MCP and Hub. Do not reintroduce model loops, tool dispatch or delegation into Web. W6 remains pending actual Receptor interface and behavior verification.
 - Subagent delegation is loop behaviour and belongs to the Runner. Web only displays delegate batches and progress from the Runner's ledger and events.
 - BioHarness-Web remains the only Research Workspace UI. Do not create another researcher-facing client in Modules or elsewhere.
 
