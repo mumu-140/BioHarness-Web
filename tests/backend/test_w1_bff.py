@@ -260,7 +260,8 @@ def test_projects_refusals_pass_through_verbatim(project, app_for, tmp_path):
     h = project.handoff
     r = client.get(f"/api/projects/{enc(project.root)}/records/{h['cell_id']}/{h['record_id']}",
                    params={"sha256": "0" * 64}, headers=AUTH)
-    assert r.status_code == 422 and r.json()["detail"]["origin"] == "bioharness-projects"
+    assert r.status_code == 409 and r.json()["detail"]["origin"] == "bioharness-projects"
+    assert r.json()["detail"]["owner"]["exception"] == "RecordRefDigestMismatch"
     assert client.get("/api/projects", headers={}).status_code == 401
 
 
@@ -445,12 +446,12 @@ def test_hub_management_browser_projection_withholds_private_paths(tmp_path):
 def test_hub_management_drops_unknown_path_fields_and_private_error_payload(tmp_path):
     raw = {
         "schema_version": 1, "workspace_id": "workspace-a", "generation": 7,
-        "private_appendix": {"root": "/home/research/private"},
+        "private_appendix": {"root": "/srv/private/research"},
         "entries": [{
             "installation_id": "sample", "module": "sample", "version": "1",
             "release_root": "/srv/release/sample",
             "entrypoint": "/srv/release/sample/bin/tool",
-            "argv": ["/srv/release/sample/bin/tool", "--input=/home/research/private"],
+            "argv": ["/srv/release/sample/bin/tool", "--input=/srv/private/research"],
             "unexpected_path": "/opt/secret",
             "sha256": ["0" * 64], "actions": ["search"]
         }]
@@ -459,7 +460,7 @@ def test_hub_management_drops_unknown_path_fields_and_private_error_payload(tmp_
     def handler(request):
         if request.url.path.endswith("core-config"):
             return httpx2.Response(409, json={"error": {"code": "REFUSED",
-                                              "message": "private file /home/research/private"}})
+                                              "message": "private file /srv/private/research"}})
         return httpx2.Response(200, json=raw)
 
     endpoint = HubEndpoint("http://127.0.0.1:18781/mcp", MCP_TOKEN,
@@ -467,14 +468,14 @@ def test_hub_management_drops_unknown_path_fields_and_private_error_payload(tmp_
     client = _hub_app(tmp_path, endpoint, handler)
     projected = client.get("/api/modules/cli-bindings", params={"workspace": "pilot"})
     assert projected.status_code == 200
-    for private in ("/home/research/private", "/srv/release/sample", "/opt/secret"):
+    for private in ("/srv/private/research", "/srv/release/sample", "/opt/secret"):
         assert private not in projected.text
     assert projected.json()["data"]["entries"][0]["installation_id"] == "sample"
     assert "private_appendix" not in projected.json()["data"]
 
     refused = client.get("/api/modules/core-config", params={"workspace": "pilot"})
     assert refused.status_code == 409
-    assert "/home/research/private" not in refused.text
+    assert "/srv/private/research" not in refused.text
     assert "owner" not in refused.json()["detail"]
 
 
@@ -483,13 +484,13 @@ def test_hub_status_rejects_file_uri_path_but_not_https_link(tmp_path):
                            manager_workspace_id="ws-x", management_token=MGMT_TOKEN)
 
     def uri_response(request):
-        return httpx2.Response(200, json={"resource": "file:///home/research/private/config.toml"})
+        return httpx2.Response(200, json={"resource": "file:///srv/private/research/config.toml"})
 
     denied = _hub_app(tmp_path, endpoint, uri_response).get(
         "/api/modules/status", params={"workspace": "pilot"})
     assert denied.status_code == 502
     assert denied.json()["detail"]["code"] == "HUB_PRIVATE_PATH_IN_RESPONSE"
-    assert "/home/research/private" not in denied.text
+    assert "/srv/private/research" not in denied.text
 
     def https_response(request):
         return httpx2.Response(200, json={"docs": "https://example.org/docs/api"})
