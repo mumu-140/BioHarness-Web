@@ -109,3 +109,41 @@
 .bh-popover-shadow {
   box-shadow: var(--bh-menu-shadow);
 }
+
+/* ReactFlow Controls aligned with StyleKit Notion Light / Linear Dark tokens */
+.react-flow {
+  --xy-controls-button-background-color: var(--bh-bg-panel);
+  --xy-controls-button-background-color-hover: var(--bh-bg-hover);
+  --xy-controls-button-color: var(--bh-text-primary);
+  --xy-controls-button-color-hover: var(--bh-text-primary);
+  --xy-controls-button-border-color: var(--bh-border);
+  --xy-controls-box-shadow: var(--bh-menu-shadow);
+}
+
+.react-flow .react-flow__controls {
+  background-color: var(--bh-bg-panel);
+  border: 1px solid var(--bh-border-strong);
+  border-radius: var(--bh-radius-sm);
+  box-shadow: var(--bh-menu-shadow);
+  overflow: hidden;
+}
+
+.react-flow .react-flow__controls-button {
+  background-color: var(--bh-bg-panel);
+  color: var(--bh-text-primary);
+  border-bottom: 1px solid var(--bh-border);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.react-flow .react-flow__controls-button:hover {
+  background-color: var(--bh-bg-hover);
+  color: var(--bh-text-primary);
+}
+
+.react-flow .react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+
+.react-flow .react-flow__controls-button svg {
+  fill: currentColor;
+}

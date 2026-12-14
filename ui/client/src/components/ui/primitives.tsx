@@ -165,21 +165,27 @@ export function DialogContent({
   );
 }
 
-/* Radix Right Sheet (for Evidence Preview Drawer) */
+/* Radix Sheet Drawer (supports left navigation drawer & right inspector / evidence drawer) */
 export const Sheet = DialogPrimitive.Root;
 export const SheetTrigger = DialogPrimitive.Trigger;
 
 export function SheetContent({
   title,
   subtitle,
+  side = 'right',
   wide,
+  widthClassName,
+  bodyClassName,
   headerActions,
   children,
   testId,
 }: {
   title: string;
   subtitle?: string;
+  side?: 'left' | 'right';
   wide?: boolean;
+  widthClassName?: string;
+  bodyClassName?: string;
   headerActions?: React.ReactNode;
   children: React.ReactNode;
   testId?: string;
@@ -190,11 +196,14 @@ export function SheetContent({
       <DialogPrimitive.Content
         data-testid={testId}
         className={cn(
-          'fixed right-0 top-0 z-50 flex h-full max-w-[96vw] flex-col border-l border-[var(--bh-border-strong)] bg-[var(--bh-bg-panel)] text-[var(--bh-text-primary)]',
-          wide ? 'w-[960px]' : 'w-[680px]',
+          'fixed top-0 z-50 flex h-full max-w-[92vw] flex-col bg-[var(--bh-bg-panel)] text-[var(--bh-text-primary)]',
+          side === 'left'
+            ? 'left-0 border-r border-[var(--bh-border-strong)]'
+            : 'right-0 border-l border-[var(--bh-border-strong)]',
+          widthClassName ?? (wide ? 'w-[960px]' : 'w-[680px]'),
         )}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--bh-border)] px-5 py-3.5">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--bh-border)] px-4 py-3">
           <div className="min-w-0">
             <DialogPrimitive.Title className="truncate text-[14.5px] font-semibold">
               {title}
@@ -214,7 +223,7 @@ export function SheetContent({
             </DialogPrimitive.Close>
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
+        <div className={cn('min-h-0 flex-1 overflow-y-auto p-5', bodyClassName)}>{children}</div>
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   );
@@ -348,9 +357,62 @@ export function Tooltip({
   align?: 'start' | 'center' | 'end';
   className?: string;
 }) {
+  const [open, setOpen] = React.useState(false);
+  const suppressedRef = React.useRef(false);
+  const triggerElRef = React.useRef<HTMLElement | null>(null);
+
+  const isTriggerHiddenByModal = () =>
+    Boolean(triggerElRef.current?.closest('[aria-hidden="true"], [data-aria-hidden="true"]'));
+
   return (
-    <HoverCardPrimitive.Root openDelay={200} closeDelay={80}>
-      <HoverCardPrimitive.Trigger asChild>{children}</HoverCardPrimitive.Trigger>
+    <HoverCardPrimitive.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (next && (suppressedRef.current || isTriggerHiddenByModal())) {
+          setOpen(false);
+          return;
+        }
+        setOpen(next);
+      }}
+      openDelay={200}
+      closeDelay={80}
+    >
+      <HoverCardPrimitive.Trigger
+        asChild
+        onPointerEnter={(e) => {
+          triggerElRef.current = e.currentTarget;
+          if (e.pointerType === 'touch') {
+            suppressedRef.current = true;
+            setOpen(false);
+            return;
+          }
+          suppressedRef.current = false;
+        }}
+        onPointerDown={(e) => {
+          triggerElRef.current = e.currentTarget;
+          suppressedRef.current = true;
+          setOpen(false);
+        }}
+        onClick={(e) => {
+          triggerElRef.current = e.currentTarget;
+          suppressedRef.current = true;
+          setOpen(false);
+        }}
+        onFocus={(e) => {
+          triggerElRef.current = e.currentTarget;
+          if (suppressedRef.current || isTriggerHiddenByModal()) {
+            setOpen(false);
+          }
+        }}
+        onBlur={(e) => {
+          setOpen(false);
+          if (!e.currentTarget.closest('[aria-hidden="true"], [data-aria-hidden="true"]')) {
+            suppressedRef.current = false;
+          }
+        }}
+      >
+        {children}
+      </HoverCardPrimitive.Trigger>
       <HoverCardPrimitive.Portal>
         <HoverCardPrimitive.Content
           role="tooltip"

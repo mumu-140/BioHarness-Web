@@ -887,4 +887,82 @@ describe('Slice 1: D-9 Browser Host-Path Sanitization', () => {
       expect(coreBox).not.toHaveTextContent('/var/lib/bioharness/core.toml');
     });
   });
+
+  test('AppShell switches to Radix Sheet drawers on compact mobile viewports', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 1023px'),
+      media: query,
+      onchange: null,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+      dispatchEvent: jest.fn(),
+    }));
+
+    const fetchMock = jest.fn(async (url: string) => {
+      if (url === '/api/meta') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            service: 'bioharness-web',
+            account_username: 'researcher',
+            workspaces: ['demo-ws'],
+            runtime: { enabled: false, model: null, module_tool_servers: [] },
+          }),
+        };
+      }
+      if (url === '/api/projects') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { projects: [], scan_errors: {} },
+            source: { owner: 'projects', interface: 'discover' },
+            observed_at: '2026-12-14T00:00:00Z',
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+    (window as unknown as { fetch: unknown }).fetch = fetchMock;
+
+    try {
+      const { default: AppShell } = await import('~/app/AppShell');
+      render(
+        <ThemeProvider>
+          <QueryClientProvider client={makeQueryClient()}>
+            <AuthProvider>
+              <MemoryRouter initialEntries={['/p']}>
+                <Routes>
+                  <Route path="/p" element={<AppShell initialMode="canvas" />} />
+                </Routes>
+              </MemoryRouter>
+            </AuthProvider>
+          </QueryClientProvider>
+        </ThemeProvider>,
+      );
+
+      expect(screen.getByTestId('bh-mobile-nav-trigger')).toBeInTheDocument();
+      expect(screen.getByTestId('bh-mobile-inspector-trigger')).toBeInTheDocument();
+      expect(screen.queryByTestId('bh-project-tree')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('bh-right-panel')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('bh-mobile-nav-trigger'));
+      await waitFor(() => {
+        expect(screen.getByTestId('bh-mobile-nav-sheet')).toBeInTheDocument();
+        expect(screen.getByTestId('bh-project-tree')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('bh-mobile-inspector-trigger'));
+      await waitFor(() => {
+        expect(screen.getByTestId('bh-mobile-inspector-sheet')).toBeInTheDocument();
+        expect(screen.getByTestId('bh-right-panel')).toBeInTheDocument();
+      });
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });
