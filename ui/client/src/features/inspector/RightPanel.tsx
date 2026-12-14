@@ -7,7 +7,7 @@
  */
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Cpu, FolderOpen, Plus, Trash2, Wrench } from 'lucide-react';
+import { Cpu, FolderOpen, Plus, RefreshCw, Trash2, Wrench } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -21,6 +21,7 @@ import {
 import type { DisplayCategory, ProjectDisplayState } from '~/lib/categories';
 import type { CellManifest } from '~/lib/projects';
 import {
+  classifyOwnerError,
   fetchHubCatalogue,
   readLocalDeviceLabels,
   saveLocalDeviceLabels,
@@ -171,9 +172,12 @@ export default function RightPanel({
             </div>
 
             {!workspaceName && (
-              <p className="text-[12.5px] text-[var(--bh-text-muted)]">
-                当前服务元数据未配置默认工作区，无法查询 Modules Hub 目录。
-              </p>
+              <div
+                data-testid="bh-hub-unconfigured"
+                className="rounded-[6px] border border-[var(--bh-border)] bg-[var(--bh-bg-elevated)] p-2.5 text-[12.5px] text-[var(--bh-text-muted)]"
+              >
+                工具模块中心（Hub）当前未配置或未开放；后续开放生产接口后将自动展示。
+              </div>
             )}
             {workspaceName && hubCatalogQuery.isLoading && (
               <div className="flex items-center gap-2 text-[12.5px] text-[var(--bh-text-muted)]">
@@ -181,9 +185,28 @@ export default function RightPanel({
               </div>
             )}
             {workspaceName && hubCatalogQuery.isError && (
-              <p className="rounded-[6px] bg-[var(--bh-amber-soft)] p-2.5 text-[12.5px] text-[var(--bh-amber)]">
-                Modules Hub 目录当前不可达或未配置（只读查询失败，未缓存猜测列表）。
-              </p>
+              classifyOwnerError(hubCatalogQuery.error) === 'unconfigured' ? (
+                <div
+                  data-testid="bh-hub-unconfigured"
+                  className="space-y-2 rounded-[6px] border border-[var(--bh-border)] bg-[var(--bh-bg-elevated)] p-2.5 text-[12.5px] text-[var(--bh-text-secondary)]"
+                >
+                  <p>工具模块中心（Hub）当前未配置或尚未开放生产接口，暂不展示猜测列表。</p>
+                  <Button size="sm" variant="outline" onClick={() => void hubCatalogQuery.refetch()}>
+                    <RefreshCw className="h-3 w-3" /> 重新检测
+                  </Button>
+                </div>
+              ) : (
+                <div
+                  role="alert"
+                  data-testid="bh-hub-error"
+                  className="space-y-2 rounded-[6px] bg-[var(--bh-amber-soft)] p-2.5 text-[12.5px] text-[var(--bh-amber)]"
+                >
+                  <p>Modules Hub 目录查询异常（服务不可达或返回错误，未缓存猜测列表）。</p>
+                  <Button size="sm" variant="outline" onClick={() => void hubCatalogQuery.refetch()}>
+                    <RefreshCw className="h-3 w-3" /> 重试
+                  </Button>
+                </div>
+              )
             )}
             {tools.length > 0 && (
               <div className="space-y-2">

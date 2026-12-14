@@ -189,9 +189,17 @@ export function ProjectIndexView({
           </div>
         )}
 
-        <p className="text-[12px] text-[var(--bh-text-muted)]">
-          只读投影 · 跨分支引用边待 Projects 发布公开读接口（G42） · 不在前端捏造示例项目
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--bh-text-muted)]">
+          <span>
+            只读投影 · 跨分支引用边待 Projects 发布公开读接口（G42） · 不在前端捏造示例项目
+          </span>
+          {query.data && (
+            <span data-testid="bh-project-index-observed">
+              已发现 {projects.length} 个项目 · 最后确认{' '}
+              {new Date(query.data.observedAt).toLocaleTimeString()}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -242,6 +250,7 @@ export default function ProjectCanvas({
     const onInvalidate = () => {
       setSyncError(false);
       void queryClient.invalidateQueries({ queryKey: projectQueries.graph(root) });
+      void queryClient.invalidateQueries({ queryKey: projectQueries.display(root) });
       void queryClient.invalidateQueries({ queryKey: projectQueries.discovery });
     };
     const onStale = () => setSyncError(true);

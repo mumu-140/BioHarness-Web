@@ -5,7 +5,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { Moon, PanelLeft, PanelRight, Settings, Sun } from 'lucide-react';
 import {
@@ -31,20 +31,34 @@ import {
   type ProjectDisplayState,
 } from '~/lib/categories';
 import { cn } from '~/lib/cn';
+import { HostHttpError } from '~/lib/http';
 import {
+  assignProjectCellCategory,
+  createProjectCategory,
   discoverProjects,
+  dissolveProjectCategory,
+  extractOwnerErrorMessage,
   projectHref,
   projectQueries,
+  readProjectDisplay,
   readProjectGraph,
+  renameProjectCategory,
   resolveProject,
   type CellManifest,
   type ProjectSummary,
 } from '~/lib/projects';
+import {
+  classifyOwnerError,
+  fetchHubStatus,
+  fetchRunnerInfo,
+  type OwnerHealthState,
+} from '~/lib/resourcePanel';
 import { useTheme } from '~/lib/theme';
 import ProjectCanvas, { ProjectIndexView } from '~/features/canvas/ProjectCanvas';
 import ChatWorkbench from '~/features/chat/ChatWorkbench';
 import RightPanel from '~/features/inspector/RightPanel';
 import SettingsCenter from '~/features/settings/SettingsCenter';
+import OwnerHealthStrip, { type OwnerHealthItem } from '~/features/workspace/OwnerHealthStrip';
 import WorkspaceSidebar from '~/features/workspace/WorkspaceSidebar';
 
 export type WorkspaceMode = 'chat' | 'split' | 'canvas' | 'settings';
@@ -86,6 +100,7 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
   const { user, meta } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const isCompact = useIsCompactViewport();
@@ -140,35 +155,78 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
     enabled: Boolean(activeRoot),
   });
 
+  const displayQuery = useQuery({
+    queryKey: activeRoot ? projectQueries.display(activeRoot) : ['bh-projects', 'display', 'none'],
+    queryFn: ({ signal }) => readProjectDisplay(activeRoot!, signal),
+    enabled: Boolean(activeRoot),
+  });
+
+  const workspaceName = meta?.workspaces?.[0] ?? null;
+  const runtimeEnabled = meta?.runtime?.enabled === true;
+
+  const runnerQuery = useQuery({
+    queryKey: ['bh-runner-info'],
+    queryFn: ({ signal }) => fetchRunnerInfo(signal),
+  });
+
+  const hubStatusQuery = useQuery({
+    queryKey: ['bh-hub-status', workspaceName],
+    queryFn: () => fetchHubStatus(workspaceName!),
+    enabled: Boolean(workspaceName),
+  });
+
   const activeGraph = graphQuery.data?.data;
   const activeCellId =
     searchParams.get('cell') || activeGraph?.entry_cell_id || activeProject?.manifest?.entry_cell_id || null;
   const activeCell =
     activeGraph?.nodes.find((c) => c.cell_id === activeCellId) ?? null;
 
-  const [display, setDisplay] = useState<ProjectDisplayState>(() =>
+  const displaySource: 'owner' | 'local-fallback' =
+    displayQuery.isError &&
+    displayQuery.error instanceof HostHttpError &&
+    (displayQuery.error.status === 404 || displayQuery.error.status === 501)
+      ? 'local-fallback'
+      : 'owner';
+
+  const [localDisplay, setLocalDisplay] = useState<ProjectDisplayState>(() =>
     activeProjectId ? loadProjectDisplay(activeProjectId) : emptyProjectDisplay(''),
   );
+  const [optimisticDisplay, setOptimisticDisplay] = useState<ProjectDisplayState | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalState>(null);
   const [modalText, setModalText] = useState('');
   const [modalCategoryChoice, setModalCategoryChoice] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
+  const [modalSubmitting, setModalSubmitting] = useState(false);
 
   useEffect(() => {
     if (activeProjectId) {
-      setDisplay(loadProjectDisplay(activeProjectId));
+      setLocalDisplay(loadProjectDisplay(activeProjectId));
     } else {
-      setDisplay(emptyProjectDisplay(''));
+      setLocalDisplay(emptyProjectDisplay(''));
     }
+    setOptimisticDisplay(null);
     setSelectedCategoryId(null);
   }, [activeProjectId]);
+
+  useEffect(() => {
+    if (displayQuery.data?.data) {
+      setOptimisticDisplay(null);
+    }
+  }, [displayQuery.data]);
+
+  const display: ProjectDisplayState =
+    displaySource === 'local-fallback'
+      ? localDisplay
+      : optimisticDisplay ??
+        displayQuery.data?.data ??
+        emptyProjectDisplay(activeProjectId ?? '');
 
   const selectedCategory =
     display.categories.find((c) => c.category_id === selectedCategoryId) ?? null;
 
-  function commitDisplay(next: ProjectDisplayState) {
-    setDisplay(next);
+  function commitLocalDisplay(next: ProjectDisplayState) {
+    setLocalDisplay(next);
     if (next.project_id) {
       saveProjectDisplay(next);
     }
@@ -236,35 +294,217 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
     setModal({ kind: 'assign-cell', cell });
   }
 
-  function handleModalSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!modal || !activeProjectId) return;
-    setModalError(null);
+  async function handleDissolveCategory(cid: string) {
+    if (displaySource === 'local-fallback' || !activeRoot) {
+      commitLocalDisplay(dissolveDisplayCategory(display, cid));
+      if (selectedCategoryId === cid) setSelectedCategoryId(null);
+      return;
+    }
+    const prev = display;
+    setOptimisticDisplay(dissolveDisplayCategory(prev, cid));
     try {
-      if (modal.kind === 'create-cat') {
-        const next = createDisplayCategory(display, modalText, modal.parentCategoryId);
-        commitDisplay(next);
-      } else if (modal.kind === 'rename-cat') {
-        const next = renameDisplayCategory(display, modal.category.category_id, modalText);
-        commitDisplay(next);
-      } else if (modal.kind === 'assign-cell' && activeGraph) {
-        const next = assignCellCategory(
-          display,
-          activeGraph.entry_cell_id,
-          activeGraph.nodes,
-          modal.cell.cell_id,
-          modalCategoryChoice || null,
-        );
-        commitDisplay(next);
-      }
-      setModal(null);
-    } catch (err) {
-      setModalError(err instanceof Error ? err.message : '操作失败');
+      await dissolveProjectCategory(activeRoot, cid);
+      if (selectedCategoryId === cid) setSelectedCategoryId(null);
+      await queryClient.invalidateQueries({ queryKey: projectQueries.display(activeRoot) });
+    } catch {
+      setOptimisticDisplay(null);
     }
   }
 
-  const workspaceName = meta?.workspaces?.[0] ?? null;
-  const runtimeEnabled = meta?.runtime?.enabled === true;
+  async function handleUnassignCell(cellId: string) {
+    if (!activeGraph) return;
+    if (displaySource === 'local-fallback' || !activeRoot) {
+      commitLocalDisplay(
+        assignCellCategory(
+          display,
+          activeGraph.entry_cell_id,
+          activeGraph.nodes,
+          cellId,
+          null,
+        ),
+      );
+      return;
+    }
+    const prev = display;
+    try {
+      setOptimisticDisplay(
+        assignCellCategory(prev, activeGraph.entry_cell_id, activeGraph.nodes, cellId, null),
+      );
+    } catch {
+      // Let owner validate if local projection differs.
+    }
+    try {
+      await assignProjectCellCategory(activeRoot, cellId, null);
+      await queryClient.invalidateQueries({ queryKey: projectQueries.display(activeRoot) });
+    } catch {
+      setOptimisticDisplay(null);
+    }
+  }
+
+  async function handleModalSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!modal || !activeProjectId || modalSubmitting) return;
+    setModalError(null);
+
+    if (displaySource === 'local-fallback' || !activeRoot) {
+      try {
+        if (modal.kind === 'create-cat') {
+          commitLocalDisplay(createDisplayCategory(display, modalText, modal.parentCategoryId));
+        } else if (modal.kind === 'rename-cat') {
+          commitLocalDisplay(
+            renameDisplayCategory(display, modal.category.category_id, modalText),
+          );
+        } else if (modal.kind === 'assign-cell' && activeGraph) {
+          commitLocalDisplay(
+            assignCellCategory(
+              display,
+              activeGraph.entry_cell_id,
+              activeGraph.nodes,
+              modal.cell.cell_id,
+              modalCategoryChoice || null,
+            ),
+          );
+        }
+        setModal(null);
+      } catch (err) {
+        setModalError(err instanceof Error ? err.message : '操作失败');
+      }
+      return;
+    }
+
+    setModalSubmitting(true);
+    try {
+      if (modal.kind === 'create-cat') {
+        const clean = modalText.trim();
+        if (!clean) {
+          setModalError('分类名称不能为空');
+          return;
+        }
+        await createProjectCategory(activeRoot, clean, modal.parentCategoryId);
+        await queryClient.invalidateQueries({ queryKey: projectQueries.display(activeRoot) });
+      } else if (modal.kind === 'rename-cat') {
+        const clean = modalText.trim();
+        if (!clean) {
+          setModalError('分类名称不能为空');
+          return;
+        }
+        setOptimisticDisplay(renameDisplayCategory(display, modal.category.category_id, clean));
+        await renameProjectCategory(activeRoot, modal.category.category_id, clean);
+        await queryClient.invalidateQueries({ queryKey: projectQueries.display(activeRoot) });
+      } else if (modal.kind === 'assign-cell' && activeGraph) {
+        const targetCategoryId = modalCategoryChoice || null;
+        try {
+          setOptimisticDisplay(
+            assignCellCategory(
+              display,
+              activeGraph.entry_cell_id,
+              activeGraph.nodes,
+              modal.cell.cell_id,
+              targetCategoryId,
+            ),
+          );
+        } catch {
+          // Owner remains authoritative for assignment validation.
+        }
+        await assignProjectCellCategory(activeRoot, modal.cell.cell_id, targetCategoryId);
+        await queryClient.invalidateQueries({ queryKey: projectQueries.display(activeRoot) });
+      }
+      setModal(null);
+    } catch (err) {
+      setOptimisticDisplay(null);
+      setModalError(extractOwnerErrorMessage(err, '操作失败'));
+    } finally {
+      setModalSubmitting(false);
+    }
+  }
+
+  const projectsHealthState: OwnerHealthState = discoveryQuery.isLoading
+    ? 'loading'
+    : discoveryQuery.isError
+      ? 'degraded'
+      : 'connected';
+
+  const coreHealthState: OwnerHealthState =
+    meta?.tools?.core?.found === true
+      ? 'connected'
+      : meta?.tools?.core?.found === false
+        ? 'unconfigured'
+        : meta
+          ? 'connected'
+          : 'loading';
+
+  const hubHealthState: OwnerHealthState = !workspaceName
+    ? 'unconfigured'
+    : hubStatusQuery.isLoading
+      ? 'loading'
+      : hubStatusQuery.isSuccess
+        ? 'connected'
+        : classifyOwnerError(hubStatusQuery.error);
+
+  const runnerHealthState: OwnerHealthState = runnerQuery.isLoading
+    ? 'loading'
+    : runnerQuery.isSuccess
+      ? 'connected'
+      : classifyOwnerError(runnerQuery.error);
+
+  const ownerHealthItems: OwnerHealthItem[] = [
+    {
+      id: 'projects',
+      label: 'Projects',
+      state: projectsHealthState,
+      detail:
+        projectsHealthState === 'connected'
+          ? `已发现 ${discoveryQuery.data?.projects.length ?? 0} 个项目（${displaySource === 'owner' ? '分类已接通 Owner' : '分类本地回退'}）`
+          : projectsHealthState === 'loading'
+            ? '正在扫描科研项目…'
+            : 'Projects 只读接口暂不可达',
+    },
+    {
+      id: 'core',
+      label: 'Core',
+      state: coreHealthState,
+      detail:
+        coreHealthState === 'connected'
+          ? 'bioharness-host 公开只读接口就绪'
+          : '未在服务端 PATH 检测到 bioharness-host',
+    },
+    {
+      id: 'hub',
+      label: 'Modules Hub',
+      state: hubHealthState,
+      detail:
+        hubHealthState === 'connected'
+          ? 'Hub 管理与工具目录只读投影已连通'
+          : hubHealthState === 'loading'
+            ? '正在探测 Hub 状态…'
+            : hubHealthState === 'unconfigured'
+              ? '未配置或尚未开放生产 Hub 接口'
+              : 'Modules Hub 暂不可达',
+    },
+    {
+      id: 'receptor',
+      label: 'Receptor',
+      state: runnerHealthState,
+      detail:
+        runnerHealthState === 'connected'
+          ? `已在线 · ${runnerQuery.data?.data.routes?.length ?? 0} 条路由`
+          : runnerHealthState === 'loading'
+            ? '正在探测 Receptor…'
+            : runnerHealthState === 'unconfigured'
+              ? '尚未配置或未启动（不影响只读浏览）'
+              : 'Receptor 探活失败',
+    },
+  ];
+
+  function handleRefreshOwners() {
+    void discoveryQuery.refetch();
+    void runnerQuery.refetch();
+    if (workspaceName) void hubStatusQuery.refetch();
+    if (activeRoot) {
+      void graphQuery.refetch();
+      void displayQuery.refetch();
+    }
+  }
 
   const sidebarNode = (
     <WorkspaceSidebar
@@ -274,8 +514,10 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
       activeCellId={activeCellId}
       selectedCategoryId={selectedCategoryId}
       display={display}
+      displaySource={displaySource}
       workspaceName={workspaceName}
       runtimeEnabled={runtimeEnabled}
+      runnerState={runnerHealthState}
       activeConversationId={conversationId ?? null}
       onSelectProject={handleSelectProject}
       onSelectCell={handleSelectCell}
@@ -287,8 +529,7 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
       onCreateCategory={openCreateCategory}
       onRenameCategory={openRenameCategory}
       onDissolveCategory={(cid) => {
-        commitDisplay(dissolveDisplayCategory(display, cid));
-        if (selectedCategoryId === cid) setSelectedCategoryId(null);
+        void handleDissolveCategory(cid);
       }}
       onAssignCellModal={openAssignCell}
       onOpenSettings={() => switchMode('settings')}
@@ -306,20 +547,10 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
       onRenameCategory={openRenameCategory}
       onAddSubcategory={(parentId) => openCreateCategory(parentId)}
       onDissolveCategory={(cid) => {
-        commitDisplay(dissolveDisplayCategory(display, cid));
-        setSelectedCategoryId(null);
+        void handleDissolveCategory(cid);
       }}
       onUnassignCell={(cellId) => {
-        if (!activeGraph) return;
-        commitDisplay(
-          assignCellCategory(
-            display,
-            activeGraph.entry_cell_id,
-            activeGraph.nodes,
-            cellId,
-            null,
-          ),
-        );
+        void handleUnassignCell(cellId);
       }}
       onSelectCell={(cid) => {
         if (activeProjectId) handleSelectCell(activeProjectId, cid);
@@ -359,6 +590,9 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
     <ChatWorkbench
       projectName={activeProject?.manifest?.name ?? null}
       cell={activeCell}
+      runnerState={runnerHealthState}
+      runnerInfo={runnerQuery.data?.data ?? null}
+      onRefreshRunner={() => void runnerQuery.refetch()}
       onOpenSettings={() => switchMode('settings')}
       onSwitchCanvas={() => switchMode('canvas')}
     />
@@ -447,6 +681,15 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
         </div>
 
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <OwnerHealthStrip
+            items={ownerHealthItems}
+            onRefresh={handleRefreshOwners}
+            refreshing={
+              discoveryQuery.isFetching ||
+              runnerQuery.isFetching ||
+              hubStatusQuery.isFetching
+            }
+          />
           {user && (
             <Badge tone="muted" className="hidden lg:inline-flex">
               {user.username}
@@ -591,11 +834,11 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
               )}
 
               <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={() => setModal(null)}>
+                <Button variant="outline" disabled={modalSubmitting} onClick={() => setModal(null)}>
                   取消
                 </Button>
-                <Button type="submit" variant="primary">
-                  确认
+                <Button type="submit" variant="primary" disabled={modalSubmitting}>
+                  {modalSubmitting ? '提交中…' : '确认'}
                 </Button>
               </div>
             </form>
