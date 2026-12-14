@@ -1,37 +1,23 @@
 {
   "compilerOptions": {
-    "target": "ESNext",
+    "target": "ES2022",
     "useDefineForClassFields": true,
-    "lib": ["DOM", "DOM.Iterable", "ESNext"],
-    "allowJs": true,
+    "lib": ["DOM", "DOM.Iterable", "ES2022"],
     "skipLibCheck": true,
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "strict": true,
-    "forceConsistentCasingInFileNames": false,
     "module": "ESNext",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "noImplicitAny": false,
     "noEmit": true,
+    "jsx": "react-jsx",
     "types": ["node", "jest", "@testing-library/jest-dom", "vite/client"],
-    "noUncheckedSideEffectImports": false,
-    "jsx": "preserve",
     "paths": {
-      "~/*": ["./src/*"],
-      "test/*": ["./test/*"],
-      "*": ["./*", "../../node_modules/*"],
-      "librechat-data-provider/*": ["../packages/data-provider/*"]
+      "~/*": ["./src/*"]
     }
   },
-  "exclude": ["node_modules", "vite.config.ts"],
-  "include": [
-    "src/**/*",
-    "test/**/*",
-    "test/setupTests.js",
-    "env.d.ts",
-    "../packages/client/src/hooks/useDelayedRender.tsx",
-    "../packages/client/src/components/InfoHoverCard.tsx"
-  ]
+  "include": ["src/**/*", "test/**/*"],
+  "exclude": ["node_modules", "dist", "vite.config.ts"]
 }
