@@ -1,50 +1,21 @@
-# BioHarness Research Workspace — adopted frontend
+# BioHarness Research Workspace — Frontend (`ui/`)
 
-This directory is the LibreChat frontend adopted as the application foundation
-(roadmap §17.4–17.5), built without LibreChat's API server, database, Agent/Assistants/MCP
-services or telemetry. This is the sole application frontend after R2 source acceptance. The retired custom frontend is retained in Git history. The current private deployment and release identity are recorded in the V2 roadmap; any future production cutover requires separate approval.
+Lightweight Vite 8 + React 18 + Radix/Shadcn + Tailwind v4 application shell per owner ruling **D-10** (2026-12-14) in [the active visualization rebuild roadmap](../docs/plans/2026-12-10-web-visualization-rebuild.md).
 
-## Origin
+## Architecture
 
-- Source: [LibreChat](https://github.com/LibreChat-AI/LibreChat) tag `v0.8.9`, commit
-  `d4e85d2205c78413ee27d631d7e3b7313556f21d`, MIT (`LICENSE` kept unchanged; the upstream
-  root and client `package.json` say ISC).
-- Copied unchanged except where listed below: `client/`, `packages/client/`, `packages/chat/`,
-  `packages/data-provider/`, `scripts/typecheck.mts`, `config/jest.workers.cjs`, `.npmrc`,
-  `.nvmrc`.
-- Not copied: `api/`, `packages/api`, `packages/data-schemas`, `packages/channel-gateway`,
-  `vendor/`, e2e, deployment and server configuration.
-
-## Changes to upstream files
-
-Every changed non-JSON file carries a comment starting `BioHarness: changed from LibreChat v0.8.9`
-(`grep -rl "BioHarness: changed from LibreChat v0.8.9" client`). JSON files without comment syntax:
-
-- `package.json`: workspaces reduced to the four packages above; scripts and development
-  tools of the server, lint, e2e and release tooling removed. `overrides` unchanged.
-- `package-lock.json`: the upstream lock pruned by npm 11.13.0 to those workspaces, plus the five
-  roadmap §17.5 Step 4 scientific-view packages (`@rc-component/tree@1.5.3`, `@xyflow/react@13.0.3`,
-  `@dagrejs/dagre@2.0.0`, `ag-grid-community@36.2.0`, `ag-grid-react@36.2.0`). All retained donor
-  packages keep their exact upstream versions.
-- `client/public/pdfjs/`: official Mozilla PDF.js generic viewer `v6.5.438` (Apache-2.0 `LICENSE`
-  retained; demo PDF, `.map` files and `pdf.sandbox.mjs` removed; document scripting and arbitrary
-  file opening disabled; `validateFileURL` restricted to same-origin `/api/workspaces/*/evidence-content`).
-- `client/src/locales/{en,zh-Hans}/translation.json`: two sign-in strings added.
-- Upstream test files of removed features were deleted (`skills` routes, Speech settings,
-  one spec importing the server package); specs of changed components were updated.
-
-`client/src/host/` contains BioHarness session, API/SSE, workspace, model-setting, native chat, workflow, execution and evidence bindings. Retain the adopted application shell and mature components. Donor VitePWA service-worker registration is disabled. Fixed component pins and dependency/license findings are maintained in the [sole roadmap §17.5](../docs/plans/2026-11-25-research-workspace-v2.md).
+- **Application shell:** single `ui/client/` Vite app outputting `ui/client/dist` for `BIOHARNESS_WEB_STATIC_DIR`. No LibreChat monorepo packages, no donor backend/runtime, no Recoil/Jotai/Ariakit/HeadlessUI.
+- **Visual system:** StyleKit Notion Light (`#f7f6f3` / `#ffffff` / `#37352f`) and Linear Dark (`#0a0a0b` / `#111113` / `#f4f4f5`) native CSS tokens (`ui/client/src/styles/tokens.css`), restrained `6px–8px` radii, accessible contrast, and `prefers-reduced-motion` support.
+- **Retained verified scientific components:** `@xyflow/react` + `@dagrejs/dagre`, `ag-grid-community` + `ag-grid-react`, self-hosted Mozilla `PDF.js v6.5.438` (`client/public/pdfjs/`), read-only `Monaco`, `react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + `DOMPurify`, and `react-resizable-panels`.
 
 ## Build and check
 
-Use Node 24.22.3 and npm 11.13.0 (`.nvmrc`, `packageManager`) in an authorized repository-external Linux validation copy.
+```bash
+cd ui
+npm ci --ignore-scripts
+npm run typecheck
+npm run build
+npm test
+```
 
-    npm ci --ignore-scripts
-    npm run build            # data-provider, client package, chat, then client/dist
-    (cd client && npx tsc --noEmit -p tsconfig.json && npx jest --watchAll=false)
-    ../tests/browser/ui_run.sh <image with Node and Playwright Chromium>
-    ../tests/browser/ui_step3_run.sh <image with Node and Playwright Chromium>
-    ../tests/browser/ui_step4_run.sh <image with Node and Playwright Chromium>
-    ../tests/browser/ui_step5_run.sh <image with Node and Playwright Chromium>
-
-Serve `client/dist` with the BioHarness backend through `BIOHARNESS_WEB_STATIC_DIR`. No donor server is required.
+Serve `ui/client/dist` with the BioHarness FastAPI backend via `BIOHARNESS_WEB_STATIC_DIR`.
