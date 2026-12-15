@@ -49,13 +49,28 @@ def _owner_error(exc: Exception) -> BffError:
     owner = {"exception": type(exc).__name__, "message": str(exc)}
     if isinstance(exc, (lib.CellNotFound, lib.ProjectNotFound, FileNotFoundError)):
         status = 404
-    elif isinstance(exc, (lib.DamagedRecord, lib.InvalidProject, lib.RecordRefDigestMismatch, lib.OpConflict)):
-        # RecordRefDigestMismatch inherits from InvalidProject: digest mismatch is an integrity conflict (409).
-        # OpConflict signals an idempotency or optimistic-lock conflict (409).
+    elif isinstance(
+        exc,
+        (
+            lib.DamagedRecord,
+            lib.InvalidProject,
+            lib.RecordRefDigestMismatch,
+            lib.RecordRefNotRegistered,
+            lib.OpConflict,
+            lib.RequestOwned,
+            lib.ProjectExists,
+            lib.NestedProject,
+            lib.ContainsProject,
+        ),
+    ):
+        # Integrity, idempotency, ownership, and project-init conflicts map to 409.
+        # RequestOwned inherits ValueError and must be matched before the 422 branch.
         status = 409
     elif isinstance(exc, ValueError):
         status = 422
     else:
+        # Includes UnknownOperation (ambiguous commit; reconcile via find_op)
+        # and storage errors (e.g. read-only project database).
         status = 502
     return BffError(status, OWNER, type(exc).__name__, str(exc), owner=owner)
 
@@ -249,6 +264,138 @@ class ProjectsAdapter:
 
         data = await self._with_store(root, write)
         return envelope(OWNER, "ProjectStore.assign_category", data, root=str(root), cell_id=cell_id)
+
+    # -- W3 writes & reconciliation reads (public ProjectStore API only) ----
+    async def create_cell(
+        self,
+        raw: str,
+        *,
+        parent_cell_id: str,
+        name: str,
+        question: str,
+        purpose: str,
+        scope: str,
+        expected_delivery: str | None = None,
+        workdir: str | None = None,
+        capability_refs: list[str] | tuple[str, ...] = (),
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+        lib = _library()
+
+        def write(store):
+            intent = lib.ResearchIntent(
+                question=question,
+                purpose=purpose,
+                scope=scope,
+                expected_delivery=expected_delivery,
+            )
+            return _dump(
+                store.create_cell(
+                    name,
+                    intent,
+                    parent_cell_id=parent_cell_id,
+                    workdir=workdir,
+                    capability_refs=capability_refs,
+                    op_id=op_id,
+                )
+            )
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.create_cell", data, root=str(root))
+
+    async def save_record(
+        self,
+        raw: str,
+        cell_id: str,
+        text: str,
+        *,
+        handoff: bool = False,
+        op_id: str | None = None,
+        check_expected_handoff: bool = False,
+        expected_last_handoff: dict[str, str] | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+
+        def write(store):
+            kwargs: dict[str, Any] = {
+                "handoff": handoff,
+                "op_id": op_id,
+            }
+            if check_expected_handoff or expected_last_handoff is not None:
+                kwargs["expected_last_handoff"] = expected_last_handoff
+            return _dump(store.save_record(cell_id, text, **kwargs))
+
+        data = await self._with_store(root, write)
+        return envelope(
+            OWNER,
+            "ProjectStore.save_record",
+            data,
+            root=str(root),
+            cell_id=cell_id,
+            handoff=handoff,
+        )
+
+    async def link_record(
+        self,
+        raw: str,
+        cell_id: str,
+        ref: dict[str, str],
+        *,
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+
+        def write(store):
+            return _dump(store.link_record(cell_id, ref, op_id=op_id))
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.link_record", data, root=str(root), cell_id=cell_id)
+
+    async def set_capability_refs(
+        self,
+        raw: str,
+        cell_id: str,
+        refs: list[str],
+        *,
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+
+        def write(store):
+            return _dump(store.set_capability_refs(cell_id, refs, op_id=op_id))
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.set_capability_refs", data, root=str(root), cell_id=cell_id)
+
+    async def link_request(
+        self,
+        raw: str,
+        cell_id: str,
+        request_id: str,
+        *,
+        op_id: str,
+    ) -> dict:
+        """Link a Core request to a Cell verbatim (LINK_PENDING reconciliation only; never calls Core)."""
+        root = self.project_root(raw)
+
+        def write(store):
+            return _dump(store.link_request(cell_id, request_id, op_id=op_id))
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.link_request", data, root=str(root), cell_id=cell_id, request_id=request_id)
+
+    async def cell_for_request(self, raw: str, request_id: str) -> dict:
+        """Read the Cell owning a Core request verbatim (or None if unlinked)."""
+        root = self.project_root(raw)
+        data = await self._with_store(root, lambda s: _dump(s.cell_for_request(request_id)))
+        return envelope(OWNER, "ProjectStore.cell_for_request", data, root=str(root), request_id=request_id)
+
+    async def find_op(self, raw: str, op_id: str) -> dict:
+        """Read Projects operation state (ABSENT or COMMITTED with result) verbatim."""
+        root = self.project_root(raw)
+        data = await self._with_store(root, lambda s: _dump(s.find_op(op_id)))
+        return envelope(OWNER, "ProjectStore.find_op", data, root=str(root), op_id=op_id)
 
     async def state_sha256(self, root: Path) -> str:
         """Hash of the public Project, Cell, and optional display reads, for invalidation only (G45)."""
