@@ -49,7 +49,8 @@ def _owner_error(exc: Exception) -> BffError:
     owner = {"exception": type(exc).__name__, "message": str(exc)}
     if isinstance(exc, (lib.CellNotFound, lib.ProjectNotFound, FileNotFoundError)):
         status = 404
-    elif isinstance(exc, (lib.DamagedRecord, lib.InvalidProject)):
+    elif isinstance(exc, (lib.DamagedRecord, lib.InvalidProject, lib.RecordRefDigestMismatch)):
+        # RecordRefDigestMismatch inherits from InvalidProject: digest mismatch is an integrity conflict (409).
         status = 409
     elif isinstance(exc, ValueError):
         status = 422
