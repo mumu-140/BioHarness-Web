@@ -250,6 +250,140 @@ class ProjectsAdapter:
         data = await self._with_store(root, write)
         return envelope(OWNER, "ProjectStore.assign_category", data, root=str(root), cell_id=cell_id)
 
+    # -- W3 writes (public ProjectStore API only) ---------------------------
+    async def create_cell(
+        self,
+        raw: str,
+        *,
+        parent_cell_id: str,
+        name: str,
+        question: str,
+        purpose: str,
+        scope: str,
+        expected_delivery: str | None = None,
+        workdir: str | None = None,
+        capability_refs: list[str] | tuple[str, ...] = (),
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+        lib = _library()
+        refs = list(dict.fromkeys(capability_refs))
+
+        def write(store):
+            intent = lib.ResearchIntent(
+                question=question,
+                purpose=purpose,
+                scope=scope,
+                expected_delivery=expected_delivery,
+            )
+            return _dump(
+                store.create_cell(
+                    name,
+                    intent,
+                    parent_cell_id=parent_cell_id,
+                    workdir=workdir,
+                    capability_refs=refs,
+                    op_id=op_id,
+                )
+            )
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.create_cell", data, root=str(root))
+
+    async def save_record(
+        self,
+        raw: str,
+        cell_id: str,
+        text: str,
+        *,
+        handoff: bool = False,
+        op_id: str | None = None,
+        check_expected_handoff: bool = False,
+        expected_last_handoff: dict[str, str] | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+
+        def write(store):
+            kwargs: dict[str, Any] = {
+                "handoff": handoff,
+                "op_id": op_id,
+            }
+            if check_expected_handoff or expected_last_handoff is not None:
+                kwargs["expected_last_handoff"] = expected_last_handoff
+            return _dump(store.save_record(cell_id, text, **kwargs))
+
+        data = await self._with_store(root, write)
+        return envelope(
+            OWNER,
+            "ProjectStore.save_record",
+            data,
+            root=str(root),
+            cell_id=cell_id,
+            handoff=handoff,
+        )
+
+    async def link_record(
+        self,
+        raw: str,
+        cell_id: str,
+        ref: dict[str, str],
+        *,
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+
+        def write(store):
+            return _dump(store.link_record(cell_id, ref, op_id=op_id))
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.link_record", data, root=str(root), cell_id=cell_id)
+
+    async def set_capability_refs(
+        self,
+        raw: str,
+        cell_id: str,
+        refs: list[str],
+        *,
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+        deduped_refs = list(dict.fromkeys(refs))
+
+        def write(store):
+            return _dump(store.set_capability_refs(cell_id, deduped_refs, op_id=op_id))
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.set_capability_refs", data, root=str(root), cell_id=cell_id)
+
+    async def reconcile_request(
+        self,
+        raw: str,
+        cell_id: str,
+        request_id: str,
+        link_op_id: str,
+    ) -> dict:
+        """Reconcile an unlinked/pending request registration idempotently without calling Core."""
+        root = self.project_root(raw)
+
+        def write(store):
+            existing_owner = _dump(store.cell_for_request(request_id))
+            op_info = store.find_op(link_op_id) if hasattr(store, "find_op") else {"status": "UNKNOWN", "op_id": link_op_id}
+            if existing_owner is not None:
+                if existing_owner.get("cell_id") != cell_id:
+                    raise BffError(
+                        409,
+                        OWNER,
+                        "RequestOwned",
+                        f"request {request_id} is already owned by cell {existing_owner.get('cell_id')}",
+                        owner={"exception": "RequestOwned", "request_id": request_id, "owner_cell_id": existing_owner.get("cell_id")},
+                    )
+                return {"reconciled": True, "already_linked": True, "op_status": op_info.get("status"), "cell": existing_owner}
+            cell_manifest = _dump(store.link_request(cell_id, request_id, op_id=link_op_id))
+            return {"reconciled": True, "already_linked": False, "previous_op_status": op_info.get("status"), "cell": cell_manifest}
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.link_request", data, root=str(root), cell_id=cell_id, request_id=request_id)
+
     async def state_sha256(self, root: Path) -> str:
         """Hash of the public Project, Cell, and optional display reads, for invalidation only (G45)."""
         data = await self._with_store(

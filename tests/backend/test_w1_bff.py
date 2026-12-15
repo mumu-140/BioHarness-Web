@@ -560,9 +560,7 @@ def test_router_is_read_only():
 def test_w1_writes_are_not_routed(project, app_for):
     client = app_for(project)
     root = enc(project.root)
-    for method, path in [("POST", "/api/projects"), ("POST", f"/api/projects/{root}/cells"),
-                         ("PUT", f"/api/projects/{root}/cells/{project.entry_cell_id}/capabilities"),
-                         ("POST", f"/api/projects/{root}/cells/{project.entry_cell_id}/records"),
+    for method, path in [("POST", "/api/projects"),
                          ("PUT", "/api/ui-preferences"), ("POST", "/api/modules/probe")]:
         assert client.request(method, path, headers=AUTH).status_code in (404, 405), (method, path)
 
