@@ -67,7 +67,7 @@ Three owner rulings bound the BFF (roadmap D-7–D-9):
 
 ### 4.2 Endpoints
 
-**Projects** (library). The GET rows are implemented (W1, `backend/bioharness_web/bff/`); writes come with W3. `{root}` is an absolute server path, URL-encoded (`%2F`) or with literal slashes, that must lie inside a scan root and be the Project root itself (`ProjectStore.locate(root) == root`; a sub-directory is refused, use `locate`). Responses wrap the owner's JSON dump unchanged as `{source, …identity, observed_at, data, content_sha256}`; library exceptions pass through as `detail.owner = {exception, message}` (404 not found, 409 invalid/damaged, 422 invalid argument).
+**Projects** (library). The W1 GET rows are implemented in `backend/bioharness_web/bff/router.py`, and the W3 Cell/record/link/capability/request-reconciliation/owner/operation rows are implemented in `backend/bioharness_web/bff/w3_projects.py` (`POST /api/projects` init and `GET /api/projects/{root}/check` remain for the follow-up W3 slice). `{root}` is an absolute server path, URL-encoded (`%2F`) or with literal slashes, that must lie inside a scan root and be the Project root itself (`ProjectStore.locate(root) == root`; a sub-directory is refused, use `locate`). Responses wrap the owner's JSON dump unchanged as `{source, …identity, observed_at, data, content_sha256}`; library exceptions pass through as `detail.owner = {exception, message}` (404 not found, 409 invalid/damaged/conflict/owned, 422 invalid argument, 502 storage/unknown operation).
 
 | BFF endpoint | Owner call | Note |
 |---|---|---|

@@ -1,4 +1,9 @@
-"""Thin W3 BFF write routes for Projects (child cells, T3/handoff, record links, capability refs, LINK_PENDING reconcile)."""
+"""Thin W3 BFF routes for Projects (aligned with docs/architecture.md §4.2).
+
+Covers child Cell creation, T3/handoff record writes, record links, capability
+reference replacement, LINK_PENDING request reconciliation, request owner lookup,
+and operation status lookup via the public ``ProjectStore`` library API.
+"""
 from __future__ import annotations
 
 from typing import Awaitable
@@ -67,10 +72,12 @@ class SetCapabilityRefsBody(BaseModel):
     op_id: str | None = None
 
 
-class ReconcileRequestBody(BaseModel):
+class LinkRequestBody(BaseModel):
+    """LINK_PENDING reconciliation payload; requires the original link op_id."""
+
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=1)
-    link_op_id: str = Field(min_length=1)
+    op_id: str = Field(min_length=1)
 
 
 def create_w3_projects_router(*, preferences: Preferences | None = None) -> APIRouter:
@@ -110,7 +117,7 @@ def create_w3_projects_router(*, preferences: Preferences | None = None) -> APIR
             )
         )
 
-    @router.post("/projects/{root:path}/cells/{cell_id}/record-links", status_code=201)
+    @router.post("/projects/{root:path}/cells/{cell_id}/links", status_code=201)
     async def link_record(root: str, cell_id: str, body: LinkRecordBody):
         return await _answer(
             projects.link_record(
@@ -132,15 +139,23 @@ def create_w3_projects_router(*, preferences: Preferences | None = None) -> APIR
             )
         )
 
-    @router.post("/projects/{root:path}/cells/{cell_id}/requests/reconcile", status_code=201)
-    async def reconcile_request(root: str, cell_id: str, body: ReconcileRequestBody):
+    @router.post("/projects/{root:path}/cells/{cell_id}/requests", status_code=201)
+    async def link_request(root: str, cell_id: str, body: LinkRequestBody):
         return await _answer(
-            projects.reconcile_request(
+            projects.link_request(
                 _absolute(root),
                 cell_id,
                 body.request_id,
-                body.link_op_id,
+                op_id=body.op_id,
             )
         )
+
+    @router.get("/projects/{root:path}/requests/{request_id}/owner")
+    async def request_owner(root: str, request_id: str):
+        return await _answer(projects.cell_for_request(_absolute(root), request_id))
+
+    @router.get("/projects/{root:path}/operations/{op_id}")
+    async def operation_status(root: str, op_id: str):
+        return await _answer(projects.find_op(_absolute(root), op_id))
 
     return router

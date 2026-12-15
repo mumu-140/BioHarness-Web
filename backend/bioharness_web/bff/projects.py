@@ -49,13 +49,28 @@ def _owner_error(exc: Exception) -> BffError:
     owner = {"exception": type(exc).__name__, "message": str(exc)}
     if isinstance(exc, (lib.CellNotFound, lib.ProjectNotFound, FileNotFoundError)):
         status = 404
-    elif isinstance(exc, (lib.DamagedRecord, lib.InvalidProject, lib.RecordRefDigestMismatch, lib.OpConflict)):
-        # RecordRefDigestMismatch inherits from InvalidProject: digest mismatch is an integrity conflict (409).
-        # OpConflict signals an idempotency or optimistic-lock conflict (409).
+    elif isinstance(
+        exc,
+        (
+            lib.DamagedRecord,
+            lib.InvalidProject,
+            lib.RecordRefDigestMismatch,
+            lib.RecordRefNotRegistered,
+            lib.OpConflict,
+            lib.RequestOwned,
+            lib.ProjectExists,
+            lib.NestedProject,
+            lib.ContainsProject,
+        ),
+    ):
+        # Integrity, idempotency, ownership, and project-init conflicts map to 409.
+        # RequestOwned inherits ValueError and must be matched before the 422 branch.
         status = 409
     elif isinstance(exc, ValueError):
         status = 422
     else:
+        # Includes UnknownOperation (ambiguous commit; reconcile via find_op)
+        # and storage errors (e.g. read-only project database).
         status = 502
     return BffError(status, OWNER, type(exc).__name__, str(exc), owner=owner)
 
@@ -250,7 +265,7 @@ class ProjectsAdapter:
         data = await self._with_store(root, write)
         return envelope(OWNER, "ProjectStore.assign_category", data, root=str(root), cell_id=cell_id)
 
-    # -- W3 writes (public ProjectStore API only) ---------------------------
+    # -- W3 writes & reconciliation reads (public ProjectStore API only) ----
     async def create_cell(
         self,
         raw: str,
@@ -267,7 +282,6 @@ class ProjectsAdapter:
     ) -> dict:
         root = self.project_root(raw)
         lib = _library()
-        refs = list(dict.fromkeys(capability_refs))
 
         def write(store):
             intent = lib.ResearchIntent(
@@ -282,7 +296,7 @@ class ProjectsAdapter:
                     intent,
                     parent_cell_id=parent_cell_id,
                     workdir=workdir,
-                    capability_refs=refs,
+                    capability_refs=capability_refs,
                     op_id=op_id,
                 )
             )
@@ -347,42 +361,41 @@ class ProjectsAdapter:
         op_id: str | None = None,
     ) -> dict:
         root = self.project_root(raw)
-        deduped_refs = list(dict.fromkeys(refs))
 
         def write(store):
-            return _dump(store.set_capability_refs(cell_id, deduped_refs, op_id=op_id))
+            return _dump(store.set_capability_refs(cell_id, refs, op_id=op_id))
 
         data = await self._with_store(root, write)
         return envelope(OWNER, "ProjectStore.set_capability_refs", data, root=str(root), cell_id=cell_id)
 
-    async def reconcile_request(
+    async def link_request(
         self,
         raw: str,
         cell_id: str,
         request_id: str,
-        link_op_id: str,
+        *,
+        op_id: str,
     ) -> dict:
-        """Reconcile an unlinked/pending request registration idempotently without calling Core."""
+        """Link a Core request to a Cell verbatim (LINK_PENDING reconciliation only; never calls Core)."""
         root = self.project_root(raw)
 
         def write(store):
-            existing_owner = _dump(store.cell_for_request(request_id))
-            op_info = store.find_op(link_op_id) if hasattr(store, "find_op") else {"status": "UNKNOWN", "op_id": link_op_id}
-            if existing_owner is not None:
-                if existing_owner.get("cell_id") != cell_id:
-                    raise BffError(
-                        409,
-                        OWNER,
-                        "RequestOwned",
-                        f"request {request_id} is already owned by cell {existing_owner.get('cell_id')}",
-                        owner={"exception": "RequestOwned", "request_id": request_id, "owner_cell_id": existing_owner.get("cell_id")},
-                    )
-                return {"reconciled": True, "already_linked": True, "op_status": op_info.get("status"), "cell": existing_owner}
-            cell_manifest = _dump(store.link_request(cell_id, request_id, op_id=link_op_id))
-            return {"reconciled": True, "already_linked": False, "previous_op_status": op_info.get("status"), "cell": cell_manifest}
+            return _dump(store.link_request(cell_id, request_id, op_id=op_id))
 
         data = await self._with_store(root, write)
         return envelope(OWNER, "ProjectStore.link_request", data, root=str(root), cell_id=cell_id, request_id=request_id)
+
+    async def cell_for_request(self, raw: str, request_id: str) -> dict:
+        """Read the Cell owning a Core request verbatim (or None if unlinked)."""
+        root = self.project_root(raw)
+        data = await self._with_store(root, lambda s: _dump(s.cell_for_request(request_id)))
+        return envelope(OWNER, "ProjectStore.cell_for_request", data, root=str(root), request_id=request_id)
+
+    async def find_op(self, raw: str, op_id: str) -> dict:
+        """Read Projects operation state (ABSENT or COMMITTED with result) verbatim."""
+        root = self.project_root(raw)
+        data = await self._with_store(root, lambda s: _dump(s.find_op(op_id)))
+        return envelope(OWNER, "ProjectStore.find_op", data, root=str(root), op_id=op_id)
 
     async def state_sha256(self, root: Path) -> str:
         """Hash of the public Project, Cell, and optional display reads, for invalidation only (G45)."""
