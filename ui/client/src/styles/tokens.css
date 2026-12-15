@@ -1,0 +1,149 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* StyleKit: Notion Light (default) + Linear Dark (.dark) */
+:root {
+  --bh-bg-app: #f7f6f3;
+  --bh-bg-panel: #ffffff;
+  --bh-bg-elevated: #fbfbfa;
+  --bh-bg-hover: #efedea;
+  --bh-bg-active: #e3e1db;
+  --bh-border: #e6e5e0;
+  --bh-border-strong: #d4d2cb;
+  --bh-text-primary: #37352f;
+  --bh-text-secondary: #6b6860;
+  --bh-text-muted: #8a867e;
+  --bh-accent: #0f7b6c;
+  --bh-accent-soft: rgba(15, 123, 108, 0.1);
+  --bh-blue: #2383e2;
+  --bh-blue-soft: rgba(35, 131, 226, 0.1);
+  --bh-amber: #b45309;
+  --bh-amber-soft: rgba(180, 83, 9, 0.11);
+  --bh-red: #d44c47;
+  --bh-red-soft: rgba(212, 76, 71, 0.1);
+  --bh-purple: #6940a5;
+  --bh-purple-soft: rgba(105, 64, 165, 0.1);
+  --bh-teal: #0e7490;
+  --bh-teal-soft: rgba(14, 116, 144, 0.1);
+  --bh-canvas-grid: rgba(55, 53, 47, 0.09);
+  --bh-menu-shadow: 0 4px 16px rgba(15, 15, 15, 0.08);
+  --bh-radius-sm: 6px;
+  --bh-radius-md: 8px;
+  --bh-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Inter", sans-serif;
+  --bh-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.dark {
+  --bh-bg-app: #0a0a0b;
+  --bh-bg-panel: #111113;
+  --bh-bg-elevated: #16161a;
+  --bh-bg-hover: rgba(255, 255, 255, 0.05);
+  --bh-bg-active: rgba(255, 255, 255, 0.09);
+  --bh-border: rgba(255, 255, 255, 0.09);
+  --bh-border-strong: rgba(255, 255, 255, 0.16);
+  --bh-text-primary: #f4f4f5;
+  --bh-text-secondary: #a1a1aa;
+  --bh-text-muted: #71717a;
+  --bh-accent: #5e6ad2;
+  --bh-accent-soft: rgba(94, 106, 210, 0.18);
+  --bh-blue: #60a5fa;
+  --bh-blue-soft: rgba(96, 165, 250, 0.16);
+  --bh-amber: #f2c94c;
+  --bh-amber-soft: rgba(242, 201, 76, 0.16);
+  --bh-red: #eb5757;
+  --bh-red-soft: rgba(235, 87, 87, 0.16);
+  --bh-purple: #a78bfa;
+  --bh-purple-soft: rgba(167, 139, 250, 0.16);
+  --bh-teal: #2dd4bf;
+  --bh-teal-soft: rgba(45, 212, 191, 0.16);
+  --bh-canvas-grid: rgba(255, 255, 255, 0.06);
+  --bh-menu-shadow: none;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    font-family: var(--bh-font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--bh-text-primary);
+    background-color: var(--bh-bg-app);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--bh-accent);
+    outline-offset: 2px;
+  }
+
+  code,
+  pre {
+    font-family: var(--bh-font-mono);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.bh-canvas-grid {
+  background-color: var(--bh-bg-app);
+  background-image: radial-gradient(var(--bh-canvas-grid) 1.2px, transparent 1.2px);
+  background-size: 22px 22px;
+}
+
+.bh-popover-shadow {
+  box-shadow: var(--bh-menu-shadow);
+}
+
+/* ReactFlow Controls aligned with StyleKit Notion Light / Linear Dark tokens */
+.react-flow {
+  --xy-controls-button-background-color: var(--bh-bg-panel);
+  --xy-controls-button-background-color-hover: var(--bh-bg-hover);
+  --xy-controls-button-color: var(--bh-text-primary);
+  --xy-controls-button-color-hover: var(--bh-text-primary);
+  --xy-controls-button-border-color: var(--bh-border);
+  --xy-controls-box-shadow: var(--bh-menu-shadow);
+}
+
+.react-flow .react-flow__controls {
+  background-color: var(--bh-bg-panel);
+  border: 1px solid var(--bh-border-strong);
+  border-radius: var(--bh-radius-sm);
+  box-shadow: var(--bh-menu-shadow);
+  overflow: hidden;
+}
+
+.react-flow .react-flow__controls-button {
+  background-color: var(--bh-bg-panel);
+  color: var(--bh-text-primary);
+  border-bottom: 1px solid var(--bh-border);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.react-flow .react-flow__controls-button:hover {
+  background-color: var(--bh-bg-hover);
+  color: var(--bh-text-primary);
+}
+
+.react-flow .react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+
+.react-flow .react-flow__controls-button svg {
+  fill: currentColor;
+}

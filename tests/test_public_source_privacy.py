@@ -16,7 +16,7 @@ OWNED = (
     ROOT / "backend",
     ROOT / "docs",
     ROOT / "tests",
-    ROOT / "ui/client/src/host",
+    ROOT / "ui/client/src",
 )
 TOP_LEVEL = (ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "ui/README.md")
 TEXT_SUFFIXES = {".md", ".txt", ".py", ".sh", ".ts", ".tsx", ".json", ".cjs"}

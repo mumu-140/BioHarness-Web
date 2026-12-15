@@ -1,0 +1,607 @@
+/**
+ * Main BioHarness Research Workspace Application Shell (D-10).
+ * Four top-level modes: Chat Workbench / Split Link / Project Canvas / Full-Width Settings.
+ * Resizable 3-pane layout powered by react-resizable-panels 4.7.4.
+ */
+import React, { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Group, Panel, Separator } from 'react-resizable-panels';
+import { Moon, PanelLeft, PanelRight, Settings, Sun } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  Input,
+  Sheet,
+  SheetContent,
+  Tooltip,
+} from '~/components/ui/primitives';
+import { useAuth } from '~/lib/auth';
+import {
+  assignCellCategory,
+  createDisplayCategory,
+  dissolveDisplayCategory,
+  emptyProjectDisplay,
+  loadProjectDisplay,
+  renameDisplayCategory,
+  saveProjectDisplay,
+  type DisplayCategory,
+  type ProjectDisplayState,
+} from '~/lib/categories';
+import { cn } from '~/lib/cn';
+import {
+  discoverProjects,
+  projectHref,
+  projectQueries,
+  readProjectGraph,
+  resolveProject,
+  type CellManifest,
+  type ProjectSummary,
+} from '~/lib/projects';
+import { useTheme } from '~/lib/theme';
+import ProjectCanvas, { ProjectIndexView } from '~/features/canvas/ProjectCanvas';
+import ChatWorkbench from '~/features/chat/ChatWorkbench';
+import RightPanel from '~/features/inspector/RightPanel';
+import SettingsCenter from '~/features/settings/SettingsCenter';
+import WorkspaceSidebar from '~/features/workspace/WorkspaceSidebar';
+
+export type WorkspaceMode = 'chat' | 'split' | 'canvas' | 'settings';
+
+type ModalState =
+  | { kind: 'create-cat'; parentCategoryId: string | null }
+  | { kind: 'rename-cat'; category: DisplayCategory }
+  | { kind: 'assign-cell'; cell: CellManifest }
+  | null;
+
+function useIsCompactViewport(): boolean {
+  const [compact, setCompact] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(max-width: 1023px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mql = window.matchMedia('(max-width: 1023px)');
+    const onChange = (event: MediaQueryListEvent) => setCompact(event.matches);
+    setCompact(mql.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
+  }, []);
+
+  return compact;
+}
+
+export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode }) {
+  const { pid, conversationId } = useParams<{ pid?: string; conversationId?: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user, meta } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
+  const isCompact = useIsCompactViewport();
+  const [mobileDrawer, setMobileDrawer] = useState<'left' | 'right' | null>(null);
+
+  useEffect(() => {
+    if (!isCompact) {
+      setMobileDrawer(null);
+    }
+  }, [isCompact]);
+
+  const [mode, setMode] = useState<WorkspaceMode>(() => {
+    if (initialMode) return initialMode;
+    if (location.pathname.startsWith('/settings')) return 'settings';
+    if (location.pathname.startsWith('/c')) return 'chat';
+    return 'canvas';
+  });
+
+  useEffect(() => {
+    if (location.pathname.startsWith('/settings')) {
+      setMode('settings');
+    } else if (location.pathname.startsWith('/c')) {
+      setMode((prev) => (prev === 'split' ? 'split' : 'chat'));
+    } else if (location.pathname.startsWith('/p')) {
+      setMode((prev) => (prev === 'split' ? 'split' : 'canvas'));
+    }
+  }, [location.pathname]);
+
+  const discoveryQuery = useQuery({
+    queryKey: projectQueries.discovery,
+    queryFn: discoverProjects,
+  });
+
+  const activeProject = useMemo(() => {
+    if (!discoveryQuery.data) return null;
+    if (pid) {
+      try {
+        return resolveProject(discoveryQuery.data, pid);
+      } catch {
+        return null;
+      }
+    }
+    return discoveryQuery.data.projects.find((p) => p.manifest) ?? null;
+  }, [discoveryQuery.data, pid]);
+
+  const activeProjectId = activeProject?.manifest?.project_id ?? null;
+  const activeRoot = activeProject?.root ?? null;
+
+  const graphQuery = useQuery({
+    queryKey: activeRoot ? projectQueries.graph(activeRoot) : ['bh-projects', 'graph', 'none'],
+    queryFn: () => readProjectGraph(activeRoot!),
+    enabled: Boolean(activeRoot),
+  });
+
+  const activeGraph = graphQuery.data?.data;
+  const activeCellId =
+    searchParams.get('cell') || activeGraph?.entry_cell_id || activeProject?.manifest?.entry_cell_id || null;
+  const activeCell =
+    activeGraph?.nodes.find((c) => c.cell_id === activeCellId) ?? null;
+
+  const [display, setDisplay] = useState<ProjectDisplayState>(() =>
+    activeProjectId ? loadProjectDisplay(activeProjectId) : emptyProjectDisplay(''),
+  );
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [modal, setModal] = useState<ModalState>(null);
+  const [modalText, setModalText] = useState('');
+  const [modalCategoryChoice, setModalCategoryChoice] = useState('');
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeProjectId) {
+      setDisplay(loadProjectDisplay(activeProjectId));
+    } else {
+      setDisplay(emptyProjectDisplay(''));
+    }
+    setSelectedCategoryId(null);
+  }, [activeProjectId]);
+
+  const selectedCategory =
+    display.categories.find((c) => c.category_id === selectedCategoryId) ?? null;
+
+  function commitDisplay(next: ProjectDisplayState) {
+    setDisplay(next);
+    if (next.project_id) {
+      saveProjectDisplay(next);
+    }
+  }
+
+  function handleSelectProject(project: ProjectSummary) {
+    if (!project.manifest) return;
+    setSelectedCategoryId(null);
+    setMobileDrawer(null);
+    if (mode === 'settings') setMode('canvas');
+    navigate(projectHref(project.manifest.project_id));
+  }
+
+  function handleSelectCell(projectId: string, cellId: string) {
+    setSelectedCategoryId(null);
+    setMobileDrawer(null);
+    if (mode === 'settings') setMode('canvas');
+    if (pid === projectId) {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('cell', cellId);
+        return next;
+      });
+    } else {
+      navigate(projectHref(projectId, cellId));
+    }
+  }
+
+  function switchMode(next: WorkspaceMode) {
+    setMode(next);
+    setMobileDrawer(null);
+    if (next === 'settings') {
+      navigate('/settings');
+    } else if (next === 'chat') {
+      navigate(conversationId ? `/c/${encodeURIComponent(conversationId)}` : '/c/new');
+    } else if (activeProjectId) {
+      navigate(projectHref(activeProjectId, activeCellId ?? undefined));
+    } else {
+      navigate('/p');
+    }
+  }
+
+  function handleSelectConversation(id: string) {
+    setMode((prev) => (prev === 'split' ? 'split' : 'chat'));
+    setMobileDrawer(null);
+    navigate(`/c/${encodeURIComponent(id)}`);
+  }
+
+  function openCreateCategory(parentCategoryId: string | null) {
+    setModalText('');
+    setModalError(null);
+    setModal({ kind: 'create-cat', parentCategoryId });
+  }
+
+  function openRenameCategory(category: DisplayCategory) {
+    setModalText(category.name);
+    setModalError(null);
+    setModal({ kind: 'rename-cat', category });
+  }
+
+  function openAssignCell(cell: CellManifest) {
+    const existing = display.assignments.find((a) => a.cell_id === cell.cell_id);
+    setModalCategoryChoice(existing?.category_id ?? '');
+    setModalError(null);
+    setModal({ kind: 'assign-cell', cell });
+  }
+
+  function handleModalSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!modal || !activeProjectId) return;
+    setModalError(null);
+    try {
+      if (modal.kind === 'create-cat') {
+        const next = createDisplayCategory(display, modalText, modal.parentCategoryId);
+        commitDisplay(next);
+      } else if (modal.kind === 'rename-cat') {
+        const next = renameDisplayCategory(display, modal.category.category_id, modalText);
+        commitDisplay(next);
+      } else if (modal.kind === 'assign-cell' && activeGraph) {
+        const next = assignCellCategory(
+          display,
+          activeGraph.entry_cell_id,
+          activeGraph.nodes,
+          modal.cell.cell_id,
+          modalCategoryChoice || null,
+        );
+        commitDisplay(next);
+      }
+      setModal(null);
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : '操作失败');
+    }
+  }
+
+  const workspaceName = meta?.workspaces?.[0] ?? null;
+  const runtimeEnabled = meta?.runtime?.enabled === true;
+
+  const sidebarNode = (
+    <WorkspaceSidebar
+      discovery={discoveryQuery.data}
+      activeProjectId={activeProjectId}
+      activeGraph={activeGraph}
+      activeCellId={activeCellId}
+      selectedCategoryId={selectedCategoryId}
+      display={display}
+      workspaceName={workspaceName}
+      runtimeEnabled={runtimeEnabled}
+      activeConversationId={conversationId ?? null}
+      onSelectProject={handleSelectProject}
+      onSelectCell={handleSelectCell}
+      onSelectCategory={(cid) => {
+        setSelectedCategoryId(cid);
+        if (isCompact) setMobileDrawer('right');
+      }}
+      onSelectConversation={handleSelectConversation}
+      onCreateCategory={openCreateCategory}
+      onRenameCategory={openRenameCategory}
+      onDissolveCategory={(cid) => {
+        commitDisplay(dissolveDisplayCategory(display, cid));
+        if (selectedCategoryId === cid) setSelectedCategoryId(null);
+      }}
+      onAssignCellModal={openAssignCell}
+      onOpenSettings={() => switchMode('settings')}
+    />
+  );
+
+  const rightPanelNode = (
+    <RightPanel
+      workspaceName={workspaceName}
+      projectRoot={activeRoot}
+      cells={activeGraph?.nodes ?? []}
+      activeCell={activeCell}
+      selectedCategory={selectedCategory}
+      display={display}
+      onRenameCategory={openRenameCategory}
+      onAddSubcategory={(parentId) => openCreateCategory(parentId)}
+      onDissolveCategory={(cid) => {
+        commitDisplay(dissolveDisplayCategory(display, cid));
+        setSelectedCategoryId(null);
+      }}
+      onUnassignCell={(cellId) => {
+        if (!activeGraph) return;
+        commitDisplay(
+          assignCellCategory(
+            display,
+            activeGraph.entry_cell_id,
+            activeGraph.nodes,
+            cellId,
+            null,
+          ),
+        );
+      }}
+      onSelectCell={(cid) => {
+        if (activeProjectId) handleSelectCell(activeProjectId, cid);
+      }}
+    />
+  );
+
+  const canvasOrIndexNode =
+    pid && activeProject?.manifest && activeRoot ? (
+      <ProjectCanvas
+        projectId={activeProject.manifest.project_id}
+        projectName={activeProject.manifest.name}
+        root={activeRoot}
+        selectedCellId={activeCellId}
+        display={display}
+        onSelectCell={(cid) => handleSelectCell(activeProject.manifest!.project_id, cid)}
+      />
+    ) : (
+      <ProjectIndexView onSelectProject={(id) => navigate(projectHref(id))} />
+    );
+
+  const splitCanvasOrIndexNode =
+    activeProject?.manifest && activeRoot ? (
+      <ProjectCanvas
+        projectId={activeProject.manifest.project_id}
+        projectName={activeProject.manifest.name}
+        root={activeRoot}
+        selectedCellId={activeCellId}
+        display={display}
+        onSelectCell={(cid) => handleSelectCell(activeProject.manifest!.project_id, cid)}
+      />
+    ) : (
+      <ProjectIndexView onSelectProject={(id) => navigate(projectHref(id))} />
+    );
+
+  const chatNode = (
+    <ChatWorkbench
+      projectName={activeProject?.manifest?.name ?? null}
+      cell={activeCell}
+      onOpenSettings={() => switchMode('settings')}
+      onSwitchCanvas={() => switchMode('canvas')}
+    />
+  );
+
+  const mainStageNode =
+    mode === 'chat' ? (
+      chatNode
+    ) : mode === 'split' ? (
+      <Group orientation={isCompact ? 'vertical' : 'horizontal'} className="h-full w-full">
+        <Panel defaultSize="52%" minSize="30%">
+          {splitCanvasOrIndexNode}
+        </Panel>
+        <Separator
+          className={cn(
+            'bg-[var(--bh-border)] transition-colors hover:bg-[var(--bh-accent)]',
+            isCompact ? 'h-[1px] w-full' : 'w-[1px]',
+          )}
+        />
+        <Panel defaultSize="48%" minSize="30%">
+          {chatNode}
+        </Panel>
+      </Group>
+    ) : (
+      canvasOrIndexNode
+    );
+
+  return (
+    <div data-testid="bh-app-shell" className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bh-bg-app)]">
+      <header className="flex h-[52px] shrink-0 items-center justify-between gap-1.5 border-b border-[var(--bh-border)] bg-[var(--bh-bg-panel)] px-2 sm:gap-3 sm:px-4">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          {isCompact && mode !== 'settings' && (
+            <Tooltip content="打开工作区导航抽屉" side="bottom">
+              <Button
+                variant="ghost"
+                size="icon"
+                data-testid="bh-mobile-nav-trigger"
+                aria-label="打开工作区导航"
+                onClick={() => setMobileDrawer((prev) => (prev === 'left' ? null : 'left'))}
+              >
+                <PanelLeft className="h-4 w-4" />
+              </Button>
+            </Tooltip>
+          )}
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] bg-[var(--bh-accent)] text-[13px] font-bold text-white">
+            B
+          </span>
+          <span className="hidden text-[14.5px] font-semibold tracking-tight text-[var(--bh-text-primary)] md:inline">
+            BioHarness 科研工作台
+          </span>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="主工作区视图切换"
+          className="inline-flex min-w-0 items-center gap-0.5 rounded-[8px] border border-[var(--bh-border)] bg-[var(--bh-bg-app)] p-0.5"
+        >
+          {(
+            [
+              ['chat', '对话工作台', '对话', '单栏科研对话工作台'],
+              ['split', '分屏联动', '分屏', '研究画布与对话双栏联动'],
+              ['canvas', '研究画布', '画布', '全幅项目研究分支画布'],
+              ['settings', '设置中心', '设置', '全幅系统与模块设置中心'],
+            ] as const
+          ).map(([id, fullLabel, shortLabel, tip]) => (
+            <Tooltip key={id} content={tip} side="bottom">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === id}
+                data-testid={`bh-mode-${id}`}
+                onClick={() => switchMode(id)}
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2 py-1 text-[12px] font-medium transition-colors duration-150 sm:px-3 sm:text-[13px]',
+                  mode === id
+                    ? 'border border-[var(--bh-border)] bg-[var(--bh-bg-panel)] text-[var(--bh-text-primary)]'
+                    : 'text-[var(--bh-text-secondary)] hover:text-[var(--bh-text-primary)]',
+                )}
+              >
+                {id === 'settings' && <Settings className="hidden h-3.5 w-3.5 sm:inline" />}
+                <span className="md:hidden">{shortLabel}</span>
+                <span className="hidden md:inline">{fullLabel}</span>
+              </button>
+            </Tooltip>
+          ))}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {user && (
+            <Badge tone="muted" className="hidden lg:inline-flex">
+              {user.username}
+            </Badge>
+          )}
+          {isCompact && mode !== 'settings' && (
+            <Tooltip content="打开右侧研究实况与工具面板" side="bottom">
+              <Button
+                variant="ghost"
+                size="icon"
+                data-testid="bh-mobile-inspector-trigger"
+                aria-label="打开研究详情面板"
+                onClick={() => setMobileDrawer((prev) => (prev === 'right' ? null : 'right'))}
+              >
+                <PanelRight className="h-4 w-4" />
+              </Button>
+            </Tooltip>
+          )}
+          <Tooltip
+            content={isDark ? '切换为浅色主题（Notion Light）' : '切换为深色主题（Linear Dark）'}
+            side="bottom"
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              className="px-2 sm:px-2.5"
+              onClick={toggleTheme}
+              data-testid="bh-theme-toggle"
+              aria-label="切换深浅色主题"
+            >
+              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{isDark ? '浅色模式' : '深色模式'}</span>
+            </Button>
+          </Tooltip>
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {mode === 'settings' ? (
+          <SettingsCenter workspaceName={workspaceName} />
+        ) : isCompact ? (
+          <div className="h-full w-full overflow-hidden">{mainStageNode}</div>
+        ) : (
+          <Group orientation="horizontal" className="h-full w-full">
+            <Panel defaultSize="20%" minSize="15%" maxSize="30%">
+              {sidebarNode}
+            </Panel>
+
+            <Separator className="w-[1px] bg-[var(--bh-border)] transition-colors hover:bg-[var(--bh-accent)]" />
+
+            <Panel defaultSize="56%" minSize="35%">
+              {mainStageNode}
+            </Panel>
+
+            <Separator className="w-[1px] bg-[var(--bh-border)] transition-colors hover:bg-[var(--bh-accent)]" />
+
+            <Panel defaultSize="24%" minSize="18%" maxSize="36%">
+              {rightPanelNode}
+            </Panel>
+          </Group>
+        )}
+      </div>
+
+      {isCompact && mode !== 'settings' && (
+        <>
+          <Sheet
+            open={mobileDrawer === 'left'}
+            onOpenChange={(open) => !open && setMobileDrawer(null)}
+          >
+            <SheetContent
+              side="left"
+              title="工作区"
+              subtitle="科研项目、分支树与会话"
+              widthClassName="w-[300px]"
+              bodyClassName="p-0 overflow-hidden"
+              testId="bh-mobile-nav-sheet"
+            >
+              {sidebarNode}
+            </SheetContent>
+          </Sheet>
+
+          <Sheet
+            open={mobileDrawer === 'right'}
+            onOpenChange={(open) => !open && setMobileDrawer(null)}
+          >
+            <SheetContent
+              side="right"
+              title="研究详情"
+              subtitle="实况、项目文件、工具与设备"
+              widthClassName="w-[340px]"
+              bodyClassName="p-0 overflow-hidden"
+              testId="bh-mobile-inspector-sheet"
+            >
+              {rightPanelNode}
+            </SheetContent>
+          </Sheet>
+        </>
+      )}
+
+      <Dialog open={Boolean(modal)} onOpenChange={(open) => !open && setModal(null)}>
+        {modal && (
+          <DialogContent
+            title={
+              modal.kind === 'create-cat'
+                ? modal.parentCategoryId
+                  ? '新建二级展示分类'
+                  : '新建一级展示分类'
+                : modal.kind === 'rename-cat'
+                  ? '重命名展示分类'
+                  : `为「${modal.cell.name}」选择展示分类`
+            }
+            description="展示分类仅用于界面分组收纳，不影响科研树父子归属或任何 Core/T3 状态。"
+          >
+            <form onSubmit={handleModalSubmit} className="space-y-3">
+              {modal.kind === 'assign-cell' ? (
+                <select
+                  aria-label="目标展示分类"
+                  value={modalCategoryChoice}
+                  onChange={(e) => setModalCategoryChoice(e.target.value)}
+                  className="w-full rounded-[6px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg-elevated)] px-2.5 py-2 text-[13.5px] text-[var(--bh-text-primary)]"
+                >
+                  <option value="">未分类（直接显示在入口下）</option>
+                  {display.categories.map((c) => (
+                    <option key={c.category_id} value={c.category_id}>
+                      {c.parent_category_id ? `↳ ${c.name}` : c.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Input
+                  value={modalText}
+                  onChange={(e) => setModalText(e.target.value)}
+                  placeholder="输入分类名称…"
+                  autoFocus
+                />
+              )}
+
+              {modalError && (
+                <p role="alert" className="text-[12.5px] text-[var(--bh-red)]">
+                  {modalError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setModal(null)}>
+                  取消
+                </Button>
+                <Button type="submit" variant="primary">
+                  确认
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
+    </div>
+  );
+}
