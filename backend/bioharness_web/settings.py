@@ -303,6 +303,25 @@ class HubEndpoint:
 
 
 @dataclass(frozen=True)
+class ReceptorEndpoint:
+    """An operator-provisioned loopback BioHarness Receptor headless HTTP endpoint."""
+
+    url: str
+    token: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        u = urlsplit(self.url)
+        if (u.scheme != "http" or u.hostname != "127.0.0.1"
+                or u.username is not None or u.password is not None
+                or u.path not in ("", "/") or u.query or u.fragment
+                or not u.port or self.url.rstrip("/") != f"http://127.0.0.1:{u.port}"):
+            raise ValueError("Receptor requires a fixed loopback HTTP root URL")
+        if (not MIN_TOKEN_LENGTH <= len(self.token) <= 4096
+                or not all(33 <= ord(c) <= 126 for c in self.token)):
+            raise ValueError("Receptor requires a valid private bearer token")
+
+
+@dataclass(frozen=True)
 class Settings:
     service_id: str
     workspaces: Mapping[str, Workspace]
@@ -368,6 +387,8 @@ class Settings:
     local_manager_file: Path | None = None
     # Distinct owner-private operator credential; never the ordinary Web token.
     local_manager_operator_token_file: Path | None = None
+    # Optional loopback BioHarness Receptor headless runner (read-only status/proxy).
+    receptor: ReceptorEndpoint | None = None
 
     def workspace(self, workspace_id: str) -> Workspace:
         return self.workspaces[workspace_id].require_available()
@@ -628,6 +649,7 @@ class Settings:
             import_roots=import_roots,
             local_manager_file=Path(get("LOCAL_MANAGER_FILE")) if get("LOCAL_MANAGER_FILE") else None,
             local_manager_operator_token_file=Path(get("LOCAL_MANAGER_OPERATOR_TOKEN_FILE")) if get("LOCAL_MANAGER_OPERATOR_TOKEN_FILE") else None,
+            receptor=parse_receptor(get("RECEPTOR_URL"), get("RECEPTOR_TOKEN_FILE"), token_roots),
             managed_stdio_servers=tuple(name.strip() for name in get("MANAGED_STDIO_SERVERS").split(",")
                                         if name.strip()),
             tool_env_passthrough=tuple(name.strip() for name in get("TOOL_ENV").split(",") if name.strip()),
@@ -828,6 +850,23 @@ def parse_default_module_hub(raw: str, workspaces: Mapping[str, Workspace]) -> H
                            execution_node=entry["node_id"])
     except (OSError, UnicodeError, TypeError, ValueError):
         raise ValueError("Default Modules Hub requires a trusted shared profile and node") from None
+
+
+def parse_receptor(url_raw: str, token_file_raw: str,
+                   workspaces: Mapping[str, Workspace]) -> ReceptorEndpoint | None:
+    if not url_raw and not token_file_raw:
+        return None
+    if not url_raw or not token_file_raw:
+        raise ValueError(
+            "BIOHARNESS_WEB_RECEPTOR_URL and BIOHARNESS_WEB_RECEPTOR_TOKEN_FILE must be configured together"
+        )
+    try:
+        token = _hub_token(token_file_raw, workspaces)
+        return ReceptorEndpoint(url_raw.rstrip("/"), token)
+    except (OSError, UnicodeError, TypeError, ValueError):
+        raise ValueError(
+            "Receptor requires a fixed loopback URL and an owner-private external token file"
+        ) from None
 
 
 

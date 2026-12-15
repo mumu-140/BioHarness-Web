@@ -49,8 +49,9 @@ def _owner_error(exc: Exception) -> BffError:
     owner = {"exception": type(exc).__name__, "message": str(exc)}
     if isinstance(exc, (lib.CellNotFound, lib.ProjectNotFound, FileNotFoundError)):
         status = 404
-    elif isinstance(exc, (lib.DamagedRecord, lib.InvalidProject, lib.RecordRefDigestMismatch)):
+    elif isinstance(exc, (lib.DamagedRecord, lib.InvalidProject, lib.RecordRefDigestMismatch, lib.OpConflict)):
         # RecordRefDigestMismatch inherits from InvalidProject: digest mismatch is an integrity conflict (409).
+        # OpConflict signals an idempotency or optimistic-lock conflict (409).
         status = 409
     elif isinstance(exc, ValueError):
         status = 422
@@ -160,8 +161,103 @@ class ProjectsAdapter:
         """The Cell that owns a Core request in this Project, or None."""
         return await self._with_store(root, lambda s: _dump(s.cell_for_request(request_id)))
 
+    async def display(self, raw: str) -> dict:
+        """Read optional display-only categories and assignments without mutating the Project."""
+        root = self.project_root(raw)
+
+        def read(store):
+            if not hasattr(store, "get_display"):
+                raise BffError(501, OWNER, "DISPLAY_UNSUPPORTED",
+                               "installed bioharness_projects does not expose display categories")
+            return _dump(store.get_display())
+
+        data = await self._with_store(root, read)
+        return envelope(OWNER, "ProjectStore.get_display", data, root=str(root))
+
+    async def create_category(
+        self,
+        raw: str,
+        name: str,
+        *,
+        parent_category_id: str | None = None,
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+
+        def write(store):
+            if not hasattr(store, "create_category"):
+                raise BffError(501, OWNER, "DISPLAY_UNSUPPORTED",
+                               "installed bioharness_projects does not expose display categories")
+            return _dump(store.create_category(name, parent_category_id=parent_category_id, op_id=op_id))
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.create_category", data, root=str(root))
+
+    async def rename_category(
+        self,
+        raw: str,
+        category_id: str,
+        name: str,
+        *,
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+
+        def write(store):
+            if not hasattr(store, "rename_category"):
+                raise BffError(501, OWNER, "DISPLAY_UNSUPPORTED",
+                               "installed bioharness_projects does not expose display categories")
+            return _dump(store.rename_category(category_id, name, op_id=op_id))
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.rename_category", data, root=str(root), category_id=category_id)
+
+    async def dissolve_category(
+        self,
+        raw: str,
+        category_id: str,
+        *,
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+
+        def write(store):
+            if not hasattr(store, "dissolve_category"):
+                raise BffError(501, OWNER, "DISPLAY_UNSUPPORTED",
+                               "installed bioharness_projects does not expose display categories")
+            return _dump(store.dissolve_category(category_id, op_id=op_id))
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.dissolve_category", data, root=str(root), category_id=category_id)
+
+    async def assign_category(
+        self,
+        raw: str,
+        cell_id: str,
+        category_id: str | None,
+        *,
+        before_cell_id: str | None = None,
+        op_id: str | None = None,
+    ) -> dict:
+        root = self.project_root(raw)
+
+        def write(store):
+            if not hasattr(store, "assign_category"):
+                raise BffError(501, OWNER, "DISPLAY_UNSUPPORTED",
+                               "installed bioharness_projects does not expose display categories")
+            return _dump(store.assign_category(cell_id, category_id, before_cell_id=before_cell_id, op_id=op_id))
+
+        data = await self._with_store(root, write)
+        return envelope(OWNER, "ProjectStore.assign_category", data, root=str(root), cell_id=cell_id)
+
     async def state_sha256(self, root: Path) -> str:
-        """Hash of the public Project and Cell reads, for invalidation only (G45)."""
-        data = await self._with_store(root, lambda s: {"project": _dump(s.project),
-                                                       "cells": _dump(s.list_cells())})
+        """Hash of the public Project, Cell, and optional display reads, for invalidation only (G45)."""
+        data = await self._with_store(
+            root,
+            lambda s: {
+                "project": _dump(s.project),
+                "cells": _dump(s.list_cells()),
+                "display": _dump(s.get_display()) if hasattr(s, "get_display") else None,
+            },
+        )
         return content_sha256(data)

@@ -4,11 +4,18 @@
  */
 import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, BookOpen, FileText, Folder, Link2, ShieldCheck, X } from 'lucide-react';
-import { Badge, Button } from '~/components/ui/primitives';
+import { AlertTriangle, BookOpen, FileText, Folder, Link2, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { Badge, Button, Spinner } from '~/components/ui/primitives';
 import type { DisplayCategory, ProjectDisplayState } from '~/lib/categories';
 import type { CellManifest, RecordRef } from '~/lib/projects';
-import { projectQueries, readCellEntry, readRecord } from '~/lib/projects';
+import {
+  extractOwnerErrorMessage,
+  projectQueries,
+  readCellEntry,
+  readCoreRequestNow,
+  readRecord,
+} from '~/lib/projects';
+import { sanitizeBrowserDisplayData } from '~/lib/resourcePanel';
 
 function Fact({ title, value }: { title: string; value: string | null | undefined }) {
   return (
@@ -189,6 +196,205 @@ export function CategoryInspector({
   );
 }
 
+const INITIAL_REQUEST_FETCH_LIMIT = 5;
+
+const CORE_PHASE_LABELS: Record<string, string> = {
+  INTAKE: '问题受理（INTAKE）',
+  PLANNING: '方案规划（PLANNING）',
+  EXECUTING: '研究执行（EXECUTING）',
+  DELIVERED: '已交付（DELIVERED）',
+  OPEN: '进行中（OPEN）',
+};
+
+function readStringField(obj: Record<string, unknown> | null | undefined, ...keys: string[]): string | null {
+  if (!obj) return null;
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return null;
+}
+
+function CoreRequestItem({
+  root,
+  requestId,
+  autoFetch,
+}: {
+  root: string;
+  requestId: string;
+  autoFetch: boolean;
+}) {
+  const [requested, setRequested] = useState(autoFetch);
+  useEffect(() => {
+    if (autoFetch) setRequested(true);
+  }, [autoFetch]);
+
+  const query = useQuery({
+    queryKey: projectQueries.requestNow(root, requestId),
+    queryFn: ({ signal }) => readCoreRequestNow(root, requestId, signal),
+    enabled: requested,
+  });
+
+  if (!requested) {
+    return (
+      <div
+        data-testid={`bh-request-item-${requestId}`}
+        className="flex items-center justify-between gap-2 rounded-[6px] border border-[var(--bh-border)] bg-[var(--bh-bg-elevated)] px-2.5 py-2"
+      >
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--bh-text-secondary)]">
+          {requestId}
+        </span>
+        <Button size="sm" variant="ghost" onClick={() => setRequested(true)}>
+          查看状态
+        </Button>
+      </div>
+    );
+  }
+
+  const answer = query.data;
+  const payload = answer?.ok === true && answer.data && typeof answer.data === 'object'
+    ? answer.data
+    : null;
+  const rawPhase = readStringField(payload, 'phase', 'status');
+  const phaseLabel = rawPhase ? (CORE_PHASE_LABELS[rawPhase.toUpperCase()] ?? rawPhase) : null;
+  const nextAction =
+    readStringField(payload, 'action', 'next_action') ??
+    readStringField(
+      payload?.call && typeof payload.call === 'object'
+        ? (payload.call as Record<string, unknown>)
+        : null,
+      'name',
+      'tool',
+    );
+  const rawDeliverables = payload?.deliverables ?? payload?.delivered;
+  const deliverablesList = Array.isArray(rawDeliverables)
+    ? rawDeliverables
+    : rawDeliverables && typeof rawDeliverables === 'object'
+      ? [rawDeliverables]
+      : [];
+  const reviewDisclosure =
+    readStringField(payload, 'review_disclosure', 'disclosure') ??
+    (payload?.review_summary && typeof payload.review_summary === 'object'
+      ? readStringField(payload.review_summary as Record<string, unknown>, 'disclosure', 'summary', 'verdict')
+      : typeof payload?.review_summary === 'string'
+        ? payload.review_summary.trim()
+        : null);
+  const openConcerns = Array.isArray(payload?.open_concerns) ? payload.open_concerns : [];
+  const ownerRefusal =
+    answer?.ok === false && answer.error
+      ? (() => {
+          const ownerObj = answer.error.owner as { code?: unknown; message?: unknown } | null;
+          if (ownerObj && typeof ownerObj === 'object') {
+            const code = typeof ownerObj.code === 'string' ? ownerObj.code : '';
+            const msg = typeof ownerObj.message === 'string' ? ownerObj.message : '';
+            return [code, msg].filter(Boolean).join('：') || 'Core 拒绝了该只读查询';
+          }
+          return 'Core 拒绝了该只读查询';
+        })()
+      : null;
+
+  const safeTechnical = answer
+    ? sanitizeBrowserDisplayData({
+        request_id: requestId,
+        ok: answer.ok,
+        phase: rawPhase,
+        observed_at: answer.observed_at,
+        content_sha256: answer.content_sha256,
+        data: payload,
+        error: answer.error,
+      })
+    : null;
+
+  return (
+    <div
+      data-testid={`bh-request-item-${requestId}`}
+      className="space-y-2 rounded-[6px] border border-[var(--bh-border)] bg-[var(--bh-bg-elevated)] p-2.5 text-[12px]"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 break-all font-mono text-[11.5px] text-[var(--bh-text-secondary)]">
+          {requestId}
+        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          {query.isFetching && <Spinner className="h-3 w-3 text-[var(--bh-text-muted)]" />}
+          {phaseLabel && <Badge tone="muted">{phaseLabel}</Badge>}
+          {answer?.ok === false && <Badge tone="amber">未就绪 / 拒答</Badge>}
+          {query.isError && <Badge tone="amber">Core 暂不可用</Badge>}
+        </div>
+      </div>
+
+      {query.isLoading && (
+        <div role="status" className="text-[11.5px] text-[var(--bh-text-muted)]">
+          正在读取 Core 公开状态…
+        </div>
+      )}
+
+      {query.isError && (
+        <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--bh-amber)]">
+          <span>
+            {sanitizeBrowserDisplayData(
+              extractOwnerErrorMessage(query.error, 'Core 状态暂不可达'),
+            ) as string}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => void query.refetch()}>
+            <RefreshCw className="h-3 w-3" /> 重试
+          </Button>
+        </div>
+      )}
+
+      {ownerRefusal && (
+        <p className="rounded bg-[var(--bh-amber-soft)] px-2 py-1 text-[11.5px] text-[var(--bh-amber)]">
+          Core 尚未记录或已归档：{sanitizeBrowserDisplayData(ownerRefusal) as string}
+        </p>
+      )}
+
+      {payload && (
+        <div className="space-y-1.5 text-[12px] text-[var(--bh-text-primary)]">
+          {nextAction && (
+            <div>
+              <span className="text-[var(--bh-text-muted)]">当前动作：</span>
+              <span>{sanitizeBrowserDisplayData(nextAction) as string}</span>
+            </div>
+          )}
+          <div>
+            <span className="text-[var(--bh-text-muted)]">交付物：</span>
+            <span>
+              {deliverablesList.length > 0
+                ? `${deliverablesList.length} 项（以 Core 原文记录为准）`
+                : '暂无交付物'}
+            </span>
+          </div>
+          <div>
+            <span className="text-[var(--bh-text-muted)]">审阅披露：</span>
+            {reviewDisclosure ? (
+              <span className="text-[var(--bh-text-secondary)]">
+                {sanitizeBrowserDisplayData(reviewDisclosure) as string}
+              </span>
+            ) : (
+              <span className="text-[var(--bh-text-muted)]">未提供审阅披露</span>
+            )}
+          </div>
+          {openConcerns.length > 0 && (
+            <div className="text-[11.5px] text-[var(--bh-amber)]">
+              未决审阅关切：{openConcerns.length} 项（建议性提示，非阻断门禁）
+            </div>
+          )}
+        </div>
+      )}
+
+      {Boolean(safeTechnical) && (
+        <details className="text-[11px] text-[var(--bh-text-muted)]">
+          <summary className="cursor-pointer hover:text-[var(--bh-text-secondary)]">
+            技术细节（Core 原文投影 · D-9 脱敏）
+          </summary>
+          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-[var(--bh-border)] bg-[var(--bh-bg-panel)] p-2 font-mono text-[11px] text-[var(--bh-text-secondary)]">
+            {JSON.stringify(safeTechnical, null, 2)}
+          </pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export default function CellPanel({
   root,
   cell,
@@ -199,6 +405,7 @@ export default function CellPanel({
   onClose?: () => void;
 }) {
   const [record, setRecord] = useState<RecordRef | null>(null);
+  const [loadAllRequests, setLoadAllRequests] = useState(false);
   const entry = useQuery({
     queryKey: projectQueries.enter(root, cell.cell_id),
     queryFn: () => readCellEntry(root, cell.cell_id),
@@ -206,9 +413,12 @@ export default function CellPanel({
 
   useEffect(() => {
     setRecord(null);
+    setLoadAllRequests(false);
   }, [cell.cell_id]);
 
   const details = entry.data?.data;
+  const requestIds = cell.request_ids ?? [];
+  const remainingRequests = Math.max(0, requestIds.length - INITIAL_REQUEST_FETCH_LIMIT);
 
   return (
     <div data-testid="bh-cell-panel" className="space-y-3">
@@ -312,20 +522,37 @@ export default function CellPanel({
         className="space-y-2 rounded-[8px] border border-[var(--bh-border)] bg-[var(--bh-bg-panel)] p-3.5"
         data-testid="bh-cell-requests"
       >
-        <h3 className="text-[13px] font-semibold text-[var(--bh-text-secondary)]">
-          关联 Request（{cell.request_ids?.length ?? 0}）
-        </h3>
-        {(cell.request_ids ?? []).map((id) => (
-          <div
-            key={id}
-            className="break-all rounded-[6px] bg-[var(--bh-bg-elevated)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--bh-text-secondary)]"
-          >
-            {id}
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-[var(--bh-text-secondary)]">
+            关联 Request（{requestIds.length}）
+          </h3>
+          {remainingRequests > 0 && !loadAllRequests && (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="bh-load-remaining-requests"
+              onClick={() => setLoadAllRequests(true)}
+            >
+              加载其余 {remainingRequests} 条
+            </Button>
+          )}
+        </div>
+        {requestIds.length === 0 ? (
+          <p className="text-[12.5px] text-[var(--bh-text-muted)]">
+            该分支尚未登记 Core 科研任务。
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {requestIds.map((id, idx) => (
+              <CoreRequestItem
+                key={id}
+                root={root}
+                requestId={id}
+                autoFetch={loadAllRequests || idx < INITIAL_REQUEST_FETCH_LIMIT}
+              />
+            ))}
           </div>
-        ))}
-        <p className="text-[12px] leading-relaxed text-[var(--bh-text-muted)]">
-          当前仅展示 Projects 已登记的关联 Request，不在 G64 修复前盲目触发无状态 Core 读取。
-        </p>
+        )}
       </section>
 
       <section

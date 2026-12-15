@@ -2,7 +2,7 @@
  * Read-only owner discovery (W1 BFF) and manually declared UI-only device labels.
  * Device entries are local presentation labels, never live telemetry or credentials.
  */
-import { hostGetJson } from './http';
+import { HostHttpError, hostGetJson } from './http';
 import { ownerGet, type OwnerAnswer } from './projects';
 
 export type DeviceLabel = {
@@ -114,6 +114,51 @@ export interface UiPreferencesPublic {
 
 export const fetchUiPreferences = (): Promise<UiPreferencesPublic> =>
   hostGetJson<UiPreferencesPublic>('/api/ui-preferences');
+
+export interface RunnerRouteSummary {
+  name?: string;
+  protocol?: string;
+  model?: string;
+}
+
+export interface RunnerInfoData {
+  version?: string;
+  service?: string;
+  transport?: string;
+  routes?: RunnerRouteSummary[];
+  tools?: {
+    core?: string[];
+    hub?: string;
+    direct?: string;
+  };
+  capabilities?: Record<string, boolean>;
+  organization?: Record<string, unknown>;
+}
+
+export type RunnerInfoAnswer = OwnerAnswer<RunnerInfoData>;
+
+export const fetchRunnerInfo = (signal?: AbortSignal): Promise<RunnerInfoAnswer> =>
+  ownerGet<RunnerInfoData>('/api/runner/info', signal);
+
+export type OwnerHealthState = 'connected' | 'unconfigured' | 'degraded' | 'loading';
+
+export function classifyOwnerError(err: unknown): 'unconfigured' | 'degraded' {
+  if (err instanceof HostHttpError) {
+    if (err.status === 503 || err.status === 404 || err.status === 501) {
+      return 'unconfigured';
+    }
+    const payload = err.data as { detail?: { code?: string } } | null;
+    const code = payload?.detail?.code ?? '';
+    if (
+      code === 'RUNNER_UNCONFIGURED' ||
+      code === 'HUB_UNCONFIGURED' ||
+      code === 'MANAGER_UNCONFIGURED'
+    ) {
+      return 'unconfigured';
+    }
+  }
+  return 'degraded';
+}
 
 export interface WorkspaceConversationSummary {
   id: string;

@@ -46,7 +46,7 @@ import {
   type ProjectGraph,
   type ProjectSummary,
 } from '~/lib/projects';
-import { fetchWorkspaceConversations } from '~/lib/resourcePanel';
+import { fetchWorkspaceConversations, type OwnerHealthState } from '~/lib/resourcePanel';
 
 type ProjectFilterMode = 'all' | 'active' | 'available';
 type CellFilterMode = 'all' | 'with-requests' | 'unclassified';
@@ -58,8 +58,10 @@ export interface WorkspaceSidebarProps {
   activeCellId: string | null;
   selectedCategoryId: string | null;
   display: ProjectDisplayState;
+  displaySource?: 'owner' | 'local-fallback';
   workspaceName?: string | null;
   runtimeEnabled?: boolean;
+  runnerState?: OwnerHealthState;
   activeConversationId?: string | null;
   onSelectProject: (project: ProjectSummary) => void;
   onSelectCell: (projectId: string, cellId: string) => void;
@@ -79,8 +81,10 @@ export default function WorkspaceSidebar({
   activeCellId,
   selectedCategoryId,
   display,
+  displaySource = 'owner',
   workspaceName = null,
   runtimeEnabled = false,
+  runnerState = 'unconfigured',
   activeConversationId = null,
   onSelectProject,
   onSelectCell,
@@ -752,13 +756,25 @@ export default function WorkspaceSidebar({
               })}
             </div>
           )}
+          {activeProjectId && displaySource === 'local-fallback' && (
+            <p
+              data-testid="bh-display-local-fallback"
+              className="mt-1.5 px-2 text-[11px] text-[var(--bh-text-muted)]"
+            >
+              当前展示分组暂存于本地浏览器（后端尚未启用 Projects Display 端点）。
+            </p>
+          )}
         </div>
 
         <div data-testid="bh-chat-history">
           <div className="mb-1.5 flex items-center justify-between px-1.5 text-[12.5px] font-semibold text-[var(--bh-text-secondary)]">
             <span>研究会话</span>
-            <Badge tone={canReadConversations ? 'accent' : 'muted'}>
-              {canReadConversations ? `只读 · ${filteredConversations.length}` : 'W6 接线'}
+            <Badge tone={canReadConversations ? 'accent' : runnerState === 'connected' ? 'accent' : 'muted'}>
+              {canReadConversations
+                ? `只读 · ${filteredConversations.length}`
+                : runnerState === 'connected'
+                  ? 'Receptor 已在线'
+                  : 'Receptor 未启动'}
             </Badge>
           </div>
 
@@ -767,7 +783,9 @@ export default function WorkspaceSidebar({
               data-testid="bh-chat-runner-unavailable"
               className="rounded-[6px] border border-[var(--bh-border)] bg-[var(--bh-bg-panel)] p-2.5 text-[12.5px] leading-relaxed text-[var(--bh-text-secondary)]"
             >
-              独立 Runner / Receptor 账本尚未接通（runtime 未启用）。切片 1 保持诚实空态，不在前端伪造对话记录。
+              {runnerState === 'connected'
+                ? 'Receptor 已连接，会话历史只读通道将在后续版本开放；当前不在前端伪造对话记录。'
+                : 'Receptor 尚未配置或未启动，暂无实时研究会话；当前不在前端伪造对话记录。'}
             </div>
           ) : conversationsQuery.isLoading ? (
             <div

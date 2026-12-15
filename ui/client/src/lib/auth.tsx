@@ -9,6 +9,10 @@ export interface ServiceMeta {
   service: string;
   account_username?: string;
   workspaces: string[];
+  tools?: {
+    core?: { command?: string; found?: boolean };
+    'project-governance'?: { command?: string; found?: boolean };
+  };
   runtime?: {
     enabled: boolean;
     model: string | null;

@@ -3,12 +3,14 @@
  * Presentation-only: never opens Projects' store or infers reference edges (G42).
  */
 import { HostHttpError, hostFetch } from './http';
+import type { DisplayCategory, ProjectDisplayState } from './categories';
 
 export type OwnerAnswer<T> = {
   data: T;
   source: { owner: string; interface: string };
   observed_at: string;
   content_sha256?: string;
+  projection?: { kind: string };
 };
 
 export interface ProjectManifest {
@@ -78,18 +80,72 @@ export interface ProjectDiscovery {
 export const projectQueries = {
   discovery: ['bh-projects', 'discovery'] as const,
   graph: (root: string) => ['bh-projects', 'graph', root] as const,
+  display: (root: string) => ['bh-projects', 'display', root] as const,
   enter: (root: string, cellId: string) => ['bh-projects', 'enter', root, cellId] as const,
   record: (root: string, ref: RecordRef) =>
     ['bh-projects', 'record', root, ref.cell_id, ref.record_id, ref.sha256] as const,
+  requestNow: (root: string, requestId: string) =>
+    ['bh-core', 'now', root, requestId] as const,
 };
 
-export async function ownerGet<T>(url: string): Promise<OwnerAnswer<T>> {
-  const response = await hostFetch(url, { method: 'GET' });
+export interface CoreRequestNowAnswer {
+  source: { owner: string; interface: string };
+  root: string;
+  request_id: string;
+  owner_cell_id: string;
+  observed_at: string;
+  ok: boolean;
+  data: Record<string, unknown> | null;
+  error: { origin: string; owner: unknown } | null;
+  content_sha256: string;
+}
+
+export async function ownerGet<T>(url: string, signal?: AbortSignal): Promise<OwnerAnswer<T>> {
+  const response = await hostFetch(url, { method: 'GET', signal });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     throw new HostHttpError(response.status, payload);
   }
   return (await response.json()) as OwnerAnswer<T>;
+}
+
+export async function ownerMutate<T>(
+  url: string,
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  body?: unknown,
+): Promise<OwnerAnswer<T>> {
+  const response = await hostFetch(url, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new HostHttpError(response.status, payload);
+  }
+  return (await response.json()) as OwnerAnswer<T>;
+}
+
+export function extractOwnerErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof HostHttpError) {
+    const payload = err.data as {
+      detail?: { message?: string; owner?: { message?: string } };
+    } | null;
+    const ownerMsg = payload?.detail?.owner?.message;
+    if (typeof ownerMsg === 'string' && ownerMsg.trim()) return ownerMsg;
+    const detailMsg = payload?.detail?.message;
+    if (typeof detailMsg === 'string' && detailMsg.trim()) return detailMsg;
+    return `${fallback}（HTTP ${err.status}）`;
+  }
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
+export function makeClientOpId(): string | undefined {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return undefined;
 }
 
 export const ownerProjectPath = (root: string, suffix: string): string =>
@@ -133,6 +189,78 @@ export function resolveProject(
 
 export const readProjectGraph = (root: string): Promise<OwnerAnswer<ProjectGraph>> =>
   ownerGet(ownerProjectPath(root, 'graph'));
+
+export const readProjectDisplay = (
+  root: string,
+  signal?: AbortSignal,
+): Promise<OwnerAnswer<ProjectDisplayState>> =>
+  ownerGet(ownerProjectPath(root, 'display'), signal);
+
+export const createProjectCategory = (
+  root: string,
+  name: string,
+  parentCategoryId: string | null = null,
+  opId = makeClientOpId(),
+): Promise<OwnerAnswer<DisplayCategory>> =>
+  ownerMutate(ownerProjectPath(root, 'display/categories'), 'POST', {
+    name,
+    parent_category_id: parentCategoryId,
+    ...(opId ? { op_id: opId } : {}),
+  });
+
+export const renameProjectCategory = (
+  root: string,
+  categoryId: string,
+  name: string,
+  opId = makeClientOpId(),
+): Promise<OwnerAnswer<DisplayCategory>> =>
+  ownerMutate(
+    ownerProjectPath(root, `display/categories/${encodeURIComponent(categoryId)}`),
+    'PATCH',
+    {
+      name,
+      ...(opId ? { op_id: opId } : {}),
+    },
+  );
+
+export const dissolveProjectCategory = (
+  root: string,
+  categoryId: string,
+  opId = makeClientOpId(),
+): Promise<OwnerAnswer<{ category_id: string; dissolved: boolean }>> =>
+  ownerMutate(
+    `${ownerProjectPath(root, `display/categories/${encodeURIComponent(categoryId)}`)}${opId ? `?op_id=${encodeURIComponent(opId)}` : ''}`,
+    'DELETE',
+  );
+
+export const assignProjectCellCategory = (
+  root: string,
+  cellId: string,
+  categoryId: string | null,
+  opId = makeClientOpId(),
+): Promise<OwnerAnswer<{ cell_id: string; category_id: string | null }>> =>
+  ownerMutate(
+    ownerProjectPath(root, `display/cells/${encodeURIComponent(cellId)}/category`),
+    'PUT',
+    {
+      category_id: categoryId,
+      ...(opId ? { op_id: opId } : {}),
+    },
+  );
+
+export const readCoreRequestNow = async (
+  root: string,
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<CoreRequestNowAnswer> => {
+  const url = `/api/requests/${encodeURIComponent(requestId)}?root=${encodeURIComponent(root)}`;
+  const response = await hostFetch(url, { method: 'GET', signal });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new HostHttpError(response.status, payload);
+  }
+  return (await response.json()) as CoreRequestNowAnswer;
+};
 
 export const readCellEntry = (root: string, cellId: string): Promise<OwnerAnswer<CellEntry>> =>
   ownerGet(ownerProjectPath(root, `cells/${encodeURIComponent(cellId)}/enter`));

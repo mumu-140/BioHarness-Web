@@ -19,7 +19,7 @@ from .auth_password import (
     SESSION_LIFETIME_SECONDS, make_session_cookie, valid_session_cookie, verify_password,
 )
 from .api import create_router, create_runtime_router
-from .bff import create_bff_router
+from .bff import create_bff_router, create_homepage_router
 from .cli import CliRunner
 from .core import CoreHost
 from .ledger import Ledger
@@ -293,6 +293,9 @@ def create_app(
 
     # W1 read adapters over the public owner interfaces (GET only).
     app.include_router(create_bff_router(settings, runner),
+                       dependencies=[Depends(require_session)])
+    # Homepage thin owner adapters (Projects display metadata + read-only Receptor probe).
+    app.include_router(create_homepage_router(settings),
                        dependencies=[Depends(require_session)])
     app.include_router(create_router(sources, settings, runtime, model_store,
                                      app.state.project_directories),
