@@ -77,6 +77,28 @@ export interface ProjectDiscovery {
   observedAt: string;
 }
 
+export interface ProjectInitResult {
+  project: ProjectManifest;
+  entry_cell: CellManifest;
+  warnings: unknown[];
+}
+
+export interface ProjectCheckResult {
+  damaged_t3: Record<string, string>;
+  orphan_t3: string[];
+  temp_files: string[];
+  stale_exports: string[];
+  unknown_cell_dirs: string[];
+  scan_errors: Record<string, string>;
+  deep_checked?: number;
+}
+
+export interface OperationLookupResult {
+  status: string;
+  op_id: string;
+  result?: unknown;
+}
+
 export const projectQueries = {
   discovery: ['bh-projects', 'discovery'] as const,
   graph: (root: string) => ['bh-projects', 'graph', root] as const,
@@ -86,6 +108,12 @@ export const projectQueries = {
     ['bh-projects', 'record', root, ref.cell_id, ref.record_id, ref.sha256] as const,
   requestNow: (root: string, requestId: string) =>
     ['bh-core', 'now', root, requestId] as const,
+  requestOwner: (root: string, requestId: string) =>
+    ['bh-projects', 'request-owner', root, requestId] as const,
+  operation: (root: string, opId: string) =>
+    ['bh-projects', 'operation', root, opId] as const,
+  check: (root: string, deep = false) =>
+    ['bh-projects', 'check', root, deep] as const,
 };
 
 export interface CoreRequestNowAnswer {
@@ -271,6 +299,156 @@ export const readRecord = (
 ): Promise<OwnerAnswer<{ ref: RecordRef; text: string }>> =>
   ownerGet(
     `${ownerProjectPath(root, `records/${encodeURIComponent(ref.cell_id)}/${encodeURIComponent(ref.record_id)}`)}?sha256=${encodeURIComponent(ref.sha256)}`,
+  );
+
+// -- W3 Projects write & reconciliation clients -----------------------------
+
+export interface InitProjectInput {
+  root: string;
+  name?: string | null;
+  question?: string | null;
+  purpose?: string | null;
+  scope?: string | null;
+  expected_delivery?: string | null;
+  workspace_template?: 'auto' | 'none';
+  force?: boolean;
+  confirm_force?: boolean;
+  op_id?: string;
+}
+
+export const initProject = (
+  input: InitProjectInput,
+  opId = input.op_id ?? makeClientOpId(),
+): Promise<OwnerAnswer<ProjectInitResult>> =>
+  ownerMutate('/api/projects', 'POST', {
+    root: input.root,
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.question !== undefined ? { question: input.question } : {}),
+    ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
+    ...(input.scope !== undefined ? { scope: input.scope } : {}),
+    ...(input.expected_delivery !== undefined
+      ? { expected_delivery: input.expected_delivery }
+      : {}),
+    ...(input.workspace_template !== undefined
+      ? { workspace_template: input.workspace_template }
+      : {}),
+    ...(input.force !== undefined ? { force: input.force } : {}),
+    ...(input.confirm_force !== undefined ? { confirm_force: input.confirm_force } : {}),
+    ...(opId ? { op_id: opId } : {}),
+  });
+
+export interface CreateCellInput {
+  parent_cell_id: string;
+  name: string;
+  question: string;
+  purpose: string;
+  scope: string;
+  expected_delivery?: string | null;
+  workdir?: string | null;
+  capability_refs?: string[];
+  op_id?: string;
+}
+
+export const createProjectCell = (
+  root: string,
+  input: CreateCellInput,
+  opId = input.op_id ?? makeClientOpId(),
+): Promise<OwnerAnswer<CellManifest>> =>
+  ownerMutate(ownerProjectPath(root, 'cells'), 'POST', {
+    ...input,
+    ...(opId ? { op_id: opId } : {}),
+  });
+
+export interface SaveRecordInput {
+  text: string;
+  handoff?: boolean;
+  check_expected_handoff?: boolean;
+  expected_last_handoff?: RecordRef | null;
+  op_id?: string;
+}
+
+export const saveProjectRecord = (
+  root: string,
+  cellId: string,
+  input: SaveRecordInput,
+  opId = input.op_id ?? makeClientOpId(),
+): Promise<OwnerAnswer<RecordRef>> =>
+  ownerMutate(
+    ownerProjectPath(root, `cells/${encodeURIComponent(cellId)}/records`),
+    'POST',
+    {
+      ...input,
+      ...(opId ? { op_id: opId } : {}),
+    },
+  );
+
+export const linkProjectRecord = (
+  root: string,
+  cellId: string,
+  ref: RecordRef,
+  opId = makeClientOpId(),
+): Promise<OwnerAnswer<CellManifest>> =>
+  ownerMutate(
+    ownerProjectPath(root, `cells/${encodeURIComponent(cellId)}/links`),
+    'POST',
+    {
+      ref,
+      ...(opId ? { op_id: opId } : {}),
+    },
+  );
+
+export const setProjectCapabilityRefs = (
+  root: string,
+  cellId: string,
+  refs: string[],
+  opId = makeClientOpId(),
+): Promise<OwnerAnswer<CellManifest>> =>
+  ownerMutate(
+    ownerProjectPath(root, `cells/${encodeURIComponent(cellId)}/capabilities`),
+    'PUT',
+    {
+      refs,
+      ...(opId ? { op_id: opId } : {}),
+    },
+  );
+
+export const linkProjectRequest = (
+  root: string,
+  cellId: string,
+  requestId: string,
+  opId: string,
+): Promise<OwnerAnswer<CellManifest>> =>
+  ownerMutate(
+    ownerProjectPath(root, `cells/${encodeURIComponent(cellId)}/requests`),
+    'POST',
+    {
+      request_id: requestId,
+      op_id: opId,
+    },
+  );
+
+export const readRequestOwner = (
+  root: string,
+  requestId: string,
+): Promise<OwnerAnswer<CellManifest | null>> =>
+  ownerGet(
+    ownerProjectPath(root, `requests/${encodeURIComponent(requestId)}/owner`),
+  );
+
+export const readProjectOperation = (
+  root: string,
+  opId: string,
+): Promise<OwnerAnswer<OperationLookupResult>> =>
+  ownerGet(
+    ownerProjectPath(root, `operations/${encodeURIComponent(opId)}`),
+  );
+
+export const checkProjectHealth = (
+  root: string,
+  deep = false,
+): Promise<OwnerAnswer<ProjectCheckResult>> =>
+  ownerGet(
+    `${ownerProjectPath(root, 'check')}?deep=${deep ? 'true' : 'false'}`,
   );
 
 export const projectHref = (projectId: string, cellId?: string): string =>

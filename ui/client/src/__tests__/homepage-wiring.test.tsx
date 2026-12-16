@@ -561,4 +561,264 @@ describe('Homepage minimal BFF wiring', () => {
       expect(screen.getByTestId('bh-hub-error')).toBeInTheDocument();
     });
   });
+
+  test('supports initProject, createChildCell, saveRecord (handoff), setCapabilityRefs, and LINK_PENDING reconcile', async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    const entry = makeCell('c-entry', 'Entry Cell', null, ['sci-pending-1']);
+    const child = makeCell('c-child', 'Child Cell', 'c-entry', []);
+
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      const parsedBody = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (method !== 'GET') {
+        calls.push({ url, method, body: parsedBody });
+      }
+      if (url === '/api/meta') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            service: 'bioharness-web',
+            account_username: 'yangs',
+            workspaces: [],
+            tools: { core: { command: 'bioharness-host', found: true } },
+            runtime: { enabled: false, model: null, module_tool_servers: [] },
+          }),
+        };
+      }
+      if (url === '/api/projects' && method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { projects: [{ root: '/srv/study-1', store: 'sqlite' }], scan_errors: {} },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.discover' },
+            observed_at: '2026-12-16T00:00:00Z',
+          }),
+        };
+      }
+      if (url === '/api/projects' && method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            data: {
+              project: {
+                schema_version: 1,
+                project_id: 'proj-new',
+                name: parsedBody?.name ?? 'New Study',
+                entry_cell_id: 'c-new-entry',
+                workspace_root: parsedBody?.root ?? '/srv/study-new',
+              },
+              entry_cell: makeCell('c-new-entry', 'New Entry', null, []),
+              warnings: [],
+            },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.init' },
+            observed_at: '2026-12-16T00:00:01Z',
+          }),
+        };
+      }
+      if (url.endsWith('/manifest')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: {
+              schema_version: 1,
+              project_id: 'proj-1',
+              name: 'Motif Project',
+              entry_cell_id: 'c-entry',
+              workspace_root: '/srv/study-1',
+            },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.open().project' },
+            observed_at: '2026-12-16T00:00:00Z',
+          }),
+        };
+      }
+      if (url.endsWith('/graph')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: {
+              nodes: [entry, child],
+              edges: [{ src: 'c-entry', dst: 'c-child', kind: 'parent' }],
+              entry_cell_id: 'c-entry',
+              unavailable: [],
+            },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.list_cells' },
+            observed_at: '2026-12-16T00:00:00Z',
+          }),
+        };
+      }
+      if (url.endsWith('/display')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { schema_version: 1, project_id: 'proj-1', categories: [], assignments: [] },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.get_display' },
+            observed_at: '2026-12-16T00:00:00Z',
+          }),
+        };
+      }
+      if (url.endsWith('/enter')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: {
+              project: {
+                schema_version: 1,
+                project_id: 'proj-1',
+                name: 'Motif Project',
+                entry_cell_id: 'c-entry',
+                workspace_root: '/srv/study-1',
+              },
+              cell: entry,
+              workdir: '/srv/study-1',
+              handoff_text: null,
+              damaged_records: [],
+              warnings: [],
+            },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.enter' },
+            observed_at: '2026-12-16T00:00:00Z',
+          }),
+        };
+      }
+      if (url.startsWith('/api/requests/sci-pending-1')) {
+        return {
+          ok: false,
+          status: 404,
+          json: async () => ({
+            detail: { origin: 'bioharness-projects', code: 'REQUEST_NOT_IN_PROJECT', message: 'not linked yet' },
+          }),
+        };
+      }
+      if (url.includes('/operations/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { status: 'ABSENT', op_id: '11111111-1111-4111-8111-111111111111' },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.find_op' },
+            observed_at: '2026-12-16T00:00:02Z',
+          }),
+        };
+      }
+      if (url.endsWith('/requests') && method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            data: { ...entry, request_ids: ['sci-pending-1'] },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.link_request' },
+            observed_at: '2026-12-16T00:00:03Z',
+          }),
+        };
+      }
+      if (url.endsWith('/records') && method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            data: { cell_id: 'c-entry', record_id: 'rec-2', sha256: 'b'.repeat(64) },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.save_record' },
+            observed_at: '2026-12-16T00:00:04Z',
+          }),
+        };
+      }
+      if (url.endsWith('/capabilities') && method === 'PUT') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { ...entry, capability_refs: parsedBody?.refs ?? [] },
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.set_capability_refs' },
+            observed_at: '2026-12-16T00:00:05Z',
+          }),
+        };
+      }
+      if (url.endsWith('/cells') && method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            data: makeCell('c-created', parsedBody?.name ?? 'Sub Cell', 'c-entry', []),
+            source: { owner: 'bioharness-projects', interface: 'ProjectStore.create_cell' },
+            observed_at: '2026-12-16T00:00:06Z',
+          }),
+        };
+      }
+      if (url === '/api/runner/info') {
+        return {
+          ok: false,
+          status: 503,
+          json: async () => ({ detail: { code: 'RUNNER_UNCONFIGURED' } }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+    (window as unknown as { fetch: unknown }).fetch = fetchMock;
+
+    renderAppShell('/p/proj-1');
+
+    // 1. Save handoff record in CellPanel
+    const recTextarea = await screen.findByLabelText('记录内容');
+    fireEvent.change(recTextarea, { target: { value: 'Handoff summary note' } });
+    fireEvent.click(screen.getByTestId('bh-record-handoff-checkbox'));
+    fireEvent.click(screen.getByTestId('bh-save-record-btn'));
+    await waitFor(() => {
+      expect(screen.getByText('已写入交接记录（Handoff）')).toBeInTheDocument();
+    });
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/cells/c-entry/records') && (c.body as { handoff?: boolean })?.handoff === true)).toBe(true);
+
+    // 2. Edit capability refs in CellPanel
+    fireEvent.click(screen.getByTestId('bh-edit-capabilities-btn'));
+    fireEvent.change(screen.getByLabelText('能力引用列表'), { target: { value: 'module:literature\nmodule:statistics' } });
+    fireEvent.click(screen.getByTestId('bh-save-capabilities-btn'));
+    await waitFor(() => {
+      expect(screen.getByText('已更新能力引用（2 项）')).toBeInTheDocument();
+    });
+    expect(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/cells/c-entry/capabilities'))).toBe(true);
+
+    // 3. Reconcile LINK_PENDING request with original op_id
+    const pendingBox = await screen.findByTestId('bh-link-pending-box-sci-pending-1');
+    const opInput = pendingBox.querySelector('input') as HTMLInputElement;
+    fireEvent.change(opInput, { target: { value: '11111111-1111-4111-8111-111111111111' } });
+    fireEvent.click(pendingBox.querySelector('button[type="submit"]') as HTMLButtonElement);
+    await waitFor(() => {
+      expect(screen.getByText(/已按原始 op_id 核对并补登记/)).toBeInTheDocument();
+    });
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/cells/c-entry/requests'))).toBe(true);
+
+    // 4. Create child cell via modal
+    fireEvent.click(screen.getByTestId('bh-create-child-cell-btn'));
+    fireEvent.change(screen.getByLabelText('子分支名称'), { target: { value: 'Motif Branch' } });
+    fireEvent.change(screen.getByLabelText('子分支科学问题'), { target: { value: 'Q1?' } });
+    fireEvent.change(screen.getByLabelText('子分支研究目的'), { target: { value: 'P1' } });
+    fireEvent.change(screen.getByLabelText('子分支研究范围'), { target: { value: 'S1' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/cells'))).toBe(true);
+    });
+
+    // 5. Open ProjectIndexView and test initProject (force confirmation guard + submit)
+    fireEvent.click(screen.getByTestId('bh-mode-canvas'));
+    // Navigate to /p by clicking project index route via window or re-rendering /p
+    renderAppShell('/p');
+    const newProjBtns = await screen.findAllByTestId('bh-new-project-btn');
+    fireEvent.click(newProjBtns[newProjBtns.length - 1]);
+    fireEvent.change(screen.getByLabelText('项目绝对路径'), { target: { value: '/srv/study-new' } });
+    fireEvent.click(screen.getByTestId('bh-init-force-checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    await waitFor(() => {
+      expect(screen.getByText('勾选强制初始化/合并后，请先勾选二次确认')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId('bh-init-confirm-force-checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'POST' && c.url === '/api/projects' && (c.body as { confirm_force?: boolean })?.confirm_force === true)).toBe(true);
+    });
+  });
 });

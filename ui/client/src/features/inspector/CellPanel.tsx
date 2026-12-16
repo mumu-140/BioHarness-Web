@@ -3,17 +3,22 @@
  * plus pure-display Category inspector (zero scientific side effects).
  */
 import React, { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, BookOpen, FileText, Folder, Link2, RefreshCw, ShieldCheck, X } from 'lucide-react';
-import { Badge, Button, Spinner } from '~/components/ui/primitives';
+import { Badge, Button, Input, Spinner } from '~/components/ui/primitives';
+import { HostHttpError } from '~/lib/http';
 import type { DisplayCategory, ProjectDisplayState } from '~/lib/categories';
 import type { CellManifest, RecordRef } from '~/lib/projects';
 import {
   extractOwnerErrorMessage,
+  linkProjectRequest,
   projectQueries,
   readCellEntry,
   readCoreRequestNow,
+  readProjectOperation,
   readRecord,
+  saveProjectRecord,
+  setProjectCapabilityRefs,
 } from '~/lib/projects';
 import { sanitizeBrowserDisplayData } from '~/lib/resourcePanel';
 
@@ -219,12 +224,21 @@ function CoreRequestItem({
   root,
   requestId,
   autoFetch,
+  cellId,
+  onReconciled,
 }: {
   root: string;
   requestId: string;
   autoFetch: boolean;
+  cellId?: string;
+  onReconciled?: () => void;
 }) {
   const [requested, setRequested] = useState(autoFetch);
+  const [linkOpId, setLinkOpId] = useState('');
+  const [reconcileNotice, setReconcileNotice] = useState<string | null>(null);
+  const [reconcileError, setReconcileError] = useState<string | null>(null);
+  const [reconciling, setReconciling] = useState(false);
+
   useEffect(() => {
     if (autoFetch) setRequested(true);
   }, [autoFetch]);
@@ -234,6 +248,37 @@ function CoreRequestItem({
     queryFn: ({ signal }) => readCoreRequestNow(root, requestId, signal),
     enabled: requested,
   });
+
+  const isUnlinkedOrNotInProject =
+    query.error instanceof HostHttpError &&
+    (query.error.status === 404 ||
+      (query.error.data as { detail?: { code?: string } } | null)?.detail?.code ===
+        'REQUEST_NOT_IN_PROJECT');
+
+  async function handleReconcile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cellId || reconciling) return;
+    const trimmedOp = linkOpId.trim();
+    if (!trimmedOp) {
+      setReconcileError('请填写原始 link op_id（UUID）后再核对补登记');
+      return;
+    }
+    setReconcileError(null);
+    setReconcileNotice(null);
+    setReconciling(true);
+    try {
+      const opInfo = await readProjectOperation(root, trimmedOp);
+      const opStatus = opInfo.data?.status ?? 'UNKNOWN';
+      await linkProjectRequest(root, cellId, requestId, trimmedOp);
+      setReconcileNotice(`已按原始 op_id 核对并补登记（原操作状态：${opStatus}）`);
+      await query.refetch();
+      onReconciled?.();
+    } catch (err) {
+      setReconcileError(extractOwnerErrorMessage(err, '补登记对账失败'));
+    } finally {
+      setReconciling(false);
+    }
+  }
 
   if (!requested) {
     return (
@@ -329,15 +374,52 @@ function CoreRequestItem({
       )}
 
       {query.isError && (
-        <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--bh-amber)]">
-          <span>
-            {sanitizeBrowserDisplayData(
-              extractOwnerErrorMessage(query.error, 'Core 状态暂不可达'),
-            ) as string}
-          </span>
-          <Button size="sm" variant="ghost" onClick={() => void query.refetch()}>
-            <RefreshCw className="h-3 w-3" /> 重试
-          </Button>
+        <div className="space-y-2 text-[11.5px] text-[var(--bh-amber)]">
+          <div className="flex items-center justify-between gap-2">
+            <span>
+              {sanitizeBrowserDisplayData(
+                extractOwnerErrorMessage(query.error, 'Core 状态暂不可达'),
+              ) as string}
+            </span>
+            <Button size="sm" variant="ghost" onClick={() => void query.refetch()}>
+              <RefreshCw className="h-3 w-3" /> 重试
+            </Button>
+          </div>
+          {isUnlinkedOrNotInProject && cellId && (
+            <form
+              data-testid={`bh-link-pending-box-${requestId}`}
+              onSubmit={(e) => void handleReconcile(e)}
+              className="space-y-1.5 rounded-[6px] border border-[var(--bh-amber)]/35 bg-[var(--bh-bg-panel)] p-2 text-[var(--bh-text-primary)]"
+            >
+              <div className="font-semibold text-[var(--bh-amber)]">
+                LINK_PENDING 核对与补登记
+              </div>
+              <p className="text-[11px] leading-relaxed text-[var(--bh-text-secondary)]">
+                不会重发 science_begin；输入原始 link op_id 后先查操作状态，再用同一 op_id 补登记到当前分支。
+              </p>
+              <Input
+                value={linkOpId}
+                onChange={(e) => setLinkOpId(e.target.value)}
+                placeholder="输入原始 link op_id（UUID）…"
+                aria-label={`补登记 op_id (${requestId})`}
+              />
+              {reconcileError && (
+                <p role="alert" className="text-[11px] text-[var(--bh-red)]">
+                  {reconcileError}
+                </p>
+              )}
+              <div className="flex justify-end">
+                <Button type="submit" size="sm" variant="primary" disabled={reconciling}>
+                  {reconciling ? '核对补登记中…' : '核对并补登记'}
+                </Button>
+              </div>
+            </form>
+          )}
+          {reconcileNotice && (
+            <p role="status" className="text-[11px] text-[var(--bh-accent)]">
+              {reconcileNotice}
+            </p>
+          )}
         </div>
       )}
 
@@ -399,13 +481,27 @@ export default function CellPanel({
   root,
   cell,
   onClose,
+  onCreateChildCell,
+  onMutated,
 }: {
   root: string;
   cell: CellManifest;
   onClose?: () => void;
+  onCreateChildCell?: (parentCell: CellManifest) => void;
+  onMutated?: () => void;
 }) {
+  const queryClient = useQueryClient();
   const [record, setRecord] = useState<RecordRef | null>(null);
   const [loadAllRequests, setLoadAllRequests] = useState(false);
+  const [recordText, setRecordText] = useState('');
+  const [isHandoff, setIsHandoff] = useState(false);
+  const [savingRecord, setSavingRecord] = useState(false);
+  const [recordFeedback, setRecordFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [editingCaps, setEditingCaps] = useState(false);
+  const [capsDraft, setCapsDraft] = useState('');
+  const [savingCaps, setSavingCaps] = useState(false);
+  const [capsFeedback, setCapsFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
   const entry = useQuery({
     queryKey: projectQueries.enter(root, cell.cell_id),
     queryFn: () => readCellEntry(root, cell.cell_id),
@@ -414,7 +510,78 @@ export default function CellPanel({
   useEffect(() => {
     setRecord(null);
     setLoadAllRequests(false);
-  }, [cell.cell_id]);
+    setRecordFeedback(null);
+    setEditingCaps(false);
+    setCapsFeedback(null);
+    const initialRefs = (cell.capability_refs ?? []).map((r) =>
+      typeof r === 'string' ? r : JSON.stringify(r),
+    );
+    setCapsDraft(initialRefs.join('\n'));
+  }, [cell.cell_id, cell.capability_refs]);
+
+  async function refreshCellQueries() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: projectQueries.enter(root, cell.cell_id) }),
+      queryClient.invalidateQueries({ queryKey: projectQueries.graph(root) }),
+    ]);
+    onMutated?.();
+  }
+
+  async function handleSaveRecord(e: React.FormEvent) {
+    e.preventDefault();
+    if (savingRecord) return;
+    const bodyText = recordText.trim();
+    if (!bodyText) {
+      setRecordFeedback({ kind: 'err', text: '请先输入记录文本内容' });
+      return;
+    }
+    setSavingRecord(true);
+    setRecordFeedback(null);
+    try {
+      await saveProjectRecord(root, cell.cell_id, {
+        text: recordText,
+        handoff: isHandoff,
+      });
+      setRecordText('');
+      setIsHandoff(false);
+      setRecordFeedback({
+        kind: 'ok',
+        text: isHandoff ? '已写入交接记录（Handoff）' : '已写入 T3 记录',
+      });
+      await refreshCellQueries();
+    } catch (err) {
+      setRecordFeedback({
+        kind: 'err',
+        text: extractOwnerErrorMessage(err, '写入记录失败'),
+      });
+    } finally {
+      setSavingRecord(false);
+    }
+  }
+
+  async function handleSaveCapabilities(e: React.FormEvent) {
+    e.preventDefault();
+    if (savingCaps) return;
+    const refs = capsDraft
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    setSavingCaps(true);
+    setCapsFeedback(null);
+    try {
+      await setProjectCapabilityRefs(root, cell.cell_id, refs);
+      setEditingCaps(false);
+      setCapsFeedback({ kind: 'ok', text: `已更新能力引用（${refs.length} 项）` });
+      await refreshCellQueries();
+    } catch (err) {
+      setCapsFeedback({
+        kind: 'err',
+        text: extractOwnerErrorMessage(err, '更新能力引用失败'),
+      });
+    } finally {
+      setSavingCaps(false);
+    }
+  }
 
   const details = entry.data?.data;
   const requestIds = cell.request_ids ?? [];
@@ -426,7 +593,7 @@ export default function CellPanel({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[11px] font-semibold tracking-wider text-[var(--bh-text-muted)]">
-              研究分支 · 只读投影
+              研究分支 · 工作台投影
             </div>
             <h2
               data-testid="bh-cell-panel-title"
@@ -435,11 +602,23 @@ export default function CellPanel({
               {cell.name}
             </h2>
           </div>
-          {onClose && (
-            <Button variant="ghost" size="icon" onClick={onClose} aria-label="收起详情">
-              <X className="h-4 w-4" />
-            </Button>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onCreateChildCell && (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="bh-create-child-cell-btn"
+                onClick={() => onCreateChildCell(cell)}
+              >
+                ＋ 新建子分支
+              </Button>
+            )}
+            {onClose && (
+              <Button variant="ghost" size="icon" onClick={onClose} aria-label="收起详情">
+                <X className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
         </div>
         {entry.isFetching && (
           <p role="status" className="mt-2 text-[12px] text-[var(--bh-text-muted)]">
@@ -516,6 +695,56 @@ export default function CellPanel({
           </button>
         ))}
         {record && <RecordReader root={root} recordRef={record} onClose={() => setRecord(null)} />}
+
+        <form
+          onSubmit={(e) => void handleSaveRecord(e)}
+          className="space-y-2 border-t border-[var(--bh-border)] pt-2.5"
+          data-testid="bh-save-record-form"
+        >
+          <label className="block text-[12px] font-medium text-[var(--bh-text-secondary)]">
+            写入记录（T3 / Handoff）
+          </label>
+          <textarea
+            rows={3}
+            value={recordText}
+            onChange={(e) => setRecordText(e.target.value)}
+            placeholder="输入研究记录或交接摘要…"
+            aria-label="记录内容"
+            className="w-full rounded-[6px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg-elevated)] p-2 text-[12.5px] text-[var(--bh-text-primary)]"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-[var(--bh-text-secondary)]">
+              <input
+                type="checkbox"
+                checked={isHandoff}
+                onChange={(e) => setIsHandoff(e.target.checked)}
+                data-testid="bh-record-handoff-checkbox"
+              />
+              标记为交接记录（Handoff）
+            </label>
+            <Button
+              type="submit"
+              size="sm"
+              variant="primary"
+              disabled={savingRecord}
+              data-testid="bh-save-record-btn"
+            >
+              {savingRecord ? '保存中…' : isHandoff ? '保存为交接' : '保存记录'}
+            </Button>
+          </div>
+          {recordFeedback && (
+            <p
+              role={recordFeedback.kind === 'err' ? 'alert' : 'status'}
+              className={
+                recordFeedback.kind === 'err'
+                  ? 'text-[11.5px] text-[var(--bh-red)]'
+                  : 'text-[11.5px] text-[var(--bh-accent)]'
+              }
+            >
+              {recordFeedback.text}
+            </p>
+          )}
+        </form>
       </section>
 
       <section
@@ -548,7 +777,9 @@ export default function CellPanel({
                 key={id}
                 root={root}
                 requestId={id}
+                cellId={cell.cell_id}
                 autoFetch={loadAllRequests || idx < INITIAL_REQUEST_FETCH_LIMIT}
+                onReconciled={() => void refreshCellQueries()}
               />
             ))}
           </div>
@@ -559,10 +790,53 @@ export default function CellPanel({
         className="space-y-2 rounded-[8px] border border-[var(--bh-border)] bg-[var(--bh-bg-panel)] p-3.5"
         data-testid="bh-cell-capabilities"
       >
-        <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--bh-text-secondary)]">
-          <Link2 className="h-3.5 w-3.5" /> 能力引用（{cell.capability_refs?.length ?? 0}）
-        </h3>
-        {cell.capability_refs?.length ? (
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--bh-text-secondary)]">
+            <Link2 className="h-3.5 w-3.5" /> 能力引用（{cell.capability_refs?.length ?? 0}）
+          </h3>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="bh-edit-capabilities-btn"
+            onClick={() => {
+              const current = (cell.capability_refs ?? []).map((r) =>
+                typeof r === 'string' ? r : JSON.stringify(r),
+              );
+              setCapsDraft(current.join('\n'));
+              setCapsFeedback(null);
+              setEditingCaps((prev) => !prev);
+            }}
+          >
+            {editingCaps ? '取消编辑' : '编辑引用'}
+          </Button>
+        </div>
+        {editingCaps ? (
+          <form
+            onSubmit={(e) => void handleSaveCapabilities(e)}
+            className="space-y-2"
+            data-testid="bh-capabilities-form"
+          >
+            <textarea
+              rows={3}
+              value={capsDraft}
+              onChange={(e) => setCapsDraft(e.target.value)}
+              placeholder="每行或逗号分隔一个能力引用，如 module:literature"
+              aria-label="能力引用列表"
+              className="w-full rounded-[6px] border border-[var(--bh-border-strong)] bg-[var(--bh-bg-elevated)] p-2 font-mono text-[12px] text-[var(--bh-text-primary)]"
+            />
+            <div className="flex justify-end gap-2">
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                disabled={savingCaps}
+                data-testid="bh-save-capabilities-btn"
+              >
+                {savingCaps ? '保存中…' : '保存引用'}
+              </Button>
+            </div>
+          </form>
+        ) : cell.capability_refs?.length ? (
           <ul className="space-y-1.5">
             {cell.capability_refs.map((ref, i) => (
               <li
@@ -578,6 +852,18 @@ export default function CellPanel({
           </ul>
         ) : (
           <p className="text-[12.5px] text-[var(--bh-text-muted)]">未声明能力引用。</p>
+        )}
+        {capsFeedback && (
+          <p
+            role={capsFeedback.kind === 'err' ? 'alert' : 'status'}
+            className={
+              capsFeedback.kind === 'err'
+                ? 'text-[11.5px] text-[var(--bh-red)]'
+                : 'text-[11.5px] text-[var(--bh-accent)]'
+            }
+          >
+            {capsFeedback.text}
+          </p>
         )}
       </section>
 
