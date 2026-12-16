@@ -10,6 +10,7 @@ reference edges are reported unavailable (G42) and never derived from
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -396,6 +397,104 @@ class ProjectsAdapter:
         root = self.project_root(raw)
         data = await self._with_store(root, lambda s: _dump(s.find_op(op_id)))
         return envelope(OWNER, "ProjectStore.find_op", data, root=str(root), op_id=op_id)
+
+    def _confine_init_root(self, raw: str) -> Path:
+        """Validate a target Project root for init (which may not exist yet) against scan_roots."""
+        if not isinstance(raw, str) or not raw.startswith("/") or "\x00" in raw \
+                or any(ord(c) < 32 for c in raw):
+            raise BffError(422, "web", "PATH_INVALID", "root must be an absolute server path")
+        abs_target = Path(os.path.abspath(os.path.expanduser(raw)))
+        if any(part.startswith(".bio") for part in abs_target.parts):
+            raise BffError(422, "web", "PATH_INVALID", "root cannot be inside private metadata")
+        # Walk up to nearest existing ancestor to resolve symlinks safely even when root is new.
+        cur = abs_target
+        missing_parts: list[str] = []
+        while not cur.exists():
+            missing_parts.append(cur.name)
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        try:
+            resolved_anchor = cur.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise BffError(422, "web", "PATH_INVALID", "root ancestor cannot be resolved") from None
+        resolved = resolved_anchor.joinpath(*reversed(missing_parts))
+        if any(part.startswith(".bio") for part in resolved.parts):
+            raise BffError(422, "web", "PATH_INVALID", "root cannot resolve into private metadata")
+        roots = self.preferences.scan_roots().roots
+        if not any(resolved == r or resolved.is_relative_to(r) for r in roots):
+            raise BffError(403, "web", "OUTSIDE_SCAN_ROOTS", "root is not inside a configured scan root")
+        return resolved
+
+    async def init_project(
+        self,
+        raw: str,
+        *,
+        name: str | None = None,
+        question: str | None = None,
+        purpose: str | None = None,
+        scope: str | None = None,
+        expected_delivery: str | None = None,
+        workspace_template: str = "auto",
+        force: bool = False,
+        confirm_force: bool = False,
+        op_id: str | None = None,
+    ) -> dict:
+        if force and not confirm_force:
+            raise BffError(
+                422,
+                "web",
+                "FORCE_CONFIRMATION_REQUIRED",
+                "force=true requires explicit confirm_force=true confirmation",
+            )
+        target = self._confine_init_root(raw)
+        lib = _library()
+        has_intent = any(x is not None for x in (question, purpose, scope, expected_delivery))
+
+        def create_and_dump():
+            intent = (
+                lib.ResearchIntent(
+                    question=question or "",
+                    purpose=purpose or "",
+                    scope=scope or "",
+                    expected_delivery=expected_delivery,
+                )
+                if has_intent
+                else None
+            )
+            store = lib.ProjectStore.init(
+                target,
+                name,
+                intent,
+                op_id=op_id,
+                force=force,
+                workspace_template=workspace_template,
+            )
+            try:
+                manifest = _dump(store.project)
+                entry_cell = _dump(store.get_cell(store.project.entry_cell_id))
+                warnings = list(getattr(store, "warnings", ()))
+                return {
+                    "project": manifest,
+                    "entry_cell": entry_cell,
+                    "warnings": warnings,
+                }
+            finally:
+                store.close()
+
+        try:
+            data = await asyncio.to_thread(create_and_dump)
+        except BffError:
+            raise
+        except Exception as exc:
+            raise _owner_error(exc) from None
+        return envelope(OWNER, "ProjectStore.init", data, root=str(target))
+
+    async def check(self, raw: str, *, deep: bool = False) -> dict:
+        """Inspect Project structure and registered T3 digests without mutating or running gc."""
+        root = self.project_root(raw)
+        data = await self._with_store(root, lambda s: s.check(deep=deep))
+        return envelope(OWNER, "ProjectStore.check", data, root=str(root), deep=deep)
 
     async def state_sha256(self, root: Path) -> str:
         """Hash of the public Project, Cell, and optional display reads, for invalidation only (G45)."""

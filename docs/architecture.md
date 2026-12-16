@@ -67,13 +67,13 @@ Three owner rulings bound the BFF (roadmap D-7–D-9):
 
 ### 4.2 Endpoints
 
-**Projects** (library). The W1 GET rows are implemented in `backend/bioharness_web/bff/router.py`, and the W3 Cell/record/link/capability/request-reconciliation/owner/operation rows are implemented in `backend/bioharness_web/bff/w3_projects.py` (`POST /api/projects` init and `GET /api/projects/{root}/check` remain for the follow-up W3 slice). `{root}` is an absolute server path, URL-encoded (`%2F`) or with literal slashes, that must lie inside a scan root and be the Project root itself (`ProjectStore.locate(root) == root`; a sub-directory is refused, use `locate`). Responses wrap the owner's JSON dump unchanged as `{source, …identity, observed_at, data, content_sha256}`; library exceptions pass through as `detail.owner = {exception, message}` (404 not found, 409 invalid/damaged/conflict/owned, 422 invalid argument, 502 storage/unknown operation).
+**Projects** (library). The W1 GET rows are implemented in `backend/bioharness_web/bff/router.py`, and the W3 project-init, cell/record/link/capability/request-reconciliation/owner/operation and check rows are implemented in `backend/bioharness_web/bff/w3_projects.py`. `{root}` is an absolute server path, URL-encoded (`%2F`) or with literal slashes, that must lie inside a scan root and be the Project root itself (`ProjectStore.locate(root) == root`; a sub-directory is refused, use `locate`). Responses wrap the owner's JSON dump unchanged as `{source, …identity, observed_at, data, content_sha256}`; library exceptions pass through as `detail.owner = {exception, message}` (404 not found, 409 invalid/damaged/conflict/owned, 422 invalid argument, 502 storage/unknown operation).
 
 | BFF endpoint | Owner call | Note |
 |---|---|---|
 | `GET /api/projects` | `ProjectStore.discover(scan_roots)` | Scan roots from the Web UI preferences (G05) |
 | `GET /api/projects/locate?path=` | `ProjectStore.locate(path)` | `path` inside a scan root; answer verbatim plus `within_scan_roots` |
-| `POST /api/projects` | `ProjectStore.init(...)` or `bh-project init` | op_id; `--force` needs a second confirmation |
+| `POST /api/projects` | `ProjectStore.init(...)` | `op_id`; `force=true` requires explicit `confirm_force=true` confirmation; `root` confined to `scan_roots` |
 | `GET /api/projects/{root}/manifest` | `open().project` | `root` is a server path confined to scan roots |
 | `GET /api/projects/{root}/cells` | `list_cells()` | |
 | `GET /api/projects/{root}/graph` | `list_cells()` | `{nodes, edges:[{src,dst,kind:"parent",source_field}], entry_cell_id, unavailable:[{part:"ref_edges", gap:"G42", owner, reason}]}`; parent edges from the public `parent_cell_id` field only; ref edges unavailable until Projects publishes them (G42) |
@@ -84,9 +84,9 @@ Three owner rulings bound the BFF (roadmap D-7–D-9):
 | `POST /api/projects/{root}/cells/{cid}/records` | `save_record(..., handoff=)` | op_id |
 | `POST /api/projects/{root}/cells/{cid}/links` | `link_record(...)` | op_id |
 | `PUT /api/projects/{root}/cells/{cid}/capabilities` | `set_capability_refs(cid, refs, op_id)` | |
-| `POST /api/projects/{root}/cells/{cid}/requests` | `link_request(cid, rid, op_id)` | LINK_PENDING reconciliation only |
+| `POST /api/projects/{root}/cells/{cid}/requests` | `link_request(cid, rid, op_id)` | LINK_PENDING reconciliation only; requires original `op_id` |
 | `GET /api/projects/{root}/requests/{rid}/owner` | `cell_for_request(rid)` | |
-| `GET /api/projects/{root}/operations/{op_id}` | `find_op(op_id)` / `bh-project operation` | |
+| `GET /api/projects/{root}/operations/{op_id}` | `find_op(op_id)` | |
 | `GET /api/projects/{root}/check?deep=` | `check(deep)` | Manual trigger; `gc` is not offered |
 
 **Core** (`bioharness-host`, read-only from the BFF):
