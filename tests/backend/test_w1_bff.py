@@ -560,9 +560,10 @@ def test_router_is_read_only():
 def test_w1_writes_are_not_routed(project, app_for):
     client = app_for(project)
     root = enc(project.root)
-    for method, path in [("POST", "/api/projects"),
-                         ("PUT", "/api/ui-preferences"), ("POST", "/api/modules/probe")]:
+    for method, path in [("PUT", "/api/ui-preferences"), ("POST", "/api/modules/probe")]:
         assert client.request(method, path, headers=AUTH).status_code in (404, 405), (method, path)
+    # POST /api/projects is now implemented by W3 routes and rejects a missing body with 422
+    assert client.request("POST", "/api/projects", headers=AUTH).status_code == 422
 
 
 def _bff_sources():

@@ -1,14 +1,15 @@
 """Thin W3 BFF routes for Projects (aligned with docs/architecture.md §4.2).
 
-Covers child Cell creation, T3/handoff record writes, record links, capability
-reference replacement, LINK_PENDING request reconciliation, request owner lookup,
-and operation status lookup via the public ``ProjectStore`` library API.
+Covers Project initialization, child Cell creation, T3/handoff record writes,
+record links, capability reference replacement, LINK_PENDING request
+reconciliation, request owner lookup, operation status lookup, and structural
+checks via the public ``ProjectStore`` library API.
 """
 from __future__ import annotations
 
-from typing import Awaitable
+from typing import Awaitable, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .common import BffError
@@ -29,6 +30,22 @@ async def _answer(call: Awaitable[dict]) -> dict:
         return await call
     except BffError as error:
         raise HTTPException(error.status, error.detail()) from None
+
+
+class InitProjectBody(BaseModel):
+    """ProjectStore.init request payload; force=true requires confirm_force=true."""
+
+    model_config = ConfigDict(extra="forbid")
+    root: str = Field(min_length=1)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    question: str | None = Field(default=None, min_length=1)
+    purpose: str | None = Field(default=None, min_length=1)
+    scope: str | None = Field(default=None, min_length=1)
+    expected_delivery: str | None = None
+    workspace_template: Literal["auto", "none"] = "auto"
+    force: bool = False
+    confirm_force: bool = False
+    op_id: str | None = None
 
 
 class CreateCellBody(BaseModel):
@@ -84,6 +101,23 @@ def create_w3_projects_router(*, preferences: Preferences | None = None) -> APIR
     preferences = preferences or Preferences.from_env()
     projects = ProjectsAdapter(preferences)
     router = APIRouter(prefix="/api", dependencies=[Depends(_no_store)])
+
+    @router.post("/projects", status_code=201)
+    async def init_project(body: InitProjectBody):
+        return await _answer(
+            projects.init_project(
+                body.root,
+                name=body.name,
+                question=body.question,
+                purpose=body.purpose,
+                scope=body.scope,
+                expected_delivery=body.expected_delivery,
+                workspace_template=body.workspace_template,
+                force=body.force,
+                confirm_force=body.confirm_force,
+                op_id=body.op_id,
+            )
+        )
 
     @router.post("/projects/{root:path}/cells", status_code=201)
     async def create_cell(root: str, body: CreateCellBody):
@@ -157,5 +191,9 @@ def create_w3_projects_router(*, preferences: Preferences | None = None) -> APIR
     @router.get("/projects/{root:path}/operations/{op_id}")
     async def operation_status(root: str, op_id: str):
         return await _answer(projects.find_op(_absolute(root), op_id))
+
+    @router.get("/projects/{root:path}/check")
+    async def check_project(root: str, deep: bool = Query(default=False)):
+        return await _answer(projects.check(_absolute(root), deep=deep))
 
     return router

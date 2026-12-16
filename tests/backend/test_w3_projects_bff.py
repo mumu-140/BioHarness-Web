@@ -377,3 +377,141 @@ def test_w3_negative_owner_errors_and_security_boundaries(project, monkeypatch):
         json={"refs": ["cap:x"], "unexpected_field": True},
     )
     assert r_extra.status_code == 422
+
+
+def test_w3_init_project_idempotency_force_confirmation_and_boundaries(project, monkeypatch):
+    client = _client_for(project, monkeypatch)
+    new_root = project.scan_root / "new-motif-project"
+    op_init = str(uuid5(NAMESPACE_URL, "w3:conv-2:turn-1:init_project"))
+
+    init_payload = {
+        "root": str(new_root),
+        "name": "New Motif Project",
+        "question": "Which motif variants preserve binding?",
+        "purpose": "Initialize a fresh Project inside scan_root",
+        "scope": "Synthetic motif panel",
+        "expected_delivery": "Ranked candidate table",
+        "workspace_template": "none",
+        "op_id": op_init,
+    }
+    r_init = client.post("/api/projects", headers=AUTH, json=init_payload)
+    assert r_init.status_code == 201, r_init.text
+    body = r_init.json()
+    assert body["source"] == {"owner": "bioharness-projects", "interface": "ProjectStore.init"}
+    assert body["data"]["project"]["workspace_root"] == str(new_root)
+    assert body["data"]["project"]["name"] == "New Motif Project"
+    assert body["data"]["entry_cell"]["cell_id"] == body["data"]["project"]["entry_cell_id"]
+    assert body["data"]["warnings"] == []
+
+    # Replaying identical payload & op_id is idempotent
+    r_replay = client.post("/api/projects", headers=AUTH, json=init_payload)
+    assert r_replay.status_code == 201, r_replay.text
+    assert r_replay.json()["data"]["project"]["project_id"] == body["data"]["project"]["project_id"]
+
+    # Same op_id with a different payload triggers 409 OpConflict
+    r_op_conflict = client.post(
+        "/api/projects",
+        headers=AUTH,
+        json={**init_payload, "name": "Renamed Project"},
+    )
+    assert r_op_conflict.status_code == 409, r_op_conflict.text
+    assert r_op_conflict.json()["detail"]["code"] == "OpConflict"
+
+    # Initializing an existing Project without force triggers 409 ProjectExists
+    r_exists = client.post(
+        "/api/projects",
+        headers=AUTH,
+        json={**init_payload, "op_id": str(uuid4())},
+    )
+    assert r_exists.status_code == 409, r_exists.text
+    assert r_exists.json()["detail"]["code"] == "ProjectExists"
+
+    # force=true without confirm_force=true is rejected by BFF second-confirmation guard
+    r_no_confirm = client.post(
+        "/api/projects",
+        headers=AUTH,
+        json={
+            "root": str(project.scan_root / "reroot-candidate"),
+            "force": True,
+            "confirm_force": False,
+        },
+    )
+    assert r_no_confirm.status_code == 422, r_no_confirm.text
+    assert r_no_confirm.json()["detail"]["code"] == "FORCE_CONFIRMATION_REQUIRED"
+
+    # Nested path inside an existing Project is rejected with 409 NestedProject
+    r_nested = client.post(
+        "/api/projects",
+        headers=AUTH,
+        json={
+            "root": str(project.root / "nested-subproject"),
+            "name": "Nested",
+            "question": "Q?",
+            "purpose": "P",
+            "scope": "S",
+        },
+    )
+    assert r_nested.status_code == 409, r_nested.text
+    assert r_nested.json()["detail"]["code"] == "NestedProject"
+
+    # Path outside scan_roots is rejected with 403 OUTSIDE_SCAN_ROOTS
+    outside_new = project.scan_root.parent / "outside-init-dir"
+    r_outside = client.post(
+        "/api/projects",
+        headers=AUTH,
+        json={
+            "root": str(outside_new),
+            "name": "Outside",
+            "question": "Q?",
+            "purpose": "P",
+            "scope": "S",
+        },
+    )
+    assert r_outside.status_code == 403, r_outside.text
+    assert r_outside.json()["detail"]["code"] == "OUTSIDE_SCAN_ROOTS"
+
+
+def test_w3_check_healthy_and_damaged_without_auto_repair(project, monkeypatch):
+    client = _client_for(project, monkeypatch)
+    root = _enc(project.root)
+
+    # Healthy project check (deep=false and deep=true)
+    r_ok = client.get(f"/api/projects/{root}/check", headers=AUTH)
+    assert r_ok.status_code == 200, r_ok.text
+    body_ok = r_ok.json()
+    assert body_ok["source"] == {"owner": "bioharness-projects", "interface": "ProjectStore.check"}
+    assert body_ok["data"]["damaged_t3"] == {}
+    assert body_ok["data"]["orphan_t3"] == []
+    assert body_ok["data"]["temp_files"] == []
+    assert body_ok["data"]["stale_exports"] == []
+    assert body_ok["data"]["unknown_cell_dirs"] == []
+    assert body_ok["data"]["scan_errors"] == {}
+
+    r_deep = client.get(f"/api/projects/{root}/check", params={"deep": "true"}, headers=AUTH)
+    assert r_deep.status_code == 200, r_deep.text
+    assert r_deep.json()["data"]["deep_checked"] >= 1
+
+    # Tamper with registered T3 record bytes & add a temp file; check reports without auto-repairing
+    t3_file = project.root / ".bioharness" / "cells" / project.entry_cell_id / "records" / f"{project.handoff['sha256']}.md"
+    orig_mode = t3_file.stat().st_mode & 0o777
+    original_bytes = t3_file.read_bytes()
+    tampered_bytes = b"# tampered content\n"
+    temp_file = project.root / ".bioharness" / "cells" / project.entry_cell_id / "records" / ".tmp-crash-test"
+    temp_file.write_text("stale temp", encoding="utf-8")
+
+    try:
+        os.chmod(t3_file, 0o644)
+        t3_file.write_bytes(tampered_bytes)
+
+        r_dmg = client.get(f"/api/projects/{root}/check", params={"deep": "true"}, headers=AUTH)
+        assert r_dmg.status_code == 200, r_dmg.text
+        dmg_data = r_dmg.json()["data"]
+        expected_key = f"{project.entry_cell_id}/{project.handoff['record_id']}"
+        assert expected_key in dmg_data["damaged_t3"]
+        assert f"{project.entry_cell_id}/records/.tmp-crash-test" in dmg_data["temp_files"]
+        # check must never mutate/repair the damaged record bytes
+        assert t3_file.read_bytes() == tampered_bytes
+    finally:
+        os.chmod(t3_file, 0o644)
+        t3_file.write_bytes(original_bytes)
+        os.chmod(t3_file, orig_mode)
