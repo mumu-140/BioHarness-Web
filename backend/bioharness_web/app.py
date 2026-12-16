@@ -19,7 +19,12 @@ from .auth_password import (
     SESSION_LIFETIME_SECONDS, make_session_cookie, valid_session_cookie, verify_password,
 )
 from .api import create_router, create_runtime_router
-from .bff import create_bff_router, create_homepage_router, create_w3_projects_router
+from .bff import (
+    create_bff_router,
+    create_homepage_router,
+    create_w3_projects_router,
+    create_w6_runner_router,
+)
 from .cli import CliRunner
 from .core import CoreHost
 from .ledger import Ledger
@@ -299,6 +304,9 @@ def create_app(
                        dependencies=[Depends(require_session)])
     # W3 Projects thin write adapters (child cells, T3/handoff, record links, capability refs, LINK_PENDING reconcile).
     app.include_router(create_w3_projects_router(),
+                       dependencies=[Depends(require_session)])
+    # W6 Receptor thin proxy routes (start, continue, status, interrupt, events SSE, ledger, sources).
+    app.include_router(create_w6_runner_router(settings),
                        dependencies=[Depends(require_session)])
     app.include_router(create_router(sources, settings, runtime, model_store,
                                      app.state.project_directories),

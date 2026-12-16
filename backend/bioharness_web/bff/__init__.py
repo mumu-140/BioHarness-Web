@@ -9,5 +9,11 @@ read is answered as ``unavailable`` with its gap id.
 from .homepage import create_homepage_router
 from .router import create_bff_router
 from .w3_projects import create_w3_projects_router
+from .w6_runner import create_w6_runner_router
 
-__all__ = ["create_bff_router", "create_homepage_router", "create_w3_projects_router"]
+__all__ = [
+    "create_bff_router",
+    "create_homepage_router",
+    "create_w3_projects_router",
+    "create_w6_runner_router",
+]
