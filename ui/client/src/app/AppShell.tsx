@@ -35,9 +35,11 @@ import { HostHttpError } from '~/lib/http';
 import {
   assignProjectCellCategory,
   createProjectCategory,
+  createProjectCell,
   discoverProjects,
   dissolveProjectCategory,
   extractOwnerErrorMessage,
+  initProject,
   projectHref,
   projectQueries,
   readProjectDisplay,
@@ -67,6 +69,8 @@ type ModalState =
   | { kind: 'create-cat'; parentCategoryId: string | null }
   | { kind: 'rename-cat'; category: DisplayCategory }
   | { kind: 'assign-cell'; cell: CellManifest }
+  | { kind: 'create-child-cell'; parentCell: CellManifest }
+  | { kind: 'init-project' }
   | null;
 
 function useIsCompactViewport(): boolean {
@@ -198,6 +202,19 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
   const [modalCategoryChoice, setModalCategoryChoice] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [modalSubmitting, setModalSubmitting] = useState(false);
+  const [cellName, setCellName] = useState('');
+  const [cellQuestion, setCellQuestion] = useState('');
+  const [cellPurpose, setCellPurpose] = useState('');
+  const [cellScope, setCellScope] = useState('');
+  const [cellDelivery, setCellDelivery] = useState('');
+  const [initRoot, setInitRoot] = useState('');
+  const [initName, setInitName] = useState('');
+  const [initQuestion, setInitQuestion] = useState('');
+  const [initPurpose, setInitPurpose] = useState('');
+  const [initScope, setInitScope] = useState('');
+  const [initDelivery, setInitDelivery] = useState('');
+  const [initForce, setInitForce] = useState(false);
+  const [initConfirmForce, setInitConfirmForce] = useState(false);
 
   useEffect(() => {
     if (activeProjectId) {
@@ -294,6 +311,29 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
     setModal({ kind: 'assign-cell', cell });
   }
 
+  function openCreateChildCell(parentCell: CellManifest) {
+    setCellName('');
+    setCellQuestion('');
+    setCellPurpose('');
+    setCellScope('');
+    setCellDelivery('');
+    setModalError(null);
+    setModal({ kind: 'create-child-cell', parentCell });
+  }
+
+  function openInitProject() {
+    setInitRoot('');
+    setInitName('');
+    setInitQuestion('');
+    setInitPurpose('');
+    setInitScope('');
+    setInitDelivery('');
+    setInitForce(false);
+    setInitConfirmForce(false);
+    setModalError(null);
+    setModal({ kind: 'init-project' });
+  }
+
   async function handleDissolveCategory(cid: string) {
     if (displaySource === 'local-fallback' || !activeRoot) {
       commitLocalDisplay(dissolveDisplayCategory(display, cid));
@@ -343,8 +383,80 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
 
   async function handleModalSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!modal || !activeProjectId || modalSubmitting) return;
+    if (!modal || modalSubmitting) return;
     setModalError(null);
+
+    if (modal.kind === 'init-project') {
+      const cleanRoot = initRoot.trim();
+      if (!cleanRoot) {
+        setModalError('请填写目标项目绝对路径');
+        return;
+      }
+      if (initForce && !initConfirmForce) {
+        setModalError('勾选强制初始化/合并后，请先勾选二次确认');
+        return;
+      }
+      setModalSubmitting(true);
+      try {
+        const res = await initProject({
+          root: cleanRoot,
+          name: initName.trim() || null,
+          question: initQuestion.trim() || null,
+          purpose: initPurpose.trim() || null,
+          scope: initScope.trim() || null,
+          expected_delivery: initDelivery.trim() || null,
+          force: initForce,
+          confirm_force: initConfirmForce,
+        });
+        await queryClient.invalidateQueries({ queryKey: projectQueries.discovery });
+        const createdProjectId = res.data?.project?.project_id;
+        setModal(null);
+        if (createdProjectId) {
+          navigate(projectHref(createdProjectId));
+        }
+      } catch (err) {
+        setModalError(extractOwnerErrorMessage(err, '初始化项目失败'));
+      } finally {
+        setModalSubmitting(false);
+      }
+      return;
+    }
+
+    if (modal.kind === 'create-child-cell') {
+      if (!activeRoot || !activeProjectId) return;
+      const cleanName = cellName.trim();
+      const cleanQuestion = cellQuestion.trim();
+      const cleanPurpose = cellPurpose.trim();
+      const cleanScope = cellScope.trim();
+      if (!cleanName || !cleanQuestion || !cleanPurpose || !cleanScope) {
+        setModalError('请填写子分支名称、科学问题、研究目的与研究范围');
+        return;
+      }
+      setModalSubmitting(true);
+      try {
+        const res = await createProjectCell(activeRoot, {
+          parent_cell_id: modal.parentCell.cell_id,
+          name: cleanName,
+          question: cleanQuestion,
+          purpose: cleanPurpose,
+          scope: cleanScope,
+          expected_delivery: cellDelivery.trim() || null,
+        });
+        await queryClient.invalidateQueries({ queryKey: projectQueries.graph(activeRoot) });
+        const createdCellId = res.data?.cell_id;
+        setModal(null);
+        if (createdCellId) {
+          handleSelectCell(activeProjectId, createdCellId);
+        }
+      } catch (err) {
+        setModalError(extractOwnerErrorMessage(err, '创建子分支失败'));
+      } finally {
+        setModalSubmitting(false);
+      }
+      return;
+    }
+
+    if (!activeProjectId) return;
 
     if (displaySource === 'local-fallback' || !activeRoot) {
       try {
@@ -555,6 +667,12 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
       onSelectCell={(cid) => {
         if (activeProjectId) handleSelectCell(activeProjectId, cid);
       }}
+      onCreateChildCell={openCreateChildCell}
+      onMutated={() => {
+        if (activeRoot) {
+          void queryClient.invalidateQueries({ queryKey: projectQueries.graph(activeRoot) });
+        }
+      }}
     />
   );
 
@@ -569,7 +687,10 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
         onSelectCell={(cid) => handleSelectCell(activeProject.manifest!.project_id, cid)}
       />
     ) : (
-      <ProjectIndexView onSelectProject={(id) => navigate(projectHref(id))} />
+      <ProjectIndexView
+        onSelectProject={(id) => navigate(projectHref(id))}
+        onOpenNewProject={openInitProject}
+      />
     );
 
   const splitCanvasOrIndexNode =
@@ -583,7 +704,10 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
         onSelectCell={(cid) => handleSelectCell(activeProject.manifest!.project_id, cid)}
       />
     ) : (
-      <ProjectIndexView onSelectProject={(id) => navigate(projectHref(id))} />
+      <ProjectIndexView
+        onSelectProject={(id) => navigate(projectHref(id))}
+        onOpenNewProject={openInitProject}
+      />
     );
 
   const chatNode = (
@@ -793,18 +917,127 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
         {modal && (
           <DialogContent
             title={
-              modal.kind === 'create-cat'
-                ? modal.parentCategoryId
-                  ? '新建二级展示分类'
-                  : '新建一级展示分类'
-                : modal.kind === 'rename-cat'
-                  ? '重命名展示分类'
-                  : `为「${modal.cell.name}」选择展示分类`
+              modal.kind === 'init-project'
+                ? '初始化科研项目（ProjectStore.init）'
+                : modal.kind === 'create-child-cell'
+                  ? `从「${modal.parentCell.name}」新建研究分支`
+                  : modal.kind === 'create-cat'
+                    ? modal.parentCategoryId
+                      ? '新建二级展示分类'
+                      : '新建一级展示分类'
+                    : modal.kind === 'rename-cat'
+                      ? '重命名展示分类'
+                      : `为「${modal.cell.name}」选择展示分类`
             }
-            description="展示分类仅用于界面分组收纳，不影响科研树父子归属或任何 Core/T3 状态。"
+            description={
+              modal.kind === 'init-project'
+                ? '在已授权的扫描根目录下创建新科研项目；如勾选强制初始化，需显式二次确认。'
+                : modal.kind === 'create-child-cell'
+                  ? '创建当前分支的子研究分支（Cell），由 Projects 公开接口持久化树结构与研究意图。'
+                  : '展示分类仅用于界面分组收纳，不影响科研树父子归属或任何 Core/T3 状态。'
+            }
           >
             <form onSubmit={handleModalSubmit} className="space-y-3">
-              {modal.kind === 'assign-cell' ? (
+              {modal.kind === 'init-project' ? (
+                <div className="space-y-2.5" data-testid="bh-init-project-form">
+                  <Input
+                    value={initRoot}
+                    onChange={(e) => setInitRoot(e.target.value)}
+                    placeholder="项目绝对路径（须位于扫描根内，如 /srv/research/proj-a）"
+                    aria-label="项目绝对路径"
+                    autoFocus
+                  />
+                  <Input
+                    value={initName}
+                    onChange={(e) => setInitName(e.target.value)}
+                    placeholder="项目名称"
+                    aria-label="项目名称"
+                  />
+                  <Input
+                    value={initQuestion}
+                    onChange={(e) => setInitQuestion(e.target.value)}
+                    placeholder="科学问题（question）"
+                    aria-label="科学问题"
+                  />
+                  <Input
+                    value={initPurpose}
+                    onChange={(e) => setInitPurpose(e.target.value)}
+                    placeholder="研究目的（purpose）"
+                    aria-label="研究目的"
+                  />
+                  <Input
+                    value={initScope}
+                    onChange={(e) => setInitScope(e.target.value)}
+                    placeholder="研究范围（scope）"
+                    aria-label="研究范围"
+                  />
+                  <Input
+                    value={initDelivery}
+                    onChange={(e) => setInitDelivery(e.target.value)}
+                    placeholder="预期交付（可选）"
+                    aria-label="预期交付"
+                  />
+                  <div className="space-y-1.5 rounded-[6px] border border-[var(--bh-border)] bg-[var(--bh-bg-app)] p-2.5 text-[12px]">
+                    <label className="flex cursor-pointer items-center gap-2 text-[var(--bh-text-secondary)]">
+                      <input
+                        type="checkbox"
+                        checked={initForce}
+                        onChange={(e) => {
+                          setInitForce(e.target.checked);
+                          if (!e.target.checked) setInitConfirmForce(false);
+                        }}
+                        data-testid="bh-init-force-checkbox"
+                      />
+                      <span>强制初始化 / 合并单内嵌项目（force）</span>
+                    </label>
+                    {initForce && (
+                      <label className="flex cursor-pointer items-center gap-2 pl-5 text-[var(--bh-amber)]">
+                        <input
+                          type="checkbox"
+                          checked={initConfirmForce}
+                          onChange={(e) => setInitConfirmForce(e.target.checked)}
+                          data-testid="bh-init-confirm-force-checkbox"
+                        />
+                        <span>我已确认执行 force 操作（二次确认）</span>
+                      </label>
+                    )}
+                  </div>
+                </div>
+              ) : modal.kind === 'create-child-cell' ? (
+                <div className="space-y-2.5" data-testid="bh-create-child-cell-form">
+                  <Input
+                    value={cellName}
+                    onChange={(e) => setCellName(e.target.value)}
+                    placeholder="子分支名称"
+                    aria-label="子分支名称"
+                    autoFocus
+                  />
+                  <Input
+                    value={cellQuestion}
+                    onChange={(e) => setCellQuestion(e.target.value)}
+                    placeholder="科学问题（question）"
+                    aria-label="子分支科学问题"
+                  />
+                  <Input
+                    value={cellPurpose}
+                    onChange={(e) => setCellPurpose(e.target.value)}
+                    placeholder="研究目的（purpose）"
+                    aria-label="子分支研究目的"
+                  />
+                  <Input
+                    value={cellScope}
+                    onChange={(e) => setCellScope(e.target.value)}
+                    placeholder="研究范围（scope）"
+                    aria-label="子分支研究范围"
+                  />
+                  <Input
+                    value={cellDelivery}
+                    onChange={(e) => setCellDelivery(e.target.value)}
+                    placeholder="预期交付（可选）"
+                    aria-label="子分支预期交付"
+                  />
+                </div>
+              ) : modal.kind === 'assign-cell' ? (
                 <select
                   aria-label="目标展示分类"
                   value={modalCategoryChoice}

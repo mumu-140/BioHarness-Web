@@ -80,8 +80,10 @@ const NODE_TYPES = { bhCell: memo(CellFlowNode) };
 
 export function ProjectIndexView({
   onSelectProject,
+  onOpenNewProject,
 }: {
   onSelectProject?: (projectId: string) => void;
+  onOpenNewProject?: () => void;
 }) {
   const query = useQuery({ queryKey: projectQueries.discovery, queryFn: discoverProjects });
   const projects = query.data?.projects ?? [];
@@ -104,14 +106,26 @@ export function ProjectIndexView({
               直接从科研问题进入研究分支树与画布；所有项目元数据由 Projects 公开接口提供。
             </p>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void query.refetch()}
-            aria-label="刷新科研项目"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> 刷新
-          </Button>
+          <div className="flex items-center gap-2">
+            {onOpenNewProject && (
+              <Button
+                variant="primary"
+                size="sm"
+                data-testid="bh-new-project-btn"
+                onClick={onOpenNewProject}
+              >
+                ＋ 新建项目
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void query.refetch()}
+              aria-label="刷新科研项目"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> 刷新
+            </Button>
+          </div>
         </div>
 
         {query.isFetching && (

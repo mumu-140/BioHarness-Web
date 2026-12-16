@@ -42,6 +42,8 @@ export interface RightPanelProps {
   onDissolveCategory: (catId: string) => void;
   onUnassignCell: (cellId: string) => void;
   onSelectCell: (cellId: string) => void;
+  onCreateChildCell?: (parentCell: CellManifest) => void;
+  onMutated?: () => void;
 }
 
 export default function RightPanel({
@@ -56,6 +58,8 @@ export default function RightPanel({
   onDissolveCategory,
   onUnassignCell,
   onSelectCell,
+  onCreateChildCell,
+  onMutated,
 }: RightPanelProps) {
   const [tab, setTab] = useState<'live' | 'files' | 'tools' | 'devices'>('live');
   const [devices, setDevices] = useState<DeviceLabel[]>(() => readLocalDeviceLabels());
@@ -132,7 +136,12 @@ export default function RightPanel({
               onSelectCell={onSelectCell}
             />
           ) : projectRoot && activeCell ? (
-            <CellPanel root={projectRoot} cell={activeCell} />
+            <CellPanel
+              root={projectRoot}
+              cell={activeCell}
+              onCreateChildCell={onCreateChildCell}
+              onMutated={onMutated}
+            />
           ) : (
             <div className="rounded-[8px] border border-[var(--bh-border)] bg-[var(--bh-bg-panel)] p-4 text-[13px] text-[var(--bh-text-secondary)]">
               在左侧选择科研项目与研究分支后，此处展示长期分支目标、最新交接、记录引用与所有者原始警告。
