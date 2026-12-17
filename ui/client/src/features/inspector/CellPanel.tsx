@@ -11,12 +11,11 @@ import type { DisplayCategory, ProjectDisplayState } from '~/lib/categories';
 import type { CellManifest, RecordRef } from '~/lib/projects';
 import {
   extractOwnerErrorMessage,
-  linkProjectRequest,
   projectQueries,
   readCellEntry,
   readCoreRequestNow,
-  readProjectOperation,
   readRecord,
+  reconcilePendingRequestLink,
   saveProjectRecord,
   setProjectCapabilityRefs,
 } from '~/lib/projects';
@@ -267,9 +266,7 @@ function CoreRequestItem({
     setReconcileNotice(null);
     setReconciling(true);
     try {
-      const opInfo = await readProjectOperation(root, trimmedOp);
-      const opStatus = opInfo.data?.status ?? 'UNKNOWN';
-      await linkProjectRequest(root, cellId, requestId, trimmedOp);
+      const { opStatus } = await reconcilePendingRequestLink(root, cellId, requestId, trimmedOp);
       setReconcileNotice(`已按原始 op_id 核对并补登记（原操作状态：${opStatus}）`);
       await query.refetch();
       onReconciled?.();

@@ -443,6 +443,35 @@ export const readProjectOperation = (
     ownerProjectPath(root, `operations/${encodeURIComponent(opId)}`),
   );
 
+export interface ReconcilePendingRequestResult {
+  opStatus: string;
+  cell: CellManifest;
+}
+
+/**
+ * Canonical LINK_PENDING reconciliation helper shared by CellPanel and ChatBanners.
+ * Inspects the original operation state first, then links the request using the exact same `op_id`.
+ * Never re-sends `science_begin` or invents a new `op_id`.
+ */
+export async function reconcilePendingRequestLink(
+  root: string,
+  cellId: string,
+  requestId: string,
+  opId: string,
+): Promise<ReconcilePendingRequestResult> {
+  const trimmedOp = opId.trim();
+  if (!trimmedOp) {
+    throw new Error('请提供原始 link op_id（UUID）后再核对补登记');
+  }
+  const opInfo = await readProjectOperation(root, trimmedOp);
+  const opStatus = opInfo.data?.status ?? 'UNKNOWN';
+  const linked = await linkProjectRequest(root, cellId, requestId, trimmedOp);
+  return {
+    opStatus,
+    cell: linked.data,
+  };
+}
+
 export const checkProjectHealth = (
   root: string,
   deep = false,

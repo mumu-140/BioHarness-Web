@@ -1,11 +1,19 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import { Badge, Button, Spinner } from '~/components/ui/primitives';
-import type { CellManifest } from '~/lib/projects';
+import {
+  extractOwnerErrorMessage,
+  projectQueries,
+  readCoreRequestNow,
+  reconcilePendingRequestLink,
+  type CellManifest,
+} from '~/lib/projects';
 import type { OwnerHealthState, RunnerInfoData } from '~/lib/resourcePanel';
 import type { ContinueRunInput, StartRunInput } from '~/lib/runner';
 import type { RunnerSessionState } from '~/lib/runnerReducer';
 import { useRunnerSession, type UseRunnerSessionOptions } from '~/lib/useRunnerSession';
+import ChatBanners, { extractCoreHitlState } from './ChatBanners';
 import ChatComposer from './ChatComposer';
 import ChatMessageList from './ChatMessageList';
 
@@ -42,6 +50,8 @@ export default function ChatWorkbench({
   bannerSlot,
   subscribeImpl,
 }: ChatWorkbenchProps) {
+  const queryClient = useQueryClient();
+
   // Normalize `/c/new` route sentinel so we never fetch `/conversations/new/ledger`.
   const normalizedConversationId =
     conversationId && conversationId !== 'new' ? conversationId : null;
@@ -53,6 +63,68 @@ export default function ChatWorkbench({
     enabled: runnerState === 'connected',
     subscribeImpl,
   });
+
+  const [stagedDraft, setStagedDraft] = useState<{ nonce: number; text: string } | null>(null);
+  const [focusNonce, setFocusNonce] = useState(0);
+  const [dismissedRunnerErrorSeq, setDismissedRunnerErrorSeq] = useState<number | null>(null);
+  const [reconciledLinkSeq, setReconciledLinkSeq] = useState<number | null>(null);
+  const [reconcilingLink, setReconcilingLink] = useState(false);
+  const [reconcileError, setReconcileError] = useState<string | null>(null);
+  const [reconcileSuccess, setReconcileSuccess] = useState<string | null>(null);
+
+  // Reset per-conversation local banner UI states on conversation switch.
+  useEffect(() => {
+    setDismissedRunnerErrorSeq(null);
+    setReconciledLinkSeq(null);
+    setReconcileError(null);
+    setReconcileSuccess(null);
+  }, [session.state.conversationId]);
+
+  const resolvedRoot = session.state.projectRoot ?? projectRoot;
+  const resolvedCellId = session.state.cellId ?? cell?.cell_id ?? null;
+  const resolvedRequestId = session.state.requestId;
+
+  const isLinkPendingReconciled = Boolean(
+    session.state.alerts.linkPending &&
+      reconciledLinkSeq === session.state.alerts.linkPending.seq,
+  );
+
+  const effectiveBannerState = useMemo<RunnerSessionState>(() => {
+    if (!isLinkPendingReconciled) {
+      return session.state;
+    }
+    return {
+      ...session.state,
+      alerts: {
+        ...session.state.alerts,
+        linkPending: null,
+      },
+    };
+  }, [isLinkPendingReconciled, session.state]);
+
+  // G64-safe Core `now` query for HITL banners:
+  // only query when an explicit requestId exists AND LINK_PENDING is not active.
+  const coreNowQuery = useQuery({
+    queryKey:
+      resolvedRoot && resolvedRequestId
+        ? projectQueries.requestNow(resolvedRoot, resolvedRequestId)
+        : ['bh-core', 'now', 'none', 'none'],
+    queryFn: ({ signal }) => readCoreRequestNow(resolvedRoot!, resolvedRequestId!, signal),
+    enabled: Boolean(
+      runnerState === 'connected' &&
+        resolvedRoot &&
+        resolvedRequestId &&
+        !effectiveBannerState.alerts.linkPending,
+    ),
+  });
+
+  const coreHitl = useMemo(
+    () =>
+      coreNowQuery.data?.ok === true
+        ? extractCoreHitlState(coreNowQuery.data.data)
+        : null,
+    [coreNowQuery.data],
+  );
 
   const routes = runnerInfo?.routes ?? [];
   const enabledCaps = Object.entries(runnerInfo?.capabilities ?? {})
@@ -93,10 +165,62 @@ export default function ChatWorkbench({
   const handleNewConversation = useCallback(() => {
     // Switching away closes only the browser SSE reader; never interrupts a remote Receptor run.
     session.resetSession();
+    setReconciledLinkSeq(null);
+    setReconcileError(null);
+    setReconcileSuccess(null);
+    setDismissedRunnerErrorSeq(null);
     onNewConversation?.();
   }, [onNewConversation, session]);
 
-  const renderedBanners =
+  const handleStageDraft = useCallback((text: string) => {
+    setStagedDraft((prev) => ({ nonce: (prev?.nonce ?? 0) + 1, text }));
+  }, []);
+
+  const handleFocusComposer = useCallback(() => {
+    setFocusNonce((n) => n + 1);
+  }, []);
+
+  const handleReconcileLinkPending = useCallback(
+    async (requestId: string, opId: string) => {
+      if (!resolvedRoot || !resolvedCellId || reconcilingLink) return;
+      setReconcileError(null);
+      setReconcileSuccess(null);
+      setReconcilingLink(true);
+      try {
+        const { opStatus } = await reconcilePendingRequestLink(
+          resolvedRoot,
+          resolvedCellId,
+          requestId,
+          opId,
+        );
+        setReconciledLinkSeq(session.state.alerts.linkPending?.seq ?? null);
+        setReconcileSuccess(`已按原始 op_id 核对并补登记（原操作状态：${opStatus}）`);
+        void queryClient.invalidateQueries({ queryKey: projectQueries.graph(resolvedRoot) });
+        void queryClient.invalidateQueries({
+          queryKey: projectQueries.enter(resolvedRoot, resolvedCellId),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: projectQueries.requestOwner(resolvedRoot, requestId),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: projectQueries.requestNow(resolvedRoot, requestId),
+        });
+      } catch (err) {
+        setReconcileError(extractOwnerErrorMessage(err, 'LINK_PENDING 补登记对账失败'));
+      } finally {
+        setReconcilingLink(false);
+      }
+    },
+    [
+      queryClient,
+      reconcilingLink,
+      resolvedCellId,
+      resolvedRoot,
+      session.state.alerts.linkPending?.seq,
+    ],
+  );
+
+  const renderedBannerSlot =
     typeof bannerSlot === 'function' ? bannerSlot(session.state) : bannerSlot ?? null;
 
   const streamBadge =
@@ -169,56 +293,67 @@ export default function ChatWorkbench({
         </div>
       </header>
 
-      {/* Extension slot for W6-D domain banners + inline action/stream errors */}
-      {(renderedBanners || session.actionError || session.state.streamError) && (
-        <div className="mx-auto w-full max-w-[820px] space-y-2 px-5 pt-3">
-          {renderedBanners}
-          {session.actionError && (
-            <div
-              role="alert"
-              data-testid="bh-chat-action-error"
-              className="flex items-start justify-between gap-2 rounded-[6px] border border-[var(--bh-red)] bg-[var(--bh-red-soft)] px-3 py-2 text-[12.5px] text-[var(--bh-text-primary)]"
+      {/* Slice W6-D domain banners + optional extension bannerSlot + inline action/stream errors */}
+      <div className="mx-auto w-full max-w-[820px] space-y-2 px-5 pt-3 empty:hidden">
+        <ChatBanners
+          state={effectiveBannerState}
+          coreHitl={coreHitl}
+          canReconcileLinkPending={Boolean(resolvedRoot && resolvedCellId)}
+          reconcilingLinkPending={reconcilingLink}
+          reconcileError={reconcileError}
+          reconcileSuccess={reconcileSuccess}
+          dismissedRunnerErrorSeq={dismissedRunnerErrorSeq}
+          onReconcileLinkPending={(rid, opId) => void handleReconcileLinkPending(rid, opId)}
+          onStageDraft={handleStageDraft}
+          onFocusComposer={handleFocusComposer}
+          onDismissRunnerError={setDismissedRunnerErrorSeq}
+        />
+        {renderedBannerSlot}
+        {session.actionError && (
+          <div
+            role="alert"
+            data-testid="bh-chat-action-error"
+            className="flex items-start justify-between gap-2 rounded-[6px] border border-[var(--bh-red)] bg-[var(--bh-red-soft)] px-3 py-2 text-[12.5px] text-[var(--bh-text-primary)]"
+          >
+            <span className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--bh-red)]" />
+              <span className="break-words">{session.actionError.message}</span>
+            </span>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="关闭错误提示"
+              onClick={session.clearActionError}
             >
-              <span className="flex items-start gap-2 min-w-0">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--bh-red)]" />
-                <span className="break-words">{session.actionError.message}</span>
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        )}
+        {session.state.streamError && (
+          <div
+            role="alert"
+            data-testid="bh-chat-stream-error"
+            className="flex items-start justify-between gap-2 rounded-[6px] border border-[var(--bh-red)] bg-[var(--bh-red-soft)] px-3 py-2 text-[12.5px] text-[var(--bh-text-primary)]"
+          >
+            <span className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--bh-red)]" />
+              <span className="break-words">
+                {session.state.streamError.code
+                  ? `[${session.state.streamError.code}] `
+                  : ''}
+                {session.state.streamError.message}
               </span>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="关闭错误提示"
-                onClick={session.clearActionError}
-              >
-                <X className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          )}
-          {session.state.streamError && (
-            <div
-              role="alert"
-              data-testid="bh-chat-stream-error"
-              className="flex items-start justify-between gap-2 rounded-[6px] border border-[var(--bh-red)] bg-[var(--bh-red-soft)] px-3 py-2 text-[12.5px] text-[var(--bh-text-primary)]"
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void session.refreshLedger()}
             >
-              <span className="flex items-start gap-2 min-w-0">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--bh-red)]" />
-                <span className="break-words">
-                  {session.state.streamError.code
-                    ? `[${session.state.streamError.code}] `
-                    : ''}
-                  {session.state.streamError.message}
-                </span>
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void session.refreshLedger()}
-              >
-                重新同步账本
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+              重新同步账本
+            </Button>
+          </div>
+        )}
+      </div>
 
       {hasSessionContent ? (
         <ChatMessageList state={session.state} />
@@ -324,6 +459,8 @@ export default function ChatWorkbench({
         hasPreviousRun={Boolean(session.state.latestRunId)}
         cancelRequested={session.state.cancelRequested}
         isSubmitting={session.isSubmitting}
+        stagedDraft={stagedDraft}
+        focusNonce={focusNonce}
         onStartRun={handleStartRun}
         onContinueRun={handleContinueRun}
         onInterruptRun={session.interruptRun}
