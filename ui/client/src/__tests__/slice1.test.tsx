@@ -507,8 +507,7 @@ describe('Slice 1: WorkspaceSidebar Popover Filters & W2.1 Read-Only Conversatio
           selectedCategoryId={null}
           display={state}
           workspaceName="demo-ws"
-          runtimeEnabled={false}
-          {...noopCallbacks}
+                    {...noopCallbacks}
         />
       </QueryClientProvider>,
     );
@@ -563,8 +562,7 @@ describe('Slice 1: WorkspaceSidebar Popover Filters & W2.1 Read-Only Conversatio
           selectedCategoryId={null}
           display={emptyProjectDisplay('proj-alpha')}
           workspaceName="demo-ws"
-          runtimeEnabled={false}
-          {...noopCallbacks}
+                    {...noopCallbacks}
         />
       </QueryClientProvider>,
     );
@@ -574,31 +572,28 @@ describe('Slice 1: WorkspaceSidebar Popover Filters & W2.1 Read-Only Conversatio
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  test('reads /api/workspaces/{workspace}/conversations and renders bh-convo-item-* only when runtime is enabled', async () => {
-    const onSelectConversation = jest.fn();
+  test('retires legacy /api/workspaces/{workspace}/conversations polling and never renders bh-convo-item-*', async () => {
     const fetchMock = jest.fn(async (url: string) => {
-      if (url === '/api/workspaces/demo-ws/conversations') {
+      if (url === '/api/meta') {
         return {
           ok: true,
           status: 200,
-          json: async () => [
-            {
-              id: 'conv-1',
-              workspace: 'demo-ws',
-              request_id: 'sci-101',
-              created_at: '2026-12-14T01:00:00Z',
-              updated_at: '2026-12-14T02:00:00Z',
-              first_message: 'Inspect PlantGrowth ANOVA',
-            },
-            {
-              id: 'conv-2',
-              workspace: 'demo-ws',
-              request_id: null,
-              created_at: '2026-12-14T03:00:00Z',
-              updated_at: '2026-12-14T03:00:00Z',
-              first_message: null,
-            },
-          ],
+          json: async () => ({
+            service: 'bioharness-web',
+            workspaces: ['demo-ws'],
+            runtime: { enabled: false },
+          }),
+        };
+      }
+      if (url === '/api/projects') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { projects: [], scan_errors: {} },
+            source: { owner: 'bioharness-projects', interface: 'discover' },
+            observed_at: '2026-12-15T00:00:00Z',
+          }),
         };
       }
       return { ok: false, status: 404, json: async () => ({}) };
@@ -607,35 +602,24 @@ describe('Slice 1: WorkspaceSidebar Popover Filters & W2.1 Read-Only Conversatio
 
     render(
       <QueryClientProvider client={makeQueryClient()}>
-        <WorkspaceSidebar
-          discovery={discovery}
-          activeProjectId="proj-alpha"
-          activeGraph={activeGraph}
-          activeCellId="c-entry"
-          selectedCategoryId={null}
-          display={emptyProjectDisplay('proj-alpha')}
-          workspaceName="demo-ws"
-          runtimeEnabled
-          activeConversationId="conv-1"
-          onSelectConversation={onSelectConversation}
-          {...noopCallbacks}
-        />
+        <ThemeProvider>
+          <AuthProvider>
+            <MemoryRouter initialEntries={['/c/new']}>
+              <Routes>
+                <Route path="/c/:conversationId" element={<AppShell initialMode="chat" />} />
+                <Route path="*" element={<AppShell initialMode="chat" />} />
+              </Routes>
+            </MemoryRouter>
+          </AuthProvider>
+        </ThemeProvider>
       </QueryClientProvider>,
     );
 
-    expect(screen.queryByTestId('bh-chat-runner-unavailable')).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByTestId('bh-convo-item-conv-1')).toHaveTextContent('Inspect PlantGrowth ANOVA');
-      expect(screen.getByTestId('bh-convo-item-conv-2')).toHaveTextContent('未命名会话');
+      expect(screen.getByTestId('bh-chat-runner-unavailable')).toBeInTheDocument();
     });
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/workspaces/demo-ws/conversations',
-      expect.objectContaining({ method: 'GET' }),
-    );
-    expect(screen.getByTestId('bh-convo-item-conv-1')).toHaveAttribute('aria-current', 'page');
-
-    fireEvent.click(screen.getByTestId('bh-convo-item-conv-2'));
-    expect(onSelectConversation).toHaveBeenCalledWith('conv-2');
+    expect(screen.queryByTestId(/^bh-convo-item-/)).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/conversations'))).toBe(false);
   });
 
   test('keeps bh-chat-runner-unavailable when runtime is enabled but workspace is missing, and exposes Tooltip on icon buttons', async () => {
@@ -652,8 +636,7 @@ describe('Slice 1: WorkspaceSidebar Popover Filters & W2.1 Read-Only Conversatio
           selectedCategoryId={null}
           display={emptyProjectDisplay('proj-alpha')}
           workspaceName={null}
-          runtimeEnabled
-          {...noopCallbacks}
+                    {...noopCallbacks}
         />
       </QueryClientProvider>,
     );
