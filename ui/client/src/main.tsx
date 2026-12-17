@@ -6,6 +6,7 @@ import { router } from '~/app/router';
 import { AuthProvider } from '~/lib/auth';
 import { ThemeProvider } from '~/lib/theme';
 import '~/styles/tokens.css';
+import 'katex/dist/katex.min.css';
 
 const queryClient = new QueryClient({
   defaultOptions: {
