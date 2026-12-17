@@ -337,6 +337,19 @@ describe('W6-C ChatWorkbench interactive wiring', () => {
           data: { run_id: 'run-res-1', cancel_requested: true, state: 'cancellation_requested' },
         });
       }
+      if (url.startsWith('/api/requests/sci-res-1')) {
+        return jsonResponse({
+          source: { owner: 'bioharness-core', interface: 'bioharness-host now' },
+          root: '/srv/private/research/demo',
+          request_id: 'sci-res-1',
+          owner_cell_id: 'cell-entry-1',
+          observed_at: '2026-12-17T02:00:01Z',
+          ok: true,
+          data: { phase: 'NEEDS_PLAN', action: 'SUBMIT_PLAN' },
+          error: null,
+          content_sha256: 'd'.repeat(64),
+        });
+      }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     }) as unknown as typeof window.fetch;
 
@@ -500,6 +513,19 @@ describe('W6-C ChatWorkbench interactive wiring', () => {
           'X-BH-Source-SHA256': sha,
           'X-BH-Next-Offset': '15',
           'X-BH-Complete': 'true',
+        });
+      }
+      if (url.startsWith('/api/requests/sci-src')) {
+        return jsonResponse({
+          source: { owner: 'bioharness-core', interface: 'bioharness-host now' },
+          root: '/srv/private/research/demo',
+          request_id: 'sci-src',
+          owner_cell_id: 'cell-entry-1',
+          observed_at: '2026-12-17T02:00:01Z',
+          ok: true,
+          data: { phase: 'EXECUTING', action: 'SUBMIT_STEP' },
+          error: null,
+          content_sha256: 'e'.repeat(64),
         });
       }
       throw new Error(`Unexpected fetch: ${url}`);
