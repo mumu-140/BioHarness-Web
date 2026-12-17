@@ -5,7 +5,14 @@
  * primitives; preserves IME composition guard (`isComposing`) and explicit cancel semantics
  * from `7fe33e5:BioHarnessComposer.tsx`.
  */
-import React, { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import TextareaAutosize from 'react-textarea-autosize';
 import {
   Bot,
@@ -55,6 +62,10 @@ export interface ChatComposerProps {
   hasPreviousRun: boolean;
   cancelRequested: boolean;
   isSubmitting: boolean;
+  /** Optional staged text (e.g. `确认主线 A1`) inserted by banners; never auto-submits. */
+  stagedDraft?: { nonce: number; text: string } | null;
+  /** Incrementing nonce requesting focus on the composer textarea. */
+  focusNonce?: number;
   onStartRun: (input: StartRunInput) => Promise<unknown>;
   onContinueRun: (input: ContinueRunInput) => Promise<unknown>;
   onInterruptRun: () => Promise<void>;
@@ -73,6 +84,8 @@ export default function ChatComposer({
   hasPreviousRun,
   cancelRequested,
   isSubmitting,
+  stagedDraft = null,
+  focusNonce = 0,
   onStartRun,
   onContinueRun,
   onInterruptRun,
@@ -81,6 +94,7 @@ export default function ChatComposer({
   const isContinuation = Boolean(activeConversationId && hasPreviousRun);
   const isRunning = Boolean(activeRunId);
 
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [draft, setDraft] = useState('');
   const [selectedMode, setSelectedMode] = useState<RunnerMode>(() =>
     hasResearchScope ? 'research' : 'chat',
@@ -105,6 +119,19 @@ export default function ChatComposer({
       setSelectedRoute(validRouteNames[0]);
     }
   }, [validRouteNames, selectedRoute]);
+
+  // Stage text requested by a domain banner (e.g. `确认主线 A1`) and focus without auto-submitting.
+  useEffect(() => {
+    if (!stagedDraft) return;
+    setDraft(stagedDraft.text);
+    textareaRef.current?.focus();
+  }, [stagedDraft]);
+
+  useEffect(() => {
+    if (focusNonce > 0) {
+      textareaRef.current?.focus();
+    }
+  }, [focusNonce]);
 
   const effectiveMode: RunnerMode =
     isContinuation && (conversationMode === 'chat' || conversationMode === 'research')
@@ -221,6 +248,7 @@ export default function ChatComposer({
         )}
 
         <TextareaAutosize
+          ref={textareaRef}
           data-testid="bh-composer-textarea"
           minRows={2}
           maxRows={8}
