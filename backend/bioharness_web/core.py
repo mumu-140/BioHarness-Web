@@ -13,7 +13,7 @@ from typing import Any
 
 from . import mcp_tools, module_bindings
 from .cli import CliRunner, ToolError
-from .provider import ToolSpec
+from .mcp_tools import ToolSpec
 from .settings import Settings, Workspace
 
 log = logging.getLogger(__name__)

@@ -19,9 +19,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .cli import ToolError
 from .settings import HubEndpoint, Settings, Workspace
 
-if TYPE_CHECKING:
-    from .ledger import Ledger
-
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
 Revision = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
 
@@ -351,7 +348,7 @@ async def read_core_config(endpoint: HubEndpoint, timeout: float | None = None) 
 
 def catalog_snapshot(
     view: ManagerView, cli_plan: CliPlan | None,
-    ledger: Ledger | None, workspace_id: str,
+    ledger: Any, workspace_id: str,
 ) -> dict:
     """Manager-authoritative, browser-safe module directory.
 
@@ -479,7 +476,7 @@ async def resolve_cli(settings: Settings, workspace: Workspace, module: str,
     return await asyncio.to_thread(matches[0].verified_argv)
 
 
-def project(view: ManagerView, ledger: Ledger | None, workspace_id: str) -> dict:
+def project(view: ManagerView, ledger: Any, workspace_id: str) -> dict:
     """Do not infer usage from a tool name or current release directory."""
     releases = {r.id: r for r in view.installations}
     rows = []
@@ -492,8 +489,7 @@ def project(view: ManagerView, ledger: Ledger | None, workspace_id: str) -> dict
             instance_id=b.instance_id, revision=r.revision, authority_node=b.authority_node)
         # The current exact-generation counter observes successful MCP
         # results, not independent local CLI/Advisor invocations.
-        count = (ledger.binding_use_count(workspace_id, identity.model_dump())
-                 if ledger is not None and b.tools and "mcp" in b.contributions else None)
+        count = None
         rows.append({**r.model_dump(), **b.model_dump(), "declared": True,
             "installed": None if r.installed == "unknown" else r.installed,
             "callable": (False if b.tools and not b.enabled else
