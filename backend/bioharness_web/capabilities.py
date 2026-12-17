@@ -18,7 +18,6 @@ from typing import Any
 from . import domain_modules, mcp_tools, module_bindings
 from .cli import CliRunner, ToolError
 from .core import core_config_args
-from .ledger import Ledger
 from .settings import HubEndpoint, Settings, Workspace
 from .sources import CORE_STATE_DIRECTORIES, Sources, path_redactor
 
@@ -393,7 +392,7 @@ async def build_capabilities_snapshot(
     settings: Settings,
     sources: Sources,
     runner: CliRunner,
-    ledger: Ledger | None,
+    ledger: Any,
     workspace_id: str,
     scope_id: str | None = None,
     request_id: str | None = None,
@@ -444,8 +443,8 @@ async def build_capabilities_snapshot(
         except ToolError:
             pass
 
-    # 3. Observed actual usage in Web SQLite ledger
-    observed = ledger.observed_module_usage(workspace_id) if ledger is not None else {
+    # 3. Web no longer maintains a local SQLite technical ledger
+    observed = {
         "servers": {}, "tools": {}, "total_tool_calls": 0,
     }
 
@@ -634,7 +633,7 @@ async def build_diagnostics_report(
     settings: Settings,
     sources: Sources,
     runner: CliRunner,
-    ledger: Ledger | None,
+    ledger: Any,
     workspace_id: str,
 ) -> dict[str, Any]:
     """Redacted operational & security posture report suitable for Settings → Diagnostics export."""

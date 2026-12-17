@@ -41,11 +41,15 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from bioharness_web.app import create_app
-from bioharness_web.provider import ModelClient
 from bioharness_web.settings import ModelSettings, Settings, Workspace
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+class ModelClient:
+    def __init__(self, settings):
+        self.settings = settings
 
 
 def reference_from_question(question: str) -> dict:

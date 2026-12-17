@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 import json
 from typing import Any, Sequence
 
@@ -18,10 +19,20 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.client.stdio import StdioServerParameters
 
 from .cli import ToolError, _child_env
-from .provider import ToolSpec
 from .settings import HubEndpoint
 
 MAX_RESULT_CHARS = 60_000
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    schema: dict[str, Any]
+    # MCP readOnlyHint is advisory, not proof; delegation ALSO requires a pinned
+    # admin-reviewed server/name/contract fingerprint. Missing annotations fail closed.
+    read_only_hint: bool = False
+    destructive_hint: bool = False
 
 
 def _parameters(argv: Sequence[str], env_passthrough: Sequence[str], cwd: str | None) -> StdioServerParameters:

@@ -8,7 +8,6 @@
  *   (`bh-chat-runner-unavailable`) when runtime is disabled, never fabricating conversations.
  */
 import React, { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronRight,
@@ -60,7 +59,6 @@ export interface WorkspaceSidebarProps {
   display: ProjectDisplayState;
   displaySource?: 'owner' | 'local-fallback';
   workspaceName?: string | null;
-  runtimeEnabled?: boolean;
   runnerState?: OwnerHealthState;
   activeConversationId?: string | null;
   onSelectProject: (project: ProjectSummary) => void;
@@ -83,7 +81,6 @@ export default function WorkspaceSidebar({
   display,
   displaySource = 'owner',
   workspaceName = null,
-  runtimeEnabled = false,
   runnerState = 'unconfigured',
   activeConversationId = null,
   onSelectProject,
@@ -108,26 +105,8 @@ export default function WorkspaceSidebar({
   const hasStructuredFilter = projectFilter !== 'all' || cellFilter !== 'all';
   const hasAnyFilter = hasStructuredFilter || q.length > 0;
 
-  const canReadConversations = runtimeEnabled === true && Boolean(workspaceName);
-  const conversationsQuery = useQuery({
-    queryKey: ['bh-workspace-conversations', workspaceName ?? ''],
-    queryFn: () => fetchWorkspaceConversations(workspaceName!),
-    enabled: canReadConversations,
-  });
+  const canReadConversations = false;
 
-  const filteredConversations = useMemo(() => {
-    const items = Array.isArray(conversationsQuery.data) ? conversationsQuery.data : [];
-    return items
-      .filter((convo) => {
-        if (!q) return true;
-        const title = (convo.first_message ?? convo.id).toLowerCase();
-        const reqId = (convo.request_id ?? '').toLowerCase();
-        return title.includes(q) || reqId.includes(q);
-      })
-      .sort((a, b) =>
-        (b.updated_at ?? b.created_at ?? '').localeCompare(a.updated_at ?? a.created_at ?? ''),
-      );
-  }, [conversationsQuery.data, q]);
 
   const assignmentMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -770,68 +749,20 @@ export default function WorkspaceSidebar({
           <div className="mb-1.5 flex items-center justify-between px-1.5 text-[12.5px] font-semibold text-[var(--bh-text-secondary)]">
             <span>研究会话</span>
             <Badge tone={canReadConversations ? 'accent' : runnerState === 'connected' ? 'accent' : 'muted'}>
-              {canReadConversations
-                ? `只读 · ${filteredConversations.length}`
-                : runnerState === 'connected'
+              {runnerState === 'connected'
                   ? 'Receptor 已在线'
                   : 'Receptor 未启动'}
             </Badge>
           </div>
 
-          {!canReadConversations ? (
-            <div
+          <div
               data-testid="bh-chat-runner-unavailable"
               className="rounded-[6px] border border-[var(--bh-border)] bg-[var(--bh-bg-panel)] p-2.5 text-[12.5px] leading-relaxed text-[var(--bh-text-secondary)]"
             >
               {runnerState === 'connected'
-                ? 'Receptor 已连接，会话历史只读通道将在后续版本开放；当前不在前端伪造对话记录。'
+                ? 'Receptor 已连接，会话账本由 Receptor 托管；当前不在前端伪造会话列表。'
                 : 'Receptor 尚未配置或未启动，暂无实时研究会话；当前不在前端伪造对话记录。'}
-            </div>
-          ) : conversationsQuery.isLoading ? (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-[6px] border border-[var(--bh-border)] bg-[var(--bh-bg-panel)] px-2.5 py-2 text-[12px] text-[var(--bh-text-muted)]"
-            >
-              <Spinner className="h-3.5 w-3.5" /> 正在读取会话列表…
-            </div>
-          ) : conversationsQuery.isError ? (
-            <p
-              role="alert"
-              className="rounded-[6px] border border-[var(--bh-amber)]/35 bg-[var(--bh-amber-soft)] p-2.5 text-[12px] text-[var(--bh-amber)]"
-            >
-              会话只读接口暂不可达，未缓存或伪造会话记录。
-            </p>
-          ) : filteredConversations.length === 0 ? (
-            <p className="rounded-[6px] border border-[var(--bh-border)] bg-[var(--bh-bg-panel)] px-2.5 py-2 text-[12px] text-[var(--bh-text-muted)]">
-              {q ? '无匹配会话。' : '当前工作区暂无已记录会话。'}
-            </p>
-          ) : (
-            <div className="space-y-0.5">
-              {filteredConversations.map((convo) => {
-                const isActive = activeConversationId === convo.id;
-                return (
-                  <button
-                    key={convo.id}
-                    type="button"
-                    data-testid={`bh-convo-item-${convo.id}`}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => onSelectConversation?.(convo.id)}
-                    className={cn(
-                      'flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-left text-[13px] transition-colors duration-150 hover:bg-[var(--bh-bg-hover)]',
-                      isActive
-                        ? 'bg-[var(--bh-bg-active)] font-semibold text-[var(--bh-text-primary)]'
-                        : 'text-[var(--bh-text-secondary)]',
-                    )}
-                  >
-                    <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--bh-text-muted)]" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {convo.first_message?.trim() || '未命名会话'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </aside>

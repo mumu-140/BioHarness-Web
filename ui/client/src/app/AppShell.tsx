@@ -166,7 +166,6 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
   });
 
   const workspaceName = meta?.workspaces?.[0] ?? null;
-  const runtimeEnabled = meta?.runtime?.enabled === true;
 
   const runnerQuery = useQuery({
     queryKey: ['bh-runner-info'],
@@ -670,7 +669,6 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
       display={display}
       displaySource={displaySource}
       workspaceName={workspaceName}
-      runtimeEnabled={runtimeEnabled}
       runnerState={runnerHealthState}
       activeConversationId={activeConversationId}
       onSelectProject={handleSelectProject}

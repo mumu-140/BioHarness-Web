@@ -16,16 +16,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import capabilities, domain_modules, evidence, inputs, subagents
-from .project_directories import ProjectDirectories, DirectoryError
+from . import capabilities, domain_modules, evidence, inputs
 from . import module_bindings
 from .cli import ToolError
-from .model_config import ModelConfigStore
-from .runtime import Runtime, RuntimeRefusal, run_strategies
 from .settings import CHAT_ROUTE, ModelSettings, Settings
 from .sources import (GOVERNANCE, SelectorError, Sources, UnknownWorkspace, source_error,
                       normalize_selector, path_redactor)
-from .stream import conversation_stream, version_stream
+from .stream import version_stream
 
 
 def _http_error(error: Exception) -> HTTPException:
@@ -204,313 +201,11 @@ def _public(conversation: dict) -> dict:
     return {key: value for key, value in conversation.items() if key != "native_session"}
 
 
-def _refusal(error: RuntimeRefusal) -> HTTPException:
-    return HTTPException(error.status, {"origin": "web", "code": error.code, "message": error.message})
-
-
-def create_runtime_router(
-    runtime: Runtime, settings: Settings, model_store: ModelConfigStore | None = None
-) -> APIRouter:
-    """Conversations and runs of the native runtime. A run lives in the backend; these
-    routes start it, watch it and ask for its cancellation."""
-    router = APIRouter(prefix="/api/workspaces/{workspace_id}/conversations",
-                       dependencies=[Depends(_no_store)])
-
-    def workspace_exists(workspace_id: str) -> None:
-        if workspace_id == CHAT_ROUTE and settings.scratch_root is not None:
-            return
-        if workspace_id not in settings.workspaces:
-            raise HTTPException(404, {"origin": "web", "code": "WORKSPACE_UNKNOWN",
-                                      "message": "unknown workspace"})
-
-    def resolve_subagents(options: RunSubagents | None, parent_override: ModelSettings | None) -> dict[str, Any]:
-        saved_limits = {"subagent_limits": model_store.subagent_limits()} if model_store is not None else {}
-        if options is None:
-            return saved_limits
-        try:
-            runtime.check_subagent_mode(options.mode)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
-        if options.mode == "off":
-            if (options.model_override is not None or options.reasoning_effort != "inherit"
-                    or options.preferred_role_ids):
-                raise HTTPException(422, {"origin": "web", "code": "SUBAGENT_OPTIONS_WHILE_OFF",
-                                          "message": "Select on or auto before setting a subagent model or effort."})
-            return saved_limits
-        effort = options.reasoning_effort
-        resolved: dict[str, Any] = {
-            "subagent_mode": options.mode, "subagent_effort": effort,
-            "subagent_role_presets": tuple(dict.fromkeys(options.preferred_role_ids)),
-        }
-        if model_store is not None:
-            resolved["subagent_limits"] = model_store.subagent_limits()
-        if options.model_override is not None:
-            if model_store is None:
-                raise HTTPException(422, {"origin": "web", "code": "MODEL_OVERRIDE_UNAVAILABLE",
-                                          "message": "This runtime does not support per-run model selection."})
-            override = options.model_override
-            resolved["subagent_model_override"] = model_store.resolve_model_override(override.provider_id, override.model)
-            resolved["subagent_provider_id"] = override.provider_id.strip()
-        child_settings = resolved.get("subagent_model_override") or parent_override or runtime.model.settings
-        try:
-            runtime.check_subagent_effort(effort, child_settings)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
-        return resolved
-
-    @router.get("")
-    def list_conversations(workspace_id: str):
-        workspace_exists(workspace_id)
-        return [_public(item) for item in runtime.ledger.conversations(workspace_id)]
-
-    @router.post("", status_code=201)
-    async def new_conversation(workspace_id: str, body: NewConversation):
-        workspace_exists(workspace_id)
-        chat = workspace_id == CHAT_ROUTE
-        if chat and (body.request_id or body.scope or body.attachments):
-            raise HTTPException(422, {"origin": "web", "code": "CHAT_INPUT_INVALID",
-                                      "message": "Create the chat first; attach its files or select a real research directory."})
-        if not chat and settings.workspaces[workspace_id].history_only and not body.request_id:
-            raise HTTPException(422, {"origin": "web", "code": "HISTORY_ONLY",
-                                      "message": "Select an actual research directory for a new request."})
-        if body.request_id and body.scope:
-            raise HTTPException(422, {"origin": "web", "code": "SCOPE_NOT_APPLICABLE",
-                                      "message": "a scope is chosen only when a new request begins"})
-        if not chat and not body.request_id and not (body.text or "").strip():
-            raise HTTPException(422, {"origin": "web", "code": "QUESTION_REQUIRED",
-                                      "message": "give the question, or the request to continue"})
-        resolved_override = None
-        override_pid = None
-        if body.model_override is not None:
-            if model_store is None:
-                raise HTTPException(
-                    422,
-                    {"origin": "web", "code": "MODEL_OVERRIDE_UNAVAILABLE",
-                     "message": "当前运行模式不支持按次模型覆盖。"},
-                )
-            resolved_override = model_store.resolve_model_override(
-                body.model_override.provider_id, body.model_override.model
-            )
-            override_pid = body.model_override.provider_id
-        delegate_options = resolve_subagents(body.subagents, resolved_override)
-        validated_attachments: list[dict[str, object]] | None = None
-        if body.attachments:
-            try:
-                validated_attachments = await asyncio.to_thread(
-                    inputs.validate_attachments,
-                    settings.workspace(workspace_id),
-                    [a.model_dump(exclude_none=True) for a in body.attachments],
-                )
-            except inputs.InputError as err:
-                raise HTTPException(err.status, {"origin": "web", "code": err.code, "message": err.message}) from None
-        conversation = runtime.create(workspace_id)
-        run_id = None
-        try:
-            if body.request_id:
-                await runtime.attach(workspace_id, conversation["id"], body.request_id)
-            if body.text is not None and body.text.strip():
-                scope = body.scope.model_dump(exclude_none=True) if body.scope else None
-                run_id = runtime.start_run(
-                    workspace_id,
-                    conversation["id"],
-                    body.text,
-                    scope,
-                    model_override=resolved_override,
-                    provider_id=override_pid,
-                    strategy=body.strategy,
-                    attachments=validated_attachments,
-                    **delegate_options,
-                )
-        except RuntimeRefusal as error:
-            runtime.ledger.discard_unused(conversation["id"])  # nothing was started for it
-            raise _refusal(error) from None
-        return {"conversation": _public(runtime.ledger.conversation(conversation["id"])), "run_id": run_id}
-
-    @router.get("/{conversation_id}")
-    async def get_conversation(workspace_id: str, conversation_id: str):
-        workspace_exists(workspace_id)
-        try:
-            candidates, listing = await runtime.begin_candidates(workspace_id, conversation_id)
-            if candidates or listing:
-                # Core's open-request listing can carry server paths; the scratch
-                # chat directory is redacted the same way as a configured workspace.
-                redact = path_redactor(runtime.conversation_directory(workspace_id, conversation_id)
-                                       if workspace_id == CHAT_ROUTE else settings.workspaces[workspace_id])
-                candidates, listing = redact(candidates), redact(listing)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
-        except ToolError as error:
-            raise _http_error(error) from None
-        conversation = runtime.ledger.conversation(conversation_id)
-        return {
-            "conversation": _public(conversation),
-            "active_run": runtime.ledger.active_run(conversation_id),
-            # Why the conversation has no request although science_begin was sent, if so:
-            # OUTCOME_UNKNOWN (no answer) or EXISTING_REQUEST (Core answered with a request
-            # that already existed). Either way the user attaches a request explicitly.
-            "begin_reconcile": runtime.begin_reconcile(conversation_id),
-            "begin_candidates": candidates,
-            # Core lists at most 20 open requests: a request may exist without being a candidate.
-            "open_listing": listing,
-        }
-
-    @router.put("/{conversation_id}/request")
-    async def attach_request(workspace_id: str, conversation_id: str, body: Attach):
-        workspace_exists(workspace_id)
-        try:
-            return {"conversation": _public(await runtime.attach(workspace_id, conversation_id, body.request_id))}
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
-
-    @router.get("/{conversation_id}/invocations")
-    def invocations(workspace_id: str, conversation_id: str,
-                    before: int | None = Query(None, ge=1, le=2**63 - 1),
-                    limit: int = Query(50, ge=1, le=100)):
-        workspace_exists(workspace_id)
-        try:
-            return runtime.invocations(workspace_id, conversation_id, before, limit)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
-
-    @router.get("/{conversation_id}/modules")
-    def modules(workspace_id: str, conversation_id: str):
-        workspace_exists(workspace_id)
-        try:
-            return runtime.modules(workspace_id, conversation_id)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
-
-    @router.get("/{conversation_id}/runs/{run_id}/subagents/{operation_id}/report")
-    def delegate_report(workspace_id: str, conversation_id: str, run_id: str, operation_id: str,
-                        request_id: str = Query(..., min_length=1, max_length=256),
-                        sha256: str = Query(..., pattern=r"^[0-9a-f]{64}$")):
-        workspace_exists(workspace_id)
-        try:
-            return runtime.delegate_report(workspace_id, conversation_id, request_id,
-                                           run_id, operation_id, sha256)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
-
-    @router.post("/{conversation_id}/runs", status_code=202)
-    async def new_run(workspace_id: str, conversation_id: str, body: NewRun):
-        workspace_exists(workspace_id)
-        resolved_override = None
-        override_pid = None
-        if body.model_override is not None:
-            if model_store is None:
-                raise HTTPException(
-                    422,
-                    {"origin": "web", "code": "MODEL_OVERRIDE_UNAVAILABLE",
-                     "message": "当前运行模式不支持按次模型覆盖。"},
-                )
-            resolved_override = model_store.resolve_model_override(
-                body.model_override.provider_id, body.model_override.model
-            )
-            override_pid = body.model_override.provider_id
-        delegate_options = resolve_subagents(body.subagents, resolved_override)
-        validated_attachments: list[dict[str, object]] | None = None
-        if body.attachments:
-            try:
-                validated_attachments = await asyncio.to_thread(
-                    inputs.validate_attachments,
-                    runtime.conversation_directory(workspace_id, conversation_id),
-                    [a.model_dump(exclude_none=True) for a in body.attachments],
-                )
-            except RuntimeRefusal as err:
-                raise _refusal(err) from None
-            except inputs.InputError as err:
-                raise HTTPException(err.status, {"origin": "web", "code": err.code, "message": err.message}) from None
-        text = body.text if body.text is not None and body.text.strip() else None
-        try:
-            return {
-                "run_id": runtime.start_run(
-                    workspace_id,
-                    conversation_id,
-                    text,
-                    model_override=resolved_override,
-                    provider_id=override_pid,
-                    strategy=body.strategy,
-                    attachments=validated_attachments,
-                    **delegate_options,
-                )
-            }
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
-
-    @router.post("/{conversation_id}/runs/{run_id}/cancel", status_code=202)
-    async def cancel_run(workspace_id: str, conversation_id: str, run_id: str):
-        workspace_exists(workspace_id)
-        try:
-            runtime.cancel(workspace_id, conversation_id, run_id)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
-        # Requested, not yet confirmed: the run's final event says how it ended.
-        return {"cancel": "REQUESTED"}
-
-    @router.get("/{conversation_id}/events")
-    async def conversation_events(workspace_id: str, conversation_id: str, request: Request,
-                                  after: int = Query(0, ge=0)):
-        workspace_exists(workspace_id)
-        conversation = runtime.ledger.conversation(conversation_id)
-        if conversation is None or conversation["workspace"] != workspace_id:
-            raise HTTPException(404, {"origin": "web", "code": "CONVERSATION_UNKNOWN",
-                                      "message": "unknown conversation"})
-        resumed = request.headers.get("last-event-id", "")
-        start = max(after, int(resumed)) if resumed.isdigit() else after
-        return StreamingResponse(
-            conversation_stream(runtime, conversation_id, start),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
-
-    return router
-
-
-class ProjectDirectorySelection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    root_id: str
-    directory_name: str
-
-
-def _directory_refusal(error: DirectoryError) -> HTTPException:
-    return HTTPException(error.status, {"origin": "web", "code": error.code,
-                                        "message": error.message})
-
-
 def create_router(
     sources: Sources,
     settings: Settings,
-    runtime: Runtime | None = None,
-    model_store: ModelConfigStore | None = None,
-    project_directories: ProjectDirectories | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api", dependencies=[Depends(_no_store)])
-
-    if project_directories is not None:
-        @router.get("/workspace-directories/roots")
-        def project_roots():
-            return project_directories.roots()
-
-        @router.get("/workspace-directories/candidates")
-        def project_candidates(root_id: str):
-            try:
-                return project_directories.candidates(root_id)
-            except DirectoryError as error:
-                raise _directory_refusal(error) from None
-
-        @router.post("/workspace-directories/import", status_code=201)
-        def import_project(body: ProjectDirectorySelection):
-            try:
-                return project_directories.import_existing(body.root_id, body.directory_name)
-            except DirectoryError as error:
-                raise _directory_refusal(error) from None
-
-        @router.post("/workspace-directories/create", status_code=201)
-        def create_project(body: ProjectDirectorySelection):
-            try:
-                return project_directories.create_new(body.root_id, body.directory_name)
-            except DirectoryError as error:
-                raise _directory_refusal(error) from None
 
     @router.get("/meta")
     def meta():
@@ -519,19 +214,12 @@ def create_router(
             return {"command": os.path.basename(command),
                     "found": shutil.which(command) is not None}
 
-        active_model = (
-            runtime.model.settings.name
-            if runtime is not None
-            else (settings.model.name if settings.model else None)
-        )
-        active_settings = runtime.model.settings if runtime is not None else settings.model
-        active_efforts = settings.verified_subagent_efforts(active_settings) if active_settings is not None else ()
         return {
             "service": settings.service_id,
             # This is a Web display identity, not an OS account or operator privilege.
             "account_username": settings.login_username or settings.service_id,
             "workspaces": sorted(settings.workspaces),
-            "ordinary_chat": {"route": CHAT_ROUTE} if runtime is not None and settings.scratch_root is not None else None,
+            "ordinary_chat": None,
             "workspace_details": {
                 ws_id: {"upload_enabled": ws.upload_root is not None, "history_only": ws.history_only,
                         **({"display_name": ws.display_name or ws_id,
@@ -540,49 +228,20 @@ def create_router(
                                if ws.connection_diagnostic else {})} if ws.locator_node_id else {})}
                 for ws_id, ws in sorted(settings.workspaces.items())
             },
-            **({"project_directory_import": {"enabled": True}}
-               if project_directories is not None else {}),
             "poll_interval_seconds": settings.poll_interval_seconds,
             "tools": {"core": tool(settings.core_cli),
                       "project-governance": tool(settings.governance_cli)},
-            # Whether this service can conduct work itself; the read side works either way.
             "runtime": {
-                "enabled": settings.runtime_enabled,
-                "model": active_model,
+                "enabled": False,
+                "model": settings.model.name if settings.model else None,
                 "module_tool_servers": sorted(settings.module_server_names()),
-                **(
-                    {
-                        "available_models": model_store.available_models() if model_store is not None else [],
-                        "strategies": run_strategies(settings),
-                        "subagents": {
-                            "available": settings.subagents_enabled,
-                            "unavailable_reason": None if settings.subagents_enabled else "SERVICE_DISABLED",
-                            "default_mode": "auto" if settings.subagents_enabled else "off",
-                            "modes": ["off", "on", "auto"] if settings.subagents_enabled else ["off"],
-                            "reasoning_efforts": ["inherit", "default", *active_efforts] if settings.subagents_enabled else [],
-                            "role_presets": subagents.public_role_presets() if settings.subagents_enabled else [],
-                        },
-                    }
-                    if settings.runtime_enabled
-                    else {}
-                ),
             },
         }
 
     @router.get("/workspaces/{workspace_id}/inputs")
     def list_inputs(workspace_id: str, conversation_id: str | None = None):
         try:
-            if workspace_id == CHAT_ROUTE and runtime is not None and settings.scratch_root is not None:
-                if not conversation_id:
-                    return {"workspace": CHAT_ROUTE, "upload_enabled": True,
-                            "upload_disabled_reason": None, "max_upload_bytes": None,
-                            "allowed_extensions": sorted(inputs.ALLOWED_UPLOAD_EXTENSIONS),
-                            "files": [], "truncated": False}
-                workspace = runtime.conversation_directory(workspace_id, conversation_id)
-            else:
-                workspace = sources.workspace(workspace_id)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
+            workspace = sources.workspace(workspace_id)
         except UnknownWorkspace as error:
             raise _http_error(error) from None
         return inputs.list_workspace_inputs(workspace, max_upload_bytes=current_resource_limits(settings).max_upload_bytes)
@@ -616,7 +275,7 @@ def create_router(
             settings=settings,
             sources=sources,
             runner=sources.runner,
-            ledger=runtime.ledger if runtime is not None else None,
+            ledger=None,
             workspace_id=workspace_id,
             scope_id=scope_id,
             request_id=request_id,
@@ -634,7 +293,7 @@ def create_router(
             settings=settings,
             sources=sources,
             runner=sources.runner,
-            ledger=runtime.ledger if runtime is not None else None,
+            ledger=None,
             workspace_id=workspace_id,
         )
 
@@ -810,7 +469,7 @@ def create_router(
                 pass
         return await asyncio.to_thread(
             module_bindings.catalog_snapshot, view, plan,
-            runtime.ledger if runtime is not None else None, workspace_id,
+            None, workspace_id,
         )
 
     @router.get("/workspaces/{workspace_id}/domain-modules")
@@ -830,7 +489,7 @@ def create_router(
                 pass
         return await asyncio.to_thread(domain_modules.build_domain_modules_snapshot,
             settings=settings, workspace=ws,
-            ledger=runtime.ledger if runtime is not None else None,
+            ledger=None,
             manager_view=view, cli_plan=plan)
 
     @router.post("/workspaces/{workspace_id}/modules/literature/inspect")
@@ -858,7 +517,7 @@ def create_router(
         cid, req, scope = body.conversation_id, body.request_id, body.scope_id
         note = None
         if cid:
-            conversation = runtime.ledger.conversation(cid) if runtime is not None else None
+            conversation = None
             if not conversation or conversation["workspace"] != ws.id:
                 raise HTTPException(404, {"origin": "web", "code": "CONVERSATION_UNKNOWN",
                                          "message": "conversation is not in this workspace"})
@@ -921,7 +580,7 @@ def create_router(
                 lanes=body.lanes,
                 save_output=body.save_output,
                 **owner,
-                ledger=runtime.ledger if runtime is not None else None,
+                ledger=None,
             )
             return with_module_owner(result, owner, owner_note)
         except UnknownWorkspace as error:
@@ -947,7 +606,7 @@ def create_router(
                 report_path=body.report_path,
                 save_output=body.save_output,
                 **owner,
-                ledger=runtime.ledger if runtime is not None else None,
+                ledger=None,
             )
             return with_module_owner(result, owner, owner_note)
         except UnknownWorkspace as error:
@@ -976,7 +635,7 @@ def create_router(
                 model_index=body.model_index,
                 save_output=body.save_output,
                 **owner,
-                ledger=runtime.ledger if runtime is not None else None,
+                ledger=None,
             )
             return with_module_owner(result, owner, owner_note)
         except UnknownWorkspace as error:
@@ -992,16 +651,7 @@ def create_router(
         raw_filename = unquote(request.headers.get("x-bioharness-filename", ""))
         raw_scope = unquote(request.headers.get("x-bioharness-scope", "")) or None
         try:
-            if workspace_id == CHAT_ROUTE and runtime is not None and conversation_id:
-                # Do not allocate scratch for invalid names or project scope input.
-                inputs.sanitize_filename(raw_filename)
-                if raw_scope is not None:
-                    raise RuntimeRefusal("CHAT_INPUT_INVALID", "Ordinary chat files do not have a research scope.", 422)
-                workspace = runtime.conversation_directory(workspace_id, conversation_id, initialize=True)
-            else:
-                workspace = sources.workspace(workspace_id)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
+            workspace = sources.workspace(workspace_id)
         except inputs.InputError as error:
             raise HTTPException(error.status, {"origin": "web", "code": error.code, "message": error.message}) from None
         except UnknownWorkspace as error:
@@ -1045,11 +695,8 @@ def create_router(
             include_related=include_related,
         )
         try:
-            directory = (runtime.request_directory(workspace_id, request_id)
-                         if workspace_id == CHAT_ROUTE and runtime is not None else workspace_id)
+            directory = workspace_id
             return await sources.get(directory, view, selector)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
         except (UnknownWorkspace, SelectorError, ToolError) as error:
             raise _http_error(error) from None
 
@@ -1062,14 +709,11 @@ def create_router(
         sha256: str,
     ):
         try:
-            workspace = (runtime.request_directory(workspace_id, request_id)
-                         if workspace_id == CHAT_ROUTE and runtime is not None else sources.workspace(workspace_id))
+            workspace = sources.workspace(workspace_id)
             selector = normalize_selector("evidence", dict(
                 request_id=request_id, submission_index=submission_index,
                 evidence_id=evidence_id, sha256=sha256))
             raw = await sources.raw(workspace, "evidence", selector)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
         except (UnknownWorkspace, SelectorError, ToolError) as error:
             raise _http_error(error) from None
         redact = path_redactor(workspace)
@@ -1100,16 +744,12 @@ def create_router(
     ):
         """Explicit owner-backed historical UTF-8 read; never a live-file fallback."""
         try:
-            workspace = (runtime.request_directory(workspace_id, request_id)
-                         if workspace_id == CHAT_ROUTE and runtime is not None
-                         else sources.workspace(workspace_id))
+            workspace = sources.workspace(workspace_id)
             selector = normalize_selector("evidence", dict(
                 request_id=request_id, submission_index=submission_index,
                 evidence_id=evidence_id, sha256=sha256))
             raw = await sources.raw(workspace, "evidence",
                                     {**selector, "include_content": True})
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
         except (UnknownWorkspace, SelectorError, ToolError) as error:
             raise _http_error(error) from None
         redact = path_redactor(workspace)
@@ -1149,14 +789,11 @@ def create_router(
         sha256: str,
     ):
         try:
-            workspace = (runtime.request_directory(workspace_id, request_id)
-                         if workspace_id == CHAT_ROUTE and runtime is not None else sources.workspace(workspace_id))
+            workspace = sources.workspace(workspace_id)
             selector = normalize_selector("evidence", dict(
                 request_id=request_id, submission_index=submission_index,
                 evidence_id=evidence_id, sha256=sha256))
             raw = await sources.raw(workspace, "evidence", selector)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
         except (UnknownWorkspace, SelectorError, ToolError) as error:
             raise _http_error(error) from None
         redact = path_redactor(workspace)
@@ -1231,14 +868,11 @@ def create_router(
         limit: int = Query(100, ge=1),
     ):
         try:
-            workspace = (runtime.request_directory(workspace_id, request_id)
-                         if workspace_id == CHAT_ROUTE and runtime is not None else sources.workspace(workspace_id))
+            workspace = sources.workspace(workspace_id)
             selector = normalize_selector("evidence", dict(
                 request_id=request_id, submission_index=submission_index,
                 evidence_id=evidence_id, sha256=sha256))
             raw = await sources.raw(workspace, "evidence", selector)
-        except RuntimeRefusal as error:
-            raise _refusal(error) from None
         except (UnknownWorkspace, SelectorError, ToolError) as error:
             raise _http_error(error) from None
         redact = path_redactor(workspace)

@@ -26,7 +26,6 @@ from typing import Any, Sequence
 
 from . import evidence, inputs, module_bindings
 from .cli import CliRunner, ToolError, _child_env
-from .ledger import Ledger
 from .settings import Settings, Workspace
 from .sources import path_redactor
 
@@ -268,15 +267,15 @@ def build_domain_modules_snapshot(
     *,
     settings: Settings,
     workspace: Workspace,
-    ledger: Ledger | None,
+    ledger: Any,
     manager_view: module_bindings.ManagerView | None = None,
     cli_plan: module_bindings.CliPlan | None = None,
 ) -> dict[str, Any]:
     """Build dynamic, verified discovery & availability snapshot for professional scientific modules."""
-    observed = ledger.observed_module_usage(workspace.id) if ledger is not None else {
+    observed = {
         "servers": {}, "tools": {}, "total_tool_calls": 0,
     }
-    recent_invocations = ledger.module_invocations(workspace.id, limit=20) if ledger is not None else []
+    recent_invocations = []
 
     def _usage_count(mod_id: str) -> int:
         if settings.module_hub(workspace) is not None:
@@ -775,7 +774,7 @@ async def run_literature_cli(
     conversation_id: str | None = None,
     request_id: str | None = None,
     scope_id: str | None = None,
-    ledger: Ledger | None = None,
+    ledger: Any = None,
 ) -> dict[str, Any]:
     """Invoke real `bioharness-literature search|fetch`, persist JSON & downloaded PDFs, and track lifecycle in ledger."""
     if operation not in {"search", "fetch"}:
@@ -795,22 +794,7 @@ async def run_literature_cli(
     search_file: Path | None = None
     if operation == "fetch":
         search_file = resolve_workspace_file(workspace, search_json_path or "")
-
     ledger_ev_id: str | None = None
-    if ledger is not None:
-        try:
-            started = ledger.start_module_operation(
-                workspace.id,
-                module_id="literature",
-                operation=operation,
-                input_data=redact(input_meta),
-                conversation_id=conversation_id,
-                request_id=request_id,
-                scope_id=scope_id,
-            )
-            ledger_ev_id = started["id"]
-        except ValueError as exc:
-            raise DomainModuleError("CONVERSATION_UNKNOWN", str(exc), 404) from None
 
     tmpdir = None
     cleanup = False
@@ -847,24 +831,11 @@ async def run_literature_cli(
             if not isinstance(payload, dict):
                 raise ToolError("TOOL_BAD_OUTPUT", "bioharness-literature did not return a JSON object")
         except ToolError as exc:
-            if ledger is not None and ledger_ev_id is not None:
-                ledger.finish_module_operation(
-                    ledger_ev_id,
-                    state="UNKNOWN" if exc.code in {"TOOL_TIMEOUT", "TOOL_BAD_OUTPUT", "TOOL_OUTPUT_TOO_LARGE"} else "FAILED",
-                    error_data={"code": exc.code, "message": redact(exc.message)},
-                )
             raise DomainModuleError(exc.code, redact(exc.message), _http_status_for_tool_error(exc.code)) from None
 
         if payload.get("ok") is False:
             err_code = str(payload.get("error") or payload.get("code") or "LITERATURE_FAILED")
             err_msg = redact(str(payload.get("message") or f"bioharness-literature {operation} failed"))
-            if ledger is not None and ledger_ev_id is not None:
-                ledger.finish_module_operation(
-                    ledger_ev_id,
-                    state="FAILED",
-                    output_data=redact(payload),
-                    error_data={"code": err_code, "message": err_msg},
-                )
             err_status = 503 if any(k in err_code.upper() for k in ("UNAVAILABLE", "NOT_FOUND", "MISSING")) else 502
             raise DomainModuleError(err_code, err_msg, err_status)
 
@@ -918,14 +889,6 @@ async def run_literature_cli(
             save_note = "；".join(x for x in (save_note, "本次临时产物保留供管理员核对，未声明已完整保存。") if x)
 
         recorded = False
-        if ledger is not None and ledger_ev_id is not None:
-            ledger.finish_module_operation(
-                ledger_ev_id,
-                state="SUCCEEDED" if final_payload.get("ok") is not False else "FAILED",
-                output_data=redact(final_payload),
-                saved_artifact=saved_artifact,
-            )
-            recorded = True
 
         return redact({
             "operation": operation,
@@ -941,9 +904,6 @@ async def run_literature_cli(
     except OSError:
         raise DomainModuleError("ARTIFACT_IO_FAILED", "文献产物读取或保存失败。", 500) from None
     finally:
-        if ledger is not None and ledger_ev_id is not None:
-            ledger.finish_module_operation(ledger_ev_id, state="UNKNOWN",
-                error_data={"code": "MODULE_OUTCOME_UNKNOWN", "message": "模块执行或产物留存未完整记录。"})
         if tmpdir is not None:
             if cleanup or not save_output or workspace.upload_root is None:
                 shutil.rmtree(tmpdir, ignore_errors=True)
@@ -964,7 +924,7 @@ async def run_statistics_report_binding(
     conversation_id: str | None = None,
     request_id: str | None = None,
     scope_id: str | None = None,
-    ledger: Ledger | None = None,
+    ledger: Any = None,
 ) -> dict[str, Any]:
     """Run bioharness-statistics-report-binding render|verify or read-only bundle inspect,
     preserving real CLI error types and recording true execution lifecycle in the ledger."""
@@ -1023,22 +983,7 @@ async def run_statistics_report_binding(
         "template_path": template_path.strip(),
         "report_path": report_path.strip() if report_path else None,
     }
-
     ledger_ev_id: str | None = None
-    if ledger is not None:
-        try:
-            started = ledger.start_module_operation(
-                workspace.id,
-                module_id="statistics",
-                operation=action,
-                input_data=redact(input_meta),
-                conversation_id=conversation_id,
-                request_id=request_id,
-                scope_id=scope_id,
-            )
-            ledger_ev_id = started["id"]
-        except ValueError as exc:
-            raise DomainModuleError("CONVERSATION_UNKNOWN", str(exc), 404) from None
 
     tmpdir = None
     try:
@@ -1069,12 +1014,6 @@ async def run_statistics_report_binding(
                                                        settings.statistics_cli), *argv[1:]]
             stdout, stderr, returncode = await runner.run_raw(argv)
         except ToolError as exc:
-            if ledger is not None and ledger_ev_id is not None:
-                ledger.finish_module_operation(
-                    ledger_ev_id,
-                    state="UNKNOWN" if exc.code in {"TOOL_TIMEOUT", "TOOL_BAD_OUTPUT", "TOOL_OUTPUT_TOO_LARGE"} else "FAILED",
-                    error_data={"code": exc.code, "message": redact(exc.message)},
-                )
             raise DomainModuleError(exc.code, redact(exc.message), _http_status_for_tool_error(exc.code)) from None
 
         stdout_text = stdout.decode("utf-8", errors="replace").strip()
@@ -1087,12 +1026,6 @@ async def run_statistics_report_binding(
                 binding_result = None
             if not isinstance(binding_result, dict):
                 err_msg = f"{Path(settings.statistics_cli).name} did not return a JSON object"
-                if ledger is not None and ledger_ev_id is not None:
-                    ledger.finish_module_operation(
-                        ledger_ev_id,
-                        state="FAILED",
-                        error_data={"code": "TOOL_BAD_OUTPUT", "message": err_msg},
-                    )
                 raise DomainModuleError("TOOL_BAD_OUTPUT", err_msg, 502)
 
             rendered_md = out_report.read_text(encoding="utf-8") if out_report.is_file() else None
@@ -1114,20 +1047,6 @@ async def run_statistics_report_binding(
             binding_status = (upstream_status.strip() if isinstance(upstream_status, str)
                               and upstream_status.strip() else "UNVERIFIED")
             recorded = False
-            if ledger is not None and ledger_ev_id is not None:
-                ledger.finish_module_operation(
-                    ledger_ev_id,
-                    state="SUCCEEDED",
-                    output_data=redact({
-                        "status": binding_status,
-                        "action": action,
-                        "binding": binding_result,
-                        "records": records_list,
-                        "rendered_markdown": rendered_md,
-                    }),
-                    saved_artifact=saved_artifact,
-                )
-                recorded = True
 
             return redact({
                 **base_resp,
@@ -1158,13 +1077,6 @@ async def run_statistics_report_binding(
         if is_binding_mismatch:
             err_msg = stderr_text or stdout_text or f"{Path(settings.statistics_cli).name} reported binding mismatch"
             recorded = False
-            if ledger is not None and ledger_ev_id is not None:
-                ledger.finish_module_operation(
-                    ledger_ev_id,
-                    state="FAILED",
-                    error_data={"code": "REPORT_BINDING_FAIL", "cli_exit_code": returncode, "message": err_msg},
-                )
-                recorded = True
             return redact({
                 **base_resp,
                 "status": "FAIL",
@@ -1181,21 +1093,12 @@ async def run_statistics_report_binding(
             f"{Path(settings.statistics_cli).name} exited with status {returncode}"
             + (f": {stderr_text[:300]}" if stderr_text else "")
         )
-        if ledger is not None and ledger_ev_id is not None:
-            ledger.finish_module_operation(
-                ledger_ev_id,
-                state="FAILED",
-                error_data={"code": "TOOL_FAILED", "cli_exit_code": returncode, "message": cli_err_msg},
-            )
         raise DomainModuleError("TOOL_FAILED", cli_err_msg, 502, {"cli_exit_code": returncode})
     except inputs.InputError as exc:
         raise DomainModuleError(exc.code, exc.message, exc.status) from None
     except OSError:
         raise DomainModuleError("ARTIFACT_IO_FAILED", "统计产物读取或保存失败。", 500) from None
     finally:
-        if ledger is not None and ledger_ev_id is not None:
-            ledger.finish_module_operation(ledger_ev_id, state="UNKNOWN",
-                error_data={"code": "MODULE_OUTCOME_UNKNOWN", "message": "模块执行或产物留存未完整记录。"})
         if tmpdir is not None:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -1216,7 +1119,7 @@ async def run_protein_methods_cli(
     conversation_id: str | None = None,
     request_id: str | None = None,
     scope_id: str | None = None,
-    ledger: Ledger | None = None,
+    ledger: Any = None,
 ) -> dict[str, Any]:
     """Invoke one of the 6 public bioharness-protein-methods CLI subcommands, save artifact, and track lifecycle."""
     if operation not in _PROTEIN_OPS:
@@ -1259,20 +1162,6 @@ async def run_protein_methods_cli(
 
     redact = path_redactor(workspace)
     ledger_ev_id: str | None = None
-    if ledger is not None:
-        try:
-            started = ledger.start_module_operation(
-                workspace.id,
-                module_id="protein-methods",
-                operation=operation,
-                input_data=redact(input_meta),
-                conversation_id=conversation_id,
-                request_id=request_id,
-                scope_id=scope_id,
-            )
-            ledger_ev_id = started["id"]
-        except ValueError as exc:
-            raise DomainModuleError("CONVERSATION_UNKNOWN", str(exc), 404) from None
 
     try:
         try:
@@ -1282,12 +1171,6 @@ async def run_protein_methods_cli(
             if not isinstance(result, dict):
                 raise ToolError("TOOL_BAD_OUTPUT", "bioharness-protein-methods did not return a JSON object")
         except ToolError as exc:
-            if ledger is not None and ledger_ev_id is not None:
-                ledger.finish_module_operation(
-                    ledger_ev_id,
-                    state="UNKNOWN" if exc.code in {"TOOL_TIMEOUT", "TOOL_BAD_OUTPUT", "TOOL_OUTPUT_TOO_LARGE"} else "FAILED",
-                    error_data={"code": exc.code, "message": redact(exc.message)},
-                )
             raise DomainModuleError(exc.code, redact(exc.message), _http_status_for_tool_error(exc.code)) from None
 
         saved_artifact = None
@@ -1304,14 +1187,6 @@ async def run_protein_methods_cli(
                 save_note = "当前工作区未配置可写授权目录（upload_root），审计结果仅本次返回未落盘。"
 
         recorded = False
-        if ledger is not None and ledger_ev_id is not None:
-            ledger.finish_module_operation(
-                ledger_ev_id,
-                state="SUCCEEDED" if result.get("status") != "not_evaluable" else "FAILED",
-                output_data=redact(result),
-                saved_artifact=saved_artifact,
-            )
-            recorded = True
 
         return redact({
             "operation": operation,
@@ -1326,7 +1201,3 @@ async def run_protein_methods_cli(
         raise DomainModuleError(exc.code, exc.message, exc.status) from None
     except OSError:
         raise DomainModuleError("ARTIFACT_IO_FAILED", "蛋白分析产物保存失败。", 500) from None
-    finally:
-        if ledger is not None and ledger_ev_id is not None:
-            ledger.finish_module_operation(ledger_ev_id, state="UNKNOWN",
-                error_data={"code": "MODULE_OUTCOME_UNKNOWN", "message": "模块执行或产物留存未完整记录。"})
