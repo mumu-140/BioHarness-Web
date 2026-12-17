@@ -18,7 +18,7 @@ module.exports = {
     '\\.[jt]sx?$': 'babel-jest',
   },
   transformIgnorePatterns: [
-    '/node_modules/(?!(@xyflow|@dagrejs|d3-.*|internmap|delaunator|robust-predicates|zustand|classcat|lucide-react|react-markdown|remark-.*|rehype-.*|unified|unist-.*|mdast-.*|hast-.*|micromark.*|vfile.*|bail|trough|devlop|is-.*|property-information|comma-separated-tokens|space-separated-tokens|html-url-attributes|decode-named-character-reference|character-entities)/)',
+    '/node_modules/(?!(@xyflow|@dagrejs|@tanstack|@ungap|d3-.*|internmap|delaunator|robust-predicates|zustand|classcat|lucide-react|eventsource-parser|react-markdown|remark-.*|rehype-.*|unified|unist-.*|mdast-.*|hast-.*|hastscript|estree-util-.*|escape-string-regexp|micromark.*|vfile.*|bail|trough|devlop|is-.*|property-information|comma-separated-tokens|space-separated-tokens|html-url-attributes|decode-named-character-reference|character-entities.*|character-reference-invalid|parse-entities|stringify-entities|parse5|ccount|longest-streak|markdown-table|trim-lines|web-namespaces|zwitch)/)',
   ],
   setupFiles: ['<rootDir>/test/polyfills.js'],
   setupFilesAfterEnv: ['<rootDir>/test/setupTests.js'],
