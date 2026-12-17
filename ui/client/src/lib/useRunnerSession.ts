@@ -56,6 +56,7 @@ export interface UseRunnerSessionResult {
   actionError: RunnerErrorDetail | null;
   isSubmitting: boolean;
   clearActionError: () => void;
+  resetSession: () => void;
   startRun: (input: StartRunInput) => Promise<StartRunResponse>;
   continueRun: (input: ContinueRunInput) => Promise<StartRunResponse>;
   interruptRun: () => Promise<void>;
@@ -108,9 +109,18 @@ export function useRunnerSession({
     version: 0,
   });
 
-  // Reset internal run tracking when caller switches to an explicit conversation.
+  const prevExternalConversationIdRef = useRef<string | null>(conversationId);
+
+  // Reset internal run tracking when caller switches conversations or navigates to a fresh new chat.
   useEffect(() => {
-    if (conversationId && internalTarget.conversationId && conversationId !== internalTarget.conversationId) {
+    const prev = prevExternalConversationIdRef.current;
+    prevExternalConversationIdRef.current = conversationId;
+    if (
+      (conversationId &&
+        internalTarget.conversationId &&
+        conversationId !== internalTarget.conversationId) ||
+      (prev !== null && conversationId === null)
+    ) {
       setInternalTarget({ conversationId: null, runId: null });
     }
   }, [conversationId, internalTarget.conversationId]);
@@ -414,11 +424,21 @@ export function useRunnerSession({
 
   const clearActionError = useCallback(() => setActionError(null), []);
 
+  const resetSession = useCallback(() => {
+    setInternalTarget({ conversationId: null, runId: null });
+    setActionError(null);
+    setScoped({
+      scopeKey: null,
+      state: createInitialRunnerState({ projectRoot, cellId }),
+    });
+  }, [projectRoot, cellId]);
+
   return {
     state: effectiveState,
     actionError,
     isSubmitting,
     clearActionError,
+    resetSession,
     startRun,
     continueRun,
     interruptRun,

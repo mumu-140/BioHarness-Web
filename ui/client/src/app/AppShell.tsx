@@ -272,15 +272,25 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
     }
   }
 
+  const rawConversationId = conversationId ?? searchParams.get('convo') ?? null;
+  const activeConversationId =
+    rawConversationId && rawConversationId !== 'new' ? rawConversationId : null;
+
   function switchMode(next: WorkspaceMode) {
     setMode(next);
     setMobileDrawer(null);
     if (next === 'settings') {
       navigate('/settings');
     } else if (next === 'chat') {
-      navigate(conversationId ? `/c/${encodeURIComponent(conversationId)}` : '/c/new');
+      navigate(activeConversationId ? `/c/${encodeURIComponent(activeConversationId)}` : '/c/new');
     } else if (activeProjectId) {
-      navigate(projectHref(activeProjectId, activeCellId ?? undefined));
+      const baseHref = projectHref(activeProjectId, activeCellId ?? undefined);
+      if (next === 'split' && activeConversationId) {
+        const sep = baseHref.includes('?') ? '&' : '?';
+        navigate(`${baseHref}${sep}convo=${encodeURIComponent(activeConversationId)}`);
+      } else {
+        navigate(baseHref);
+      }
     } else {
       navigate('/p');
     }
@@ -289,7 +299,39 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
   function handleSelectConversation(id: string) {
     setMode((prev) => (prev === 'split' ? 'split' : 'chat'));
     setMobileDrawer(null);
-    navigate(`/c/${encodeURIComponent(id)}`);
+    if (mode === 'split' && location.pathname.startsWith('/p')) {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('convo', id);
+        return next;
+      });
+    } else {
+      navigate(`/c/${encodeURIComponent(id)}`);
+    }
+  }
+
+  function handleConversationChange(nextCid: string) {
+    if (mode === 'split' || location.pathname.startsWith('/p')) {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('convo', nextCid);
+        return next;
+      });
+    } else {
+      navigate(`/c/${encodeURIComponent(nextCid)}`);
+    }
+  }
+
+  function handleNewConversation() {
+    if (mode === 'split' || location.pathname.startsWith('/p')) {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('convo');
+        return next;
+      });
+    } else {
+      navigate('/c/new');
+    }
   }
 
   function openCreateCategory(parentCategoryId: string | null) {
@@ -630,7 +672,7 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
       workspaceName={workspaceName}
       runtimeEnabled={runtimeEnabled}
       runnerState={runnerHealthState}
-      activeConversationId={conversationId ?? null}
+      activeConversationId={activeConversationId}
       onSelectProject={handleSelectProject}
       onSelectCell={handleSelectCell}
       onSelectCategory={(cid) => {
@@ -712,10 +754,14 @@ export default function AppShell({ initialMode }: { initialMode?: WorkspaceMode 
 
   const chatNode = (
     <ChatWorkbench
+      projectRoot={activeRoot}
       projectName={activeProject?.manifest?.name ?? null}
       cell={activeCell}
+      conversationId={activeConversationId}
       runnerState={runnerHealthState}
       runnerInfo={runnerQuery.data?.data ?? null}
+      onConversationChange={handleConversationChange}
+      onNewConversation={handleNewConversation}
       onRefreshRunner={() => void runnerQuery.refetch()}
       onOpenSettings={() => switchMode('settings')}
       onSwitchCanvas={() => switchMode('canvas')}
